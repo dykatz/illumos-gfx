@@ -5,7 +5,7 @@
  * 1.0 of the CDDL.
  */
 
-/* Copyright 2026 Oxide Computer Company */
+/* Copyright 2026 Dylan Katz */
 
 #include <sys/types.h>
 #include <sys/gfx/gfx.h>
