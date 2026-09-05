@@ -42,7 +42,8 @@ GENHDRS=
 
 # Normal headers
 CHKHDRS= \
-	foo.h
+	gfx/gfx.h \
+	gfx/gfx_provider.h
 
 HDRS=	$(GENHDRS) $(CHKHDRS)
 
@@ -55,6 +56,7 @@ i386_ROOTHDRS=
 
 ROOTDIRS=			\
 	$(ROOTDIR)		\
+	$(ROOTDIR)/gfx		\
 	$($(MACH)_ROOTDIRS)
 
 ROOTHDRS=				\

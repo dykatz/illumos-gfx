@@ -1,0 +1,18 @@
+.\"
+.\" Copyright 2026 Oxide Computer Company
+.\"
+.Dd September 5, 2026
+.Dt GFXINFO 1
+.Os
+.Sh NAME
+.Nm gfxinfo
+.Nd query an experimental gfx device node
+.Sh SYNOPSIS
+.Nm
+.Pa /dev/gfx/cardN | /dev/gfx/renderN
+.Sh DESCRIPTION
+.Nm
+queries the experimental gfx UAPI version and capability bits exposed by the
+specified node. It does not perform allocation, rendering, or display control.
+.Sh STATUS
+The gfx UAPI is experimental and may change without compatibility guarantees.

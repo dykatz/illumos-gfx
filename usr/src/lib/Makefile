@@ -45,7 +45,7 @@ include ../Makefile.master
 #
 #
 SUBDIRS= \
-	libfoo	\
+	libgfx	\
 	$($(MACH)_SUBDIRS)
 
 i386_SUBDIRS=
@@ -63,7 +63,7 @@ DCSUBDIRS =
 
 
 MSGSUBDIRS=	\
-	libfoo	\
+	libgfx	\
 	$($(MACH)_MSGSUBDIRS)
 
 sparc_MSGSUBDIRS=
