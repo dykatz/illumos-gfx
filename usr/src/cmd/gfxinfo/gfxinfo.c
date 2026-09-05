@@ -33,8 +33,11 @@ main(int argc, char *argv[])
 		(void) close(fd);
 		return (1);
 	}
-	(void) printf("experimental UAPI %u capabilities 0x%08x\n",
+	(void) printf("provider %s\n", info.gdi_provider);
+	(void) printf("experimental UAPI %u device capabilities 0x%08x\n",
 	    info.gdi_version, info.gdi_capabilities);
+	(void) printf("node type %u capabilities 0x%08x\n", info.gdi_node_type,
+	    info.gdi_node_capabilities);
 	(void) close(fd);
 	return (0);
 }

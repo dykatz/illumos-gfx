@@ -15,6 +15,9 @@
 typedef struct gfx_device_info {
 	uint32_t gdi_version;
 	uint32_t gdi_capabilities;
+	uint32_t gdi_node_type;
+	uint32_t gdi_node_capabilities;
+	char gdi_provider[32];
 } gfx_device_info_t;
 
 extern int gfx_device_query(int, gfx_device_info_t *);

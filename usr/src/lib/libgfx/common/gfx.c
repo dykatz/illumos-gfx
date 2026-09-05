@@ -11,6 +11,7 @@
 #include <sys/gfx/gfx.h>
 #include <sys/ioctl.h>
 #include <errno.h>
+#include <string.h>
 #include "libgfx.h"
 
 int
@@ -26,5 +27,9 @@ gfx_device_query(int fd, gfx_device_info_t *info)
 		return (-1);
 	info->gdi_version = query.giq_version;
 	info->gdi_capabilities = query.giq_capabilities;
+	info->gdi_node_type = query.giq_node_type;
+	info->gdi_node_capabilities = query.giq_node_capabilities;
+	(void) strlcpy(info->gdi_provider, query.giq_provider,
+	    sizeof (info->gdi_provider));
 	return (0);
 }

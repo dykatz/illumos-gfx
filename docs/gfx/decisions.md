@@ -9,9 +9,14 @@ Status: experimental, Gate A/B work in progress.
 - `gfx` owns provider registration and node dispatch. `vgfx` is a deterministic
   synthetic provider; it is not a virtio-gpu implementation.
 - The first exposed UAPI is `GFX_IOC_QUERY`. Its fixed-width response reports
-  UAPI revision and provider capabilities. Unknown commands return `ENOTTY`.
+  the experimental UAPI revision, provider name, device-wide capabilities, and
+  the type and capabilities of the opened node. Unknown commands return
+  `ENOTTY`. The response changed from revision 1 to revision 2 with this
+  prototype-only extension; no stable compatibility is claimed.
 - The current prototype accepts one provider and publishes only capabilities
-  declared by that provider. `vgfx` declares render and display capabilities.
+  declared by that provider. A `card` node exposes only display capability and
+  a `render` node exposes only render capability; the query still reports the
+  complete device capability set. `vgfx` declares both capabilities.
 - Buffer objects, sharing, synchronization, submission, VM, KMS, leases, and
   events are not implemented or advertised.
 

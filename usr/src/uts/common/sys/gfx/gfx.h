@@ -13,15 +13,23 @@
 #include <sys/types.h>
 #include <sys/ioccom.h>
 
-#define	GFX_UAPI_VERSION	1
+#define	GFX_UAPI_VERSION	2
 #define	GFX_CAP_RENDER		0x00000001U
 #define	GFX_CAP_DISPLAY		0x00000002U
+
+#define	GFX_NODE_NONE		0U
+#define	GFX_NODE_CARD		1U
+#define	GFX_NODE_RENDER		2U
+
+#define	GFX_PROVIDER_NAME_MAX	32
 
 typedef struct gfx_ioc_query {
 	uint32_t giq_size;
 	uint32_t giq_version;
 	uint32_t giq_capabilities;
-	uint32_t giq_reserved;
+	uint32_t giq_node_type;
+	uint32_t giq_node_capabilities;
+	char giq_provider[GFX_PROVIDER_NAME_MAX];
 } gfx_ioc_query_t;
 
 #define	GFX_IOC_QUERY	_IOR('G', 0x00, gfx_ioc_query_t)
