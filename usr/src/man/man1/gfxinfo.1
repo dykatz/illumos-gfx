@@ -1,7 +1,7 @@
 .\"
 .\" Copyright 2026 Dylan Katz
 .\"
-.Dd September 5, 2026
+.Dd December 30, 2026
 .Dt GFXINFO 1
 .Os
 .Sh NAME
@@ -9,10 +9,29 @@
 .Nd query an experimental gfx device node
 .Sh SYNOPSIS
 .Nm
-.Pa /dev/gfx/cardN | /dev/gfx/renderN
+.Pa /dev/gfx/displayN | /dev/gfx/renderN
 .Sh DESCRIPTION
 .Nm
-queries the experimental gfx UAPI version and capability bits exposed by the
-specified node. It does not perform allocation, rendering, or display control.
+queries the experimental gfx UAPI version, provider role, role instance and
+capability bits exposed by the specified node.
+.Pp
+A
+.Pa displayN
+node represents a display-controller provider and a
+.Pa renderN
+node represents an accelerator/submission provider.
+The two roles are registered independently and node numbers are not a pairing
+relationship.
+.Nm
+does not perform allocation, rendering, modesetting or display control.
+.Sh EXIT STATUS
+.Bl -tag -width Ds
+.It 0
+The query succeeded.
+.It 1
+The node could not be opened or queried.
+.It 2
+The command line was invalid.
+.El
 .Sh STATUS
 The gfx UAPI is experimental and may change without compatibility guarantees.

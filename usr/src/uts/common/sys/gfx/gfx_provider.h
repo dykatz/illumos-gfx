@@ -14,16 +14,10 @@
 
 #define	GFX_PROVIDER_VERSION	1
 
-typedef struct gfx_provider {
-	uint32_t gp_size;
-	uint32_t gp_version;
-	uint32_t gp_capabilities;
-	const char *gp_name;
-} gfx_provider_t;
-
-#ifdef _KERNEL
-extern int gfx_provider_register(const gfx_provider_t *);
-extern int gfx_provider_unregister(const gfx_provider_t *);
-#endif
+typedef enum gfx_provider_role {
+	GFX_PROVIDER_ROLE_NONE = 0,
+	GFX_PROVIDER_ROLE_DISPLAY = 1,
+	GFX_PROVIDER_ROLE_ACCEL = 2
+} gfx_provider_role_t;
 
 #endif /* _SYS_GFX_GFX_PROVIDER_H */

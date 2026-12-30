@@ -14,8 +14,9 @@
 #include <string.h>
 #include "libgfx.h"
 
-int
-gfx_device_query(int fd, gfx_device_info_t *info)
+static int
+gfx_query_common(int fd, unsigned long request, gfx_device_info_t *info,
+    uint32_t expected_node_type)
 {
 	gfx_ioc_query_t query;
 
@@ -23,13 +24,40 @@ gfx_device_query(int fd, gfx_device_info_t *info)
 		errno = EINVAL;
 		return (-1);
 	}
-	if (ioctl(fd, GFX_IOC_QUERY, &query) != 0)
+	if (ioctl(fd, request, &query) != 0)
 		return (-1);
+	if (expected_node_type != GFX_NODE_NONE &&
+	    query.giq_node_type != expected_node_type) {
+		errno = ENOTTY;
+		return (-1);
+	}
 	info->gdi_version = query.giq_version;
 	info->gdi_capabilities = query.giq_capabilities;
 	info->gdi_node_type = query.giq_node_type;
 	info->gdi_node_capabilities = query.giq_node_capabilities;
+	info->gdi_instance = query.giq_instance;
+	info->gdi_memory_domains = query.giq_memory_domains;
 	(void) strlcpy(info->gdi_provider, query.giq_provider,
 	    sizeof (info->gdi_provider));
 	return (0);
+}
+
+int
+gfx_device_query(int fd, gfx_device_info_t *info)
+{
+	return (gfx_query_common(fd, GFX_IOC_QUERY, info, GFX_NODE_NONE));
+}
+
+int
+gfx_display_query(int fd, gfx_device_info_t *info)
+{
+	return (gfx_query_common(fd, GFX_IOC_DISPLAY_QUERY, info,
+	    GFX_NODE_DISPLAY));
+}
+
+int
+gfx_accel_query(int fd, gfx_device_info_t *info)
+{
+	return (gfx_query_common(fd, GFX_IOC_ACCEL_QUERY, info,
+	    GFX_NODE_RENDER));
 }

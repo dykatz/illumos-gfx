@@ -1,4 +1,3 @@
-
 This is a skeleton of an "ON" (illumos) build.
 
 You can use it to build drivers, libraries, and commands,
@@ -6,10 +5,13 @@ that you might plan to later integrate into illumos, but
 don't want to wait for full illumos builds while you're
 developing your code.
 
-This tree contains the initial experimental gfx framework skeleton.
-It builds the common gfx core, the synthetic vgfx provider, libgfx,
-and gfxinfo. Physical GPU providers and buffer, scheduling, and KMS
-features are intentionally not present yet.
+This tree contains the first experimental gfx framework checkpoint.
+It builds the common gfx core, the synthetic vgfx display and
+accelerator providers, libgfx, and gfxinfo. The core publishes
+/dev/gfx/displayN for display-controller providers and
+/dev/gfx/renderN for accelerator/submission providers. Physical GPU
+providers and buffer, scheduling, and KMS features are intentionally
+not present yet.
 
 The Makefile here is a wrappter to build the whole gate
 in a few separate steps.  All steps use the command:

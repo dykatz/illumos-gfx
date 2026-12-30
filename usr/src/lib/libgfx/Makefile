@@ -5,6 +5,7 @@ ROOTHDRDIR = $(ROOT)/usr/include
 ROOTHDRS = $(HDRS:%=$(ROOTHDRDIR)/%)
 
 SUBDIRS = $(MACH)
+$(BUILD64)SUBDIRS += $(MACH64)
 
 all := TARGET = all
 install := TARGET = install
@@ -13,6 +14,9 @@ clobber := TARGET = clobber
 lint := TARGET = lint
 
 all install clean clobber lint: $(SUBDIRS)
+
+_msg: FRC
+	@:
 
 install_h: $(ROOTHDRDIR) $(ROOTHDRS)
 

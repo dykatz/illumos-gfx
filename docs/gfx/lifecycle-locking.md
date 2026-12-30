@@ -1,21 +1,39 @@
 # Gfx Lifecycle and Locking Rationale
 
-This first skeleton has one registration state protected by `gfx_lock`.
-Registration validates the provider version, structure size, name, and known
-nonzero capability set before publishing nodes. Unregistration removes nodes
-before dropping the provider pointer. A core detach is rejected while a
-provider remains registered.
+The first checkpoint keeps the core registries and open-file identity under one
+`gfx_lock`: the display-provider list, accelerator-provider list, memory-domain
+list, open-client list, core attachment state and clone-id allocator. Provider
+and open records are allocated with `KM_SLEEP` before taking the lock, and
+minor-node creation/removal is performed outside the lock.
 
-The current minor mapping is deliberately local to the singleton prototype:
-minor 0 is a `card` node and minor 1 is a `render` node. Opens and queries
-validate that the requested minor was actually published for the registered
-provider. The query response identifies both the device-wide capability set and
-the narrower capability set of the opened node. This mapping is not a device
-relationship mechanism and will be replaced by a registry before multiple
-providers are supported.
+Provider registration validates the role-specific structure size, version, name
+and capability bits before taking the lock. It rejects duplicate descriptor
+pointers or names within the same role, reserves the lowest free role instance,
+publishes the role-specific minor node (`displayN` or `renderN`), and only then
+marks the provider published. A combined driver registers two independent role
+records and must keep its own shared private context alive until both role
+unregistrations succeed.
 
-This is intentionally narrower than the final lifecycle model. There are no
-client objects, BOs, mappings, jobs, fences, or display transactions yet, so
-there are no associated references or lock classes. The per-open identity
-contract, callback matrix, unregistration drain protocol, and lock graph are
-Gate A blockers for those objects and must be documented before they are added.
+Unregistration marks the provider withdrawn, refuses new opens, removes the
+minor node and drops the record. It returns `EBUSY` while any open file
+description still references the provider. This keeps provider descriptors and
+any owning module pinned until open handles drain. A failed combined-driver
+detach must restore any role already removed so the remaining role stays intact.
+
+Each `open(9E)` allocates a per-open record and a unique clone identifier. The
+identifier is encoded in the upper minor bits of `*devp`; `dup(2)`, `fork(2)`
+and descriptor passing share the same file description and therefore the same
+identity, while independent opens are isolated. `close(9E)` releases the open
+record and drops the provider's open count. PID is never used as client
+identity. Exported FDs and full object-level reference counting are future work.
+
+Memory domains are independent registry entries with an owner (`core`,
+`display` or `accelerator`), name and capability set. The first checkpoint does
+not allocate BO storage, so domain unregistration currently has no storage
+references to drain; future BO and attachment work must add those references and
+must not free a domain while attachments, mappings, jobs or scanout still use it.
+
+There are no cross-provider callbacks or LDI node opens between provider roles.
+Cross-role operations will be core-mediated through BO, memory-domain, fence,
+event and lease contracts. The lock graph, callback matrix and withdrawal
+protocol must be extended before those objects are added.
