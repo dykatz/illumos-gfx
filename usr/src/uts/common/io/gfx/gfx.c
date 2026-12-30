@@ -28,6 +28,10 @@
 #include <sys/gfx/gfx_display_provider.h>
 #include <sys/gfx/gfx_accel_provider.h>
 #include <sys/gfx/gfx_memory_provider.h>
+#include <sys/gfx/gfx_export.h>
+#include <sys/vnode.h>
+#include <sys/vfs_opreg.h>
+#include <sys/fcntl.h>
 
 /*
  * Node minor layout:
@@ -63,6 +67,7 @@ typedef struct gfx_provider_inst {
 	uint32_t gpi_instance;
 	minor_t gpi_minor;
 	uint32_t gpi_open_count;
+	uint32_t gpi_export_count;
 	boolean_t gpi_published;
 	boolean_t gpi_withdrawn;
 } gfx_provider_inst_t;
@@ -74,6 +79,17 @@ typedef struct gfx_open {
 	uint32_t go_clone_id;
 	int go_flags;
 } gfx_open_t;
+
+typedef struct gfx_export_obj {
+	list_node_t geo_link;
+	vnode_t *geo_vnode;
+	gfx_provider_inst_t *geo_provider;
+	uint32_t geo_type;
+	uint32_t geo_rights;
+	uint32_t geo_id;
+	uint32_t geo_refcount;
+	boolean_t geo_withdrawn;
+} gfx_export_obj_t;
 
 typedef struct gfx_memory_domain_entry {
 	list_node_t gmde_link;
@@ -88,9 +104,12 @@ static kmutex_t gfx_lock;
 static list_t gfx_display_providers;
 static list_t gfx_accel_providers;
 static list_t gfx_memory_domains;
+static list_t gfx_export_objects;
 static list_t gfx_opens;
 static uint32_t gfx_next_clone_id = 1;
+static uint32_t gfx_next_export_id = 1;
 static uint32_t gfx_open_count;
+static vnodeops_t *gfx_export_vnodeops;
 
 static int gfx_open(dev_t *, int, int, cred_t *);
 static int gfx_close(dev_t, int, int, cred_t *);
@@ -101,6 +120,17 @@ static int gfx_getinfo(dev_info_t *, ddi_info_cmd_t, void *, void **);
 static int gfx_provider_register_common(gfx_provider_role_t, const void *,
     uint32_t, uint32_t, uint32_t, uint32_t, const char *, uint32_t);
 static int gfx_provider_unregister_common(gfx_provider_role_t, const void *);
+static int gfx_export_vop_open(vnode_t **, int, cred_t *, caller_context_t *);
+static int gfx_export_vop_close(vnode_t *, int, int, offset_t, cred_t *,
+    caller_context_t *);
+static int gfx_export_vop_inactive(vnode_t *, cred_t *, caller_context_t *);
+
+static const fs_operation_def_t gfx_export_vnodeops_table[] = {
+	{ VOPNAME_OPEN, (fs_generic_func_p)gfx_export_vop_open },
+	{ VOPNAME_CLOSE, (fs_generic_func_p)gfx_export_vop_close },
+	{ VOPNAME_INACTIVE, (fs_generic_func_p)gfx_export_vop_inactive },
+	{ NULL, NULL }
+};
 
 static struct cb_ops gfx_cb_ops = {
 	gfx_open, gfx_close, nodev, nodev, nodev, nodev, nodev, gfx_ioctl,
@@ -133,11 +163,28 @@ _init(void)
 	    offsetof(gfx_provider_inst_t, gpi_link));
 	list_create(&gfx_memory_domains, sizeof (gfx_memory_domain_entry_t),
 	    offsetof(gfx_memory_domain_entry_t, gmde_link));
+	list_create(&gfx_export_objects, sizeof (gfx_export_obj_t),
+	    offsetof(gfx_export_obj_t, geo_link));
 	list_create(&gfx_opens, sizeof (gfx_open_t),
 	    offsetof(gfx_open_t, go_link));
-	error = mod_install(&modlinkage);
+
+	error = vn_make_ops("gfx_export", gfx_export_vnodeops_table,
+	    &gfx_export_vnodeops);
 	if (error != 0) {
 		list_destroy(&gfx_opens);
+		list_destroy(&gfx_export_objects);
+		list_destroy(&gfx_memory_domains);
+		list_destroy(&gfx_accel_providers);
+		list_destroy(&gfx_display_providers);
+		mutex_destroy(&gfx_lock);
+		return (error);
+	}
+
+	error = mod_install(&modlinkage);
+	if (error != 0) {
+		vn_freevnodeops(gfx_export_vnodeops);
+		list_destroy(&gfx_opens);
+		list_destroy(&gfx_export_objects);
 		list_destroy(&gfx_memory_domains);
 		list_destroy(&gfx_accel_providers);
 		list_destroy(&gfx_display_providers);
@@ -153,6 +200,7 @@ _fini(void)
 
 	mutex_enter(&gfx_lock);
 	if (!list_is_empty(&gfx_opens) ||
+	    !list_is_empty(&gfx_export_objects) ||
 	    !list_is_empty(&gfx_memory_domains) ||
 	    !list_is_empty(&gfx_display_providers) ||
 	    !list_is_empty(&gfx_accel_providers)) {
@@ -163,7 +211,9 @@ _fini(void)
 
 	error = mod_remove(&modlinkage);
 	if (error == 0) {
+		vn_freevnodeops(gfx_export_vnodeops);
 		list_destroy(&gfx_opens);
+		list_destroy(&gfx_export_objects);
 		list_destroy(&gfx_memory_domains);
 		list_destroy(&gfx_accel_providers);
 		list_destroy(&gfx_display_providers);
@@ -370,6 +420,7 @@ gfx_provider_register_common(gfx_provider_role_t role, const void *desc,
 	p->gpi_instance = instance;
 	p->gpi_minor = minor;
 	p->gpi_open_count = 0;
+	p->gpi_export_count = 0;
 	p->gpi_published = B_FALSE;
 	p->gpi_withdrawn = B_FALSE;
 	(void) strlcpy(p->gpi_name, name, sizeof (p->gpi_name));
@@ -414,7 +465,8 @@ gfx_provider_unregister_common(gfx_provider_role_t role, const void *desc)
 	p = gfx_find_provider_by_desc_locked(role, desc);
 	if (p == NULL) {
 		error = EINVAL;
-	} else if (!p->gpi_published || p->gpi_open_count != 0) {
+	} else if (!p->gpi_published || p->gpi_open_count != 0 ||
+	    p->gpi_export_count != 0) {
 		error = EBUSY;
 	} else {
 		p->gpi_withdrawn = B_TRUE;
@@ -589,6 +641,189 @@ gfx_memory_domain_count_locked(uint32_t owner)
 	return (count);
 }
 
+static boolean_t
+gfx_export_type_rights_valid(uint32_t type, uint32_t rights)
+{
+	switch (type) {
+	case GFX_EXPORT_TYPE_BO:
+		return (rights != 0 &&
+		    (rights & ~GFX_EXPORT_BO_RIGHTS) == 0);
+	case GFX_EXPORT_TYPE_FENCE:
+		return (rights != 0 &&
+		    (rights & ~GFX_EXPORT_FENCE_RIGHTS) == 0);
+	case GFX_EXPORT_TYPE_LEASE:
+		return (rights != 0 &&
+		    (rights & ~GFX_EXPORT_LEASE_RIGHTS) == 0);
+	}
+	return (B_FALSE);
+}
+
+static void
+gfx_export_release_locked(gfx_export_obj_t *obj)
+{
+	if (--obj->geo_refcount != 0)
+		return;
+
+	if (obj->geo_vnode != NULL)
+		obj->geo_vnode->v_data = NULL;
+	list_remove(&gfx_export_objects, obj);
+	if (obj->geo_provider != NULL &&
+	    obj->geo_provider->gpi_export_count > 0)
+		obj->geo_provider->gpi_export_count--;
+	kmem_free(obj, sizeof (*obj));
+}
+
+static int
+gfx_export_vop_open(vnode_t **vpp, int flag, cred_t *credp,
+    caller_context_t *ct)
+{
+	(void) vpp;
+	(void) flag;
+	(void) credp;
+	(void) ct;
+	return (0);
+}
+
+static int
+gfx_export_vop_close(vnode_t *vp, int flag, int count, offset_t offset,
+    cred_t *credp, caller_context_t *ct)
+{
+	gfx_export_obj_t *obj = vp->v_data;
+
+	(void) flag;
+	(void) count;
+	(void) offset;
+	(void) credp;
+	(void) ct;
+	if (obj == NULL)
+		return (0);
+
+	mutex_enter(&gfx_lock);
+	gfx_export_release_locked(obj);
+	mutex_exit(&gfx_lock);
+	return (0);
+}
+
+static int
+gfx_export_vop_inactive(vnode_t *vp, cred_t *credp, caller_context_t *ct)
+{
+	(void) credp;
+	(void) ct;
+	vn_free(vp);
+	return (0);
+}
+
+static int
+gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
+    uint32_t rights, gfx_ioc_export_t *out, file_t **fpp)
+{
+	gfx_export_obj_t *obj;
+	vnode_t *vp;
+	file_t *fp;
+	int fd;
+	int error;
+
+	obj = kmem_zalloc(sizeof (*obj), KM_SLEEP);
+	if (obj == NULL)
+		return (ENOMEM);
+	list_link_init(&obj->geo_link);
+	obj->geo_type = type;
+	obj->geo_rights = rights;
+	obj->geo_provider = provider;
+	obj->geo_refcount = 1;
+	obj->geo_withdrawn = B_FALSE;
+
+	vp = vn_alloc(KM_SLEEP);
+	if (vp == NULL) {
+		kmem_free(obj, sizeof (*obj));
+		return (ENOMEM);
+	}
+	vn_reinit(vp);
+	vn_setops(vp, gfx_export_vnodeops);
+	vp->v_type = VCHR;
+	vp->v_data = obj;
+	obj->geo_vnode = vp;
+
+	mutex_enter(&gfx_lock);
+	if (gfx_dip == NULL || provider == NULL || provider->gpi_withdrawn) {
+		mutex_exit(&gfx_lock);
+		vn_free(vp);
+		kmem_free(obj, sizeof (*obj));
+		return (ENXIO);
+	}
+	obj->geo_id = gfx_next_export_id++;
+	if (gfx_next_export_id == 0)
+		gfx_next_export_id = 1;
+	list_insert_tail(&gfx_export_objects, obj);
+	provider->gpi_export_count++;
+	mutex_exit(&gfx_lock);
+
+	error = falloc(vp, FREAD | FWRITE, &fp, &fd);
+	if (error != 0) {
+		mutex_enter(&gfx_lock);
+		list_remove(&gfx_export_objects, obj);
+		if (provider->gpi_export_count > 0)
+			provider->gpi_export_count--;
+		mutex_exit(&gfx_lock);
+		vn_free(vp);
+		kmem_free(obj, sizeof (*obj));
+		return (error);
+	}
+	setf(fd, fp);
+
+	error = f_setfd_error(fd, FD_CLOEXEC);
+	if (error != 0) {
+		(void) closef(fp);
+		return (error);
+	}
+
+	out->gie_fd = fd;
+	out->gie_object_id = obj->geo_id;
+	*fpp = fp;
+	return (0);
+}
+
+static int
+gfx_export_import_info(int fd, uint32_t req_type, uint32_t req_rights,
+    gfx_ioc_import_t *out)
+{
+	gfx_export_obj_t *obj;
+	file_t *fp;
+	int error = 0;
+
+	if ((fp = getf(fd)) == NULL)
+		return (EBADF);
+	if (fp->f_vnode == NULL ||
+	    vn_getops(fp->f_vnode) != gfx_export_vnodeops) {
+		releasef(fd);
+		return (EBADF);
+	}
+
+	obj = fp->f_vnode->v_data;
+	if (obj == NULL || obj->geo_withdrawn) {
+		releasef(fd);
+		return (ENXIO);
+	}
+
+	mutex_enter(&gfx_lock);
+	if (req_type != 0 && req_type != obj->geo_type)
+		error = EBADF;
+	else if (req_rights != 0 &&
+	    (obj->geo_rights & req_rights) != req_rights)
+		error = EACCES;
+	else if ((obj->geo_rights & GFX_EXPORT_RIGHT_IMPORT) == 0)
+		error = EACCES;
+	if (error == 0) {
+		out->gii_type = obj->geo_type;
+		out->gii_rights = obj->geo_rights;
+		out->gii_object_id = obj->geo_id;
+	}
+	mutex_exit(&gfx_lock);
+
+	releasef(fd);
+	return (error);
+}
+
 static gfx_open_t *
 gfx_open_find_locked(minor_t dev_minor)
 {
@@ -662,6 +897,7 @@ gfx_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 		return (DDI_FAILURE);
 	mutex_enter(&gfx_lock);
 	if (!list_is_empty(&gfx_opens) ||
+	    !list_is_empty(&gfx_export_objects) ||
 	    !list_is_empty(&gfx_memory_domains) ||
 	    !list_is_empty(&gfx_display_providers) ||
 	    !list_is_empty(&gfx_accel_providers)) {
@@ -761,12 +997,86 @@ gfx_close(dev_t dev, int flag, int otyp, cred_t *credp)
 }
 
 static int
+gfx_ioc_export_common(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_export_t ent;
+	gfx_provider_inst_t *provider;
+	file_t *fp = NULL;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gie_size != sizeof (ent) ||
+	    ent.gie_version != GFX_EXPORT_VERSION ||
+	    !gfx_export_type_rights_valid(ent.gie_type, ent.gie_rights))
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	{
+		gfx_open_t *op = gfx_open_find_locked(getminor(dev));
+		if (op == NULL || op->go_provider == NULL) {
+			error = ENXIO;
+		} else {
+			provider = op->go_provider;
+			error = 0;
+		}
+	}
+	mutex_exit(&gfx_lock);
+	if (error != 0)
+		return (error);
+
+	error = gfx_export_create_fd(provider, ent.gie_type, ent.gie_rights,
+	    &ent, &fp);
+	if (error != 0)
+		return (error);
+
+	ent.gie_size = sizeof (ent);
+	ent.gie_version = GFX_EXPORT_VERSION;
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0) {
+		(void) closef(fp);
+		return (EFAULT);
+	}
+	return (0);
+}
+
+static int
+gfx_ioc_import_common(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_import_t ent;
+	int error;
+
+	(void) dev;
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gii_size != sizeof (ent) ||
+	    ent.gii_version != GFX_EXPORT_VERSION ||
+	    (ent.gii_type != 0 &&
+	    !gfx_export_type_rights_valid(ent.gii_type, ent.gii_rights)))
+		return (EINVAL);
+
+	error = gfx_export_import_info(ent.gii_fd, ent.gii_type,
+	    ent.gii_rights, &ent);
+	if (error != 0)
+		return (error);
+
+	ent.gii_size = sizeof (ent);
+	ent.gii_version = GFX_EXPORT_VERSION;
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+static int
 gfx_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr, int *rvalp)
 {
 	gfx_ioc_query_t query;
 	gfx_open_t *op;
 	gfx_provider_inst_t *p;
 
+	if (cmd == GFX_IOC_EXPORT)
+		return (gfx_ioc_export_common(dev, arg, mode));
+	if (cmd == GFX_IOC_IMPORT)
+		return (gfx_ioc_import_common(dev, arg, mode));
 	if (cmd != GFX_IOC_QUERY && cmd != GFX_IOC_DISPLAY_QUERY &&
 	    cmd != GFX_IOC_ACCEL_QUERY)
 		return (ENOTTY);

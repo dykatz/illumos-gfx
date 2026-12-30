@@ -7,3 +7,26 @@
 /usr/src/TAGS
 /usr/src/cscope.*
 
+# Build products and binary artifacts.
+*.o
+*.a
+*.so
+*.so.*
+*.ln
+*.out
+obj32/
+obj64/
+debug32/
+debug64/
+pics/
+
+# In-tree build helpers and generated proto/tool output.
+/usr/src/tools/cw/cw
+/usr/src/tools/proto/
+/usr/src/pkg/packages.*
+/usr/src/pkg/proto_list_*
+/usr/src/pkg/license-list
+
+# Installed/prototyped binaries without extensions.
+/usr/src/cmd/gfxinfo/gfxinfo
+/usr/src/test/os-tests/tests/gfx/gate_a_fd

@@ -395,7 +395,7 @@ Do not include full BO sharing, scheduling, full KMS or hardware drivers in that
 | Memory-domain ownership, export/import and provider-withdrawal lifetime rules | Gate A/B; before Gate C implementation |
 | Cross-role relationship/constraint model and independent reset/power semantics | Gate A; before Gate E implementation |
 | Combined-driver shared-context versus separate-provider module lifecycle | Gate A/B; before combined hardware bring-up |
-| Native per-open and exported-FD mechanism | Gate A proof, Gate B/C implementation |
+| Native per-open and exported-FD mechanism | Gate A prototype code in place for BO, fence and lease FDs; runtime proof required before Gate C implementation |
 | Initial Mesa/GBM/compositor versions and port boundaries | Gate A |
 | Memory-domain BO accounting, cross-role attachments and CPU access rules | Before Gate C implementation |
 | Sync protocol baseline and ambiguous-submit resolution | Before Gate D implementation |

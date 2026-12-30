@@ -9,6 +9,7 @@
 
 #include <sys/types.h>
 #include <sys/gfx/gfx.h>
+#include <sys/gfx/gfx_export.h>
 #include <sys/ioctl.h>
 #include <errno.h>
 #include <string.h>
@@ -60,4 +61,49 @@ gfx_accel_query(int fd, gfx_device_info_t *info)
 {
 	return (gfx_query_common(fd, GFX_IOC_ACCEL_QUERY, info,
 	    GFX_NODE_RENDER));
+}
+
+int
+gfx_export_object(int fd, uint32_t type, uint32_t rights,
+    uint32_t *object_id, int *out_fd)
+{
+	gfx_ioc_export_t ent;
+
+	if (object_id == NULL || out_fd == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gie_size = sizeof (ent);
+	ent.gie_version = GFX_EXPORT_VERSION;
+	ent.gie_type = type;
+	ent.gie_rights = rights;
+	if (ioctl(fd, GFX_IOC_EXPORT, &ent) != 0)
+		return (-1);
+	*object_id = ent.gie_object_id;
+	*out_fd = ent.gie_fd;
+	return (0);
+}
+
+int
+gfx_import_object(int fd, uint32_t type, uint32_t rights, int in_fd,
+    uint32_t *object_id, uint32_t *out_rights)
+{
+	gfx_ioc_import_t ent;
+
+	if (object_id == NULL || out_rights == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gii_size = sizeof (ent);
+	ent.gii_version = GFX_EXPORT_VERSION;
+	ent.gii_type = type;
+	ent.gii_rights = rights;
+	ent.gii_fd = in_fd;
+	if (ioctl(fd, GFX_IOC_IMPORT, &ent) != 0)
+		return (-1);
+	*object_id = ent.gii_object_id;
+	*out_rights = ent.gii_rights;
+	return (0);
 }

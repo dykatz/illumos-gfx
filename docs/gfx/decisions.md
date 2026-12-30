@@ -43,13 +43,50 @@ Status: experimental, Gate A/B work in progress.
   and minor nodes are assigned independently per role.
 - Memory-domain names are unique across all owners. Registration validates
   structure size, version, owner, name and capability bits.
-- Buffer objects, sharing, synchronization, submission, VM, KMS, leases and
-  events are not implemented or advertised.
+- BO storage, mappings, synchronization, submission, VM, KMS, lease semantics
+  and events are not implemented or advertised. Gate A provides only opaque
+  exported-FD handles for BO, fence and lease object types.
+
+## Exported object FD decisions
+
+- Exportable object types are buffer objects, fences and leases. Each has a
+  distinct core-validated object type; BOs support ownership, mapping and
+  attachment semantics, fence FDs support synchronization/query semantics, and
+  lease FDs carry ownership rights without exposing BO storage directly.
+- An exported FD is a private gfx core file description representing a
+  core-owned object plus a set of rights. It is not a raw object ID, not a
+  separate `devfs` node per object, and not an LDI connection.
+- BO identity is canonical: repeated export/import references the same core BO
+  identity and accounting charge, not a new alias or copy.
+- `dup(2)`, `fork(2)` and descriptor passing share the same underlying object
+  reference. A fresh import creates a new client reference to that object.
+- Export atomically returns a close-on-exec FD. Reservation, installation,
+  publication and rollback must survive FD-allocation and `copyout` failure
+  without leaking object references or accounting charges.
+- Exported FDs carry rights. Import validates object type, rights and ownership
+  before granting any operation. Cross-credential and cross-zone imports require
+  explicit permission.
+- Allocation is charged at BO creation and remains charged until the final
+  reference drops, including exported FDs, mappings, attachments, scanout and
+  jobs.
+- Exported FDs pin the object, its memory domain and owning provider role until
+  final release. Provider withdrawal or domain removal must not free storage
+  that is still pinned or quarantined. Operations on invalidated objects use
+  pinned errors such as `ENODEV`, `ENXIO` or `EIO`, not a generic failure.
+- Exported-object sharing must not use raw kernel pointers, PID-based identity
+  or LDI-based internal provider transport.
+- A Gate A prototype now implements opaque BO/fence/lease export and import,
+  close-on-exec, canonical identity across `dup` and `fork`, and provider pin
+  release through the exported FD lifecycle. Runtime verification remains
+  blocked until the modules can be loaded and exercised on an illumos test
+  environment; the mechanism must pass that proof before Gate C BO handle
+  tables or real exported objects are implemented.
 
 ## Open decisions
 
-- The exported-FD mechanism and full object lifetime model must be proven on an
-  illumos system before BOs or exported objects are added.
+- The exported-FD mechanism design decisions are recorded above, and the Gate A
+  prototype code is in place. The prototype still requires an illumos runtime
+  proof before BOs, fences, leases or exported objects are implemented.
 - Minor naming and devfsadm rules for `/dev/gfx/displayN` and `/dev/gfx/renderN`
   require an illumos integration test before this node implementation is
   considered complete.

@@ -25,13 +25,28 @@ identifier is encoded in the upper minor bits of `*devp`; `dup(2)`, `fork(2)`
 and descriptor passing share the same file description and therefore the same
 identity, while independent opens are isolated. `close(9E)` releases the open
 record and drops the provider's open count. PID is never used as client
-identity. Exported FDs and full object-level reference counting are future work.
+identity.
+
+Exported BO, fence and lease FDs will be private gfx core file descriptions
+representing canonical core-owned objects plus validated rights. `dup(2)`,
+`fork(2)` and descriptor passing share the same underlying object reference,
+while a fresh import creates a new client reference to the same object. Export
+must atomically return a close-on-exec FD and roll back cleanly if FD allocation
+or `copyout` fails. Exported FDs pin their object, memory domain and owning
+provider role until the final reference drops. Accounting charges stay active
+across BOs, mappings, attachments, scanout and jobs until that final release.
+The illumos-level mechanism is now prototyped with opaque BO/fence/lease export
+and import, close-on-exec descriptors, canonical identity across `dup` and
+`fork`, and provider pin release through the exported-FD lifecycle.  Runtime
+proof on a loadable illumos environment is still required before Gate C object
+implementations are added.
 
 Memory domains are independent registry entries with an owner (`core`,
 `display` or `accelerator`), name and capability set. The first checkpoint does
 not allocate BO storage, so domain unregistration currently has no storage
-references to drain; future BO and attachment work must add those references and
-must not free a domain while attachments, mappings, jobs or scanout still use it.
+references to drain; future BO, fence and lease work must add those references
+and must not free a domain while attachments, mappings, jobs or scanout still
+use it.
 
 There are no cross-provider callbacks or LDI node opens between provider roles.
 Cross-role operations will be core-mediated through BO, memory-domain, fence,

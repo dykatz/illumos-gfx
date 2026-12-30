@@ -3,6 +3,40 @@
 The test directory is reserved for the Gate B contract suite. Tests require an
 illumos execution environment and are not run on this host.
 
+The Gate A exported-FD prototype lives in `gate_a_fd.c`.  The repository-level
+`run-tests.sh` script builds the tree, builds this test with `make`, installs the
+built `gfx` and `vgfx` modules into `/kernel/drv` and loads/attaches them with
+`devfsadm`, sets the runtime linker paths to the proto-area libraries and runs
+the test:
+
+    ./run-tests.sh [/dev/gfx/display0 /dev/gfx/render0]
+
+Loading the modules requires root or `pfexec` authority.  If `/dev/gfx` nodes
+already exist, the script skips the module-loading step.
+
+The test is not yet installed by the package.  It can also be built manually
+against the in-tree headers and libgfx as follows:
+
+    gcc -Wall -Wextra -Werror -std=gnu99 \
+        -I proto/root_i386/usr/include -I /usr/include \
+        -L proto/root_i386/usr/lib -L proto/root_i386/lib \
+        -o gate_a_fd gate_a_fd.c -lgfx -lc
+
+With the `gfx` and `vgfx` modules loaded it can then be run as:
+
+    ./gate_a_fd /dev/gfx/display0 /dev/gfx/render0
+
+The Gate A proof covers:
+
+- BO, fence and lease export from a display or render node;
+- atomic `FD_CLOEXEC` on the returned descriptor;
+- canonical object identity across `dup`;
+- canonical object identity across `fork`; and
+- import of the same descriptor from the other node.
+
+It does not cover storage, mapping, submission, lease revocation or provider
+withdrawal. Those are Gate C and Gate D work.
+
 The first checkpoint requires coverage for:
 
 - duplicate provider registration per role, including invalid size/version/name

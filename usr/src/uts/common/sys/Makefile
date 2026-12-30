@@ -46,7 +46,8 @@ CHKHDRS= \
 	gfx/gfx_provider.h \
 	gfx/gfx_display_provider.h \
 	gfx/gfx_accel_provider.h \
-	gfx/gfx_memory_provider.h
+	gfx/gfx_memory_provider.h \
+	gfx/gfx_export.h
 
 HDRS=	$(GENHDRS) $(CHKHDRS)
 

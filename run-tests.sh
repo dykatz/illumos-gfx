@@ -1,0 +1,142 @@
+#!/usr/bin/ksh93
+
+#
+# This file and its contents are supplied under the terms of the
+# Common Development and Distribution License ("CDDL"), version 1.0.
+# You may only use this file in accordance with the terms of version
+# 1.0 of the CDDL.
+#
+
+# Copyright 2026 Dylan Katz
+
+#
+# Build the in-tree gfx tree and the Gate A test, then run gate_a_fd with
+# libgfx loaded from the proto area instead of the host's system directories.
+#
+# Usage:
+#   ./run-tests.sh [/dev/gfx/displayN /dev/gfx/renderN]
+#
+
+set -eu
+
+REPO=$(cd "$(dirname "$0")" && pwd)
+MACH=$(uname -p)
+MACH64=$(isainfo -n)
+ROOT="$REPO/proto/root_$MACH"
+TESTDIR="$REPO/usr/src/test/os-tests/tests/gfx"
+TESTBIN="$TESTDIR/gate_a_fd"
+ENVFILE="$REPO/myenv.sh"
+TMPENV=
+
+cleanup()
+{
+	if [ -n "$TMPENV" ]; then
+		rm -f "$TMPENV"
+	fi
+}
+trap cleanup EXIT INT TERM
+
+load_modules()
+{
+	if [ -e /dev/gfx/display0 ] || [ -e /dev/gfx/render0 ]; then
+		return 0
+	fi
+
+	if [ "$(id -u)" -eq 0 ]; then
+		PRIV=
+	elif [ -x /usr/bin/pfexec ] && /usr/bin/pfexec true >/dev/null 2>&1; then
+		PRIV=/usr/bin/pfexec
+	else
+		print -u2 "Root or pfexec authority is required to load the gfx modules."
+		return 1
+	fi
+
+	MODDIR="$ROOT/kernel/drv/$MACH64"
+	CONFDIR="$ROOT/kernel/drv"
+
+	unload_module()
+	{
+		id=$(modinfo | awk -v n="$1" '$0 ~ (" " n " ") {print $1; exit}')
+		if [ -n "$id" ]; then
+			$PRIV /usr/sbin/modunload -i "$id" || {
+				print -u2 "Could not unload old $1 module."
+				return 1
+			}
+		fi
+		return 0
+	}
+
+	unload_module vgfx || return 1
+	unload_module gfx || return 1
+
+	$PRIV cp -f "$MODDIR/gfx" "/kernel/drv/$MACH64/gfx"
+	$PRIV cp -f "$MODDIR/vgfx" "/kernel/drv/$MACH64/vgfx"
+	$PRIV cp -f "$CONFDIR/gfx.conf" /kernel/drv/gfx.conf
+	$PRIV cp -f "$CONFDIR/vgfx.conf" /kernel/drv/vgfx.conf
+
+	if grep -q '^gfx[[:space:]]' /etc/name_to_major; then
+		$PRIV /usr/sbin/modload "/kernel/drv/$MACH64/gfx"
+	else
+		$PRIV /usr/sbin/add_drv gfx
+	fi
+
+	if grep -q '^vgfx[[:space:]]' /etc/name_to_major; then
+		$PRIV /usr/sbin/modload "/kernel/drv/$MACH64/vgfx"
+	else
+		$PRIV /usr/sbin/add_drv vgfx
+	fi
+
+	$PRIV /usr/sbin/devfsadm -i gfx
+}
+
+if [ ! -x /usr/gcc/7/bin/gcc ]; then
+	TMPENV=$(mktemp /tmp/gfx-env.XXXXXX)
+	sed \
+	    -e 's#^export GNUC_ROOT=.*#export GNUC_ROOT=/usr#' \
+	    -e 's#^export PRIMARY_CC=.*#export PRIMARY_CC=gcc,/usr/bin/gcc,gnu#' \
+	    -e 's#^export PRIMARY_CCC=.*#export PRIMARY_CCC=gcc,/usr/bin/g++,gnu#' \
+	    -e 's#^export SHADOW_CCS=.*#export SHADOW_CCS=#' \
+	    -e 's#^export SHADOW_CCCS=.*#export SHADOW_CCCS=#' \
+	    "$REPO/myenv.sh" > "$TMPENV"
+	ENVFILE="$TMPENV"
+fi
+
+cd "$REPO"
+
+#
+# Build the core, providers, libgfx, gfxinfo, headers and package staging.
+#
+/usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
+    "cd usr/src ; make setup"
+/usr/bin/ksh93 "$REPO/tools/bldenv" -d "$ENVFILE" \
+    "cd usr/src/uts ; make install"
+/usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
+    "cd usr/src ; make install"
+
+#
+# Build the Gate A test against the proto headers and libgfx.
+#
+/usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
+    "cd usr/src/test/os-tests/tests/gfx ; make"
+
+#
+# Make the runtime linker find the in-tree libgfx before host libraries.
+#
+LIB32="$ROOT/usr/lib:$ROOT/lib"
+LIB64="$ROOT/usr/lib/$MACH64:$ROOT/lib/$MACH64"
+
+export LD_LIBRARY_PATH="$LIB32:$LIB64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH_32="$LIB32${LD_LIBRARY_PATH_32:+:$LD_LIBRARY_PATH_32}"
+export LD_LIBRARY_PATH_64="$LIB64${LD_LIBRARY_PATH_64:+:$LD_LIBRARY_PATH_64}"
+
+load_modules
+
+if [ "$#" -eq 0 ]; then
+	if [ ! -e /dev/gfx/display0 ] && [ ! -e /dev/gfx/render0 ]; then
+		print -u2 "gfx device nodes are not present after module load."
+		print -u2 "Load gfx and vgfx before running this script."
+		exit 1
+	fi
+fi
+
+exec "$TESTBIN" "$@"

@@ -11,6 +11,7 @@
 #define	_LIBGFX_H
 
 #include <stdint.h>
+#include <sys/gfx/gfx_export.h>
 
 typedef struct gfx_device_info {
 	uint32_t gdi_version;
@@ -25,5 +26,8 @@ typedef struct gfx_device_info {
 extern int gfx_device_query(int, gfx_device_info_t *);
 extern int gfx_display_query(int, gfx_device_info_t *);
 extern int gfx_accel_query(int, gfx_device_info_t *);
+extern int gfx_export_object(int, uint32_t, uint32_t, uint32_t *, int *);
+extern int gfx_import_object(int, uint32_t, uint32_t, int, uint32_t *,
+    uint32_t *);
 
 #endif /* _LIBGFX_H */
