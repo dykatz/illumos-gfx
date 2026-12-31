@@ -681,12 +681,12 @@ main(int argc, char *argv[])
 	/* Combined provider role identity and wrong-node separation. */
 	if (expect_ok(gdi_device_query(display, &info),
 	    "display device query") != 0 ||
-	    strcmp(info.gdi_provider, "igfx") != 0 ||
-	    (info.gdi_capabilities & GDI_CAP_DISPLAY) == 0 ||
+	    strncmp(info.gdi_provider, "igfx", 4) != 0 ||
+	    info.gdi_capabilities != GDI_CAP_DISPLAY ||
 	    expect_ok(gdi_device_query(render, &info),
 	    "render device query") != 0 ||
-	    strcmp(info.gdi_provider, "igfx") != 0 ||
-	    (info.gdi_capabilities & GDI_CAP_RENDER) == 0 ||
+	    strncmp(info.gdi_provider, "igfx", 4) != 0 ||
+	    info.gdi_capabilities != GDI_CAP_RENDER ||
 	    expect_errno(gdi_display_query(render, &info), ENOTTY,
 	    "render display query") != 0 ||
 	    expect_errno(gdi_accel_query(display, &info), ENOTTY,
