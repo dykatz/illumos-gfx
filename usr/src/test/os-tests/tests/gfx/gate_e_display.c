@@ -182,8 +182,8 @@ wait_commit(int fd, uint32_t fence_handle, int expect_error,
 int
 main(int argc, char *argv[])
 {
-	const char *display_path = argc > 2 ? argv[2] : "/dev/gfx/display0";
-	const char *render_path = argc > 3 ? argv[3] : "/dev/gfx/render0";
+	const char *display_path = argc > 1 ? argv[1] : "/dev/gfx/display0";
+	const char *render_path = argc > 2 ? argv[2] : "/dev/gfx/render0";
 	gfx_ioc_display_topology_t topo;
 	gfx_ioc_display_owner_t owner;
 	gfx_ioc_display_commit_t c;
@@ -195,7 +195,7 @@ main(int argc, char *argv[])
 	uint32_t commit_handle = 0;
 	uint32_t cfence = 0, rfence = 0;
 	uint32_t prev_rfence = 0;
-	uint32_t prev_commit = 0;
+	uint32_t prev_commit = 0, prev_commit_id = 0;
 	uint32_t commit_two = 0, cfence_two = 0, rfence_two = 0;
 	uint32_t fail_commit = 0, fail_cfence = 0, fail_rfence = 0;
 	uint32_t stuck_commit = 0, stuck_cfence = 0, stuck_rfence = 0;
@@ -238,7 +238,9 @@ main(int argc, char *argv[])
 	/* Ownership acquisition, exclusion, handoff and release. */
 	if (gfx_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_present != 0 || owner.gdo_powered != 1) {
-		(void) fprintf(stderr, "initial owner state wrong\n");
+		(void) fprintf(stderr, "initial owner state wrong "
+		    "present=%u powered=%u errno=%d\n",
+		    owner.gdo_present, owner.gdo_powered, errno);
 		goto out;
 	}
 	if (expect_ok(gfx_display_owner_acquire(b, 0, &owner),
@@ -445,13 +447,23 @@ main(int argc, char *argv[])
 	    owner.gdo_active_scanouts != 1 ||
 	    gfx_sync_query(d, rfence, &sq) != 0 ||
 	    sq.gsq_status != GFX_SYNC_STATUS_UNSIGNALED) {
-		(void) fprintf(stderr, "first commit state mismatch\n");
+		gfx_ioc_job_query_t dbg_jq;
+		gfx_ioc_sync_query_t dbg_sq;
+		gfx_ioc_display_commit_query_t dbg_cq;
+
+		(void) gfx_job_query(r, job_handle, &dbg_jq);
+		(void) gfx_sync_query(d, dep_handle, &dbg_sq);
+		(void) gfx_display_commit_query(d, commit_handle, &dbg_cq);
+		(void) fprintf(stderr, "first commit state mismatch "
+		    "job=%u dep=%u commit=%u\n", dbg_jq.gjq_state,
+		    dbg_sq.gsq_status, dbg_cq.gdcq_state);
 		goto out;
 	}
 	if (event_read_all(d, &total, &dropped, &last_seq) != 0 ||
 	    total == 0)
 		goto out;
 	prev_commit = commit_handle;
+	prev_commit_id = c.gdc_commit_id;
 	prev_rfence = rfence;
 	commit_handle = cfence = rfence = 0;
 
@@ -486,7 +498,7 @@ main(int argc, char *argv[])
 				if (er2.ger_events[i].gde_type ==
 				    GFX_DISPLAY_EVENT_SCANOUT_RELEASE &&
 				    er2.ger_events[i].gde_object_id ==
-				    prev_commit)
+				    prev_commit_id)
 					saw_release = 1;
 				if (er2.ger_events[i].gde_type ==
 				    GFX_DISPLAY_EVENT_COMMIT_COMPLETE &&
@@ -502,6 +514,10 @@ main(int argc, char *argv[])
 			goto out;
 		}
 	}
+	(void) gfx_display_commit_destroy(d, prev_commit);
+	(void) gfx_sync_destroy(d, prev_rfence);
+	prev_commit = 0;
+	prev_rfence = 0;
 
 	/* Failure after programming begins keeps the old scanout. */
 	set_plane(&c, disp_bo_handle);
@@ -688,6 +704,14 @@ main(int argc, char *argv[])
 
 	/* Stuck commit survives failed reset and dies on successful reset. */
 	set_plane(&c, disp_bo_handle);
+	if (expect_ok(gfx_display_commit(d, &c), "reset base commit") != 0)
+		goto out;
+	commit_handle = c.gdc_handle;
+	cfence = c.gdc_completion_fence_handle;
+	rfence = c.gdc_release_fence_handle;
+	if (wait_commit(d, cfence, 0, "wait reset base commit") != 0)
+		goto out;
+	set_plane(&c, disp_bo_handle);
 	c.gdc_flags = GFX_DISPLAY_COMMIT_FLAG_TEST_STUCK;
 	if (expect_ok(gfx_display_commit(d, &c), "stuck commit") != 0 ||
 	    c.gdc_state != GFX_DISPLAY_STATE_ACTIVE) {
@@ -703,7 +727,9 @@ main(int argc, char *argv[])
 	    gfx_display_commit_query(d, stuck_commit, &cq) != 0 ||
 	    cq.gdcq_state != GFX_DISPLAY_STATE_ACTIVE ||
 	    gfx_display_owner_query(d, &owner) != 0 ||
-	    owner.gdo_active_scanouts != 1) {
+	    owner.gdo_active_scanouts != 1 ||
+	    gfx_sync_query(d, rfence, &sq) != 0 ||
+	    sq.gsq_status != GFX_SYNC_STATUS_UNSIGNALED) {
 		(void) fprintf(stderr, "failed reset changed state\n");
 		goto out;
 	}
@@ -715,10 +741,16 @@ main(int argc, char *argv[])
 	    != 0 ||
 	    gfx_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_active_scanouts != 0 ||
-	    owner.gdo_reset_count == 0) {
+	    owner.gdo_reset_count == 0 ||
+	    gfx_sync_query(d, rfence, &sq) != 0 ||
+	    sq.gsq_status != GFX_SYNC_STATUS_SIGNALED) {
 		(void) fprintf(stderr, "display reset state mismatch\n");
 		goto out;
 	}
+	(void) gfx_display_commit_destroy(d, commit_handle);
+	(void) gfx_sync_destroy(d, cfence);
+	(void) gfx_sync_destroy(d, rfence);
+	commit_handle = cfence = rfence = 0;
 	(void) gfx_display_commit_destroy(d, stuck_commit);
 	(void) gfx_sync_destroy(d, stuck_cfence);
 	(void) gfx_sync_destroy(d, stuck_rfence);

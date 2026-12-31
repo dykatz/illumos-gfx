@@ -2,15 +2,16 @@
 
 ## Status
 
-Gate A, Gate C and Gate D (synchronization, accelerator jobs, VM bind/unbind
+Gate A, Gate C, Gate D (synchronization, accelerator jobs, VM bind/unbind
 transactions, role-scoped reset, scheduler helpers and provider-certified
-completion) are implemented and runtime-tested on illumos (`gate_d_sync`,
-`gate_d_withdraw`, `gate_d_vm`, `gate_d_job`, `gate_d_sched`, `gate_d_race`).
+completion) and the first Gate E display phase are implemented and
+runtime-tested on illumos (`gate_d_sync`, `gate_d_withdraw`, `gate_d_vm`,
+`gate_d_job`, `gate_d_sched`, `gate_d_race`, `gate_e_display`).
 Gate E display ownership, topology, atomic commits, scanout release and
-bounded display events are implemented and statically validated; runtime
-validation of `gate_e_display` is pending. Split-provider module topology and
-Gate E split-topology stress tests remain future work. Physical hardware
-profiles are blocked in `docs/gfx/targets.md`.
+bounded display events are implemented and runtime-tested on illumos
+(`gate_e_display`). Split-provider module topology and Gate E split-topology
+stress tests remain future work. Physical hardware profiles are blocked in
+`docs/gfx/targets.md`.
 
 The full roadmap remains in `illumos-gfx-implementation-handoff.md`. Lifetime
 rationale is in `docs/gfx/lifecycle-locking.md`.

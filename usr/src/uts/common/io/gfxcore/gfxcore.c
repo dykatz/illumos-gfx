@@ -1177,7 +1177,6 @@ gfx_display_commit_complete(const gfx_display_provider_t *provider,
 			continue;
 		if (commit->gdc_state == GFX_DISPLAY_STATE_ACTIVE &&
 		    commit->gdc_provider_active) {
-			commit->gdc_provider_active = B_FALSE;
 			gfx_display_commit_hold_locked(commit);
 			gfx_display_commit_complete_locked(commit,
 			    status == GFX_DISPLAY_COMPLETE_OK);
@@ -3619,6 +3618,7 @@ gfx_job_terminalize_locked(gfx_job_t *job, boolean_t error)
 	}
 	gfx_job_release_locked(job);
 	gfx_scheduler_dispatch_locked();
+	gfx_display_progress_locked();
 }
 
 static void
@@ -5056,9 +5056,9 @@ gfx_ioc_display_commit(dev_t dev, intptr_t arg, int mode)
 	    ent.gdc_plane_count == 0 ||
 	    ent.gdc_plane_count > GFX_DISPLAY_MAX_PLANES ||
 	    ent.gdc_dep_count > GFX_DISPLAY_MAX_DEPS ||
-	    ent.gdc_reserved0 != 0 || ent.gdc_reserved1[0] != 0 ||
-	    ent.gdc_reserved1[1] != 0 || ent.gdc_reserved1[2] != 0 ||
-	    ent.gdc_reserved1[3] != 0)
+	    ent.gdc_reserved0 != 0 || ent.gdc_reserved2 != 0 ||
+	    ent.gdc_reserved1[0] != 0 || ent.gdc_reserved1[1] != 0 ||
+	    ent.gdc_reserved1[2] != 0 || ent.gdc_reserved1[3] != 0)
 		return (EINVAL);
 	validate_only = (ent.gdc_flags & GFX_DISPLAY_COMMIT_FLAG_VALIDATE) != 0;
 	blocking = (ent.gdc_flags & GFX_DISPLAY_COMMIT_FLAG_BLOCKING) != 0;
@@ -5114,6 +5114,8 @@ gfx_ioc_display_commit(dev_t dev, intptr_t arg, int mode)
 	}
 	(void) memset(&state, 0, sizeof (state));
 	state.gds_plane_count = ent.gdc_plane_count;
+	if (commit != NULL)
+		commit->gdc_plane_count = ent.gdc_plane_count;
 
 	mutex_enter(&gfx_lock);
 	op = gfx_open_find_locked(getminor(dev));
@@ -5748,8 +5750,7 @@ gfx_ioc_display_event_read(dev_t dev, intptr_t arg, int mode)
 	    ent.ger_version != GFX_DISPLAY_EVENT_VERSION ||
 	    ent.ger_count > GFX_DISPLAY_EVENT_READ_MAX ||
 	    ent.ger_reserved0 != 0 || ent.ger_reserved1 != 0 ||
-	    ent.ger_reserved2[0] != 0 || ent.ger_reserved2[1] != 0 ||
-	    ent.ger_reserved2[2] != 0 || ent.ger_reserved2[3] != 0)
+	    ent.ger_reserved2 != 0 || ent.ger_reserved3 != 0)
 		return (EINVAL);
 
 	mutex_enter(&gfx_lock);

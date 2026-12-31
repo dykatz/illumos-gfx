@@ -176,12 +176,13 @@ typedef struct gfx_ioc_display_commit {
 	uint32_t gdc_completion_fence_id;
 	uint32_t gdc_release_fence_handle;
 	uint32_t gdc_release_fence_id;
-	uint32_t gdc_dep_handles[GFX_DISPLAY_MAX_DEPS];
-	uint32_t gdc_reserved0;
 	uint64_t gdc_delay_ns;
 	uint64_t gdc_timeout_ns;
 	uint64_t gdc_dep_points[GFX_DISPLAY_MAX_DEPS];
+	uint32_t gdc_dep_handles[GFX_DISPLAY_MAX_DEPS];
 	gfx_display_plane_state_t gdc_planes[GFX_DISPLAY_MAX_PLANES];
+	uint32_t gdc_reserved0;
+	uint32_t gdc_reserved2;
 	uint64_t gdc_reserved1[4];
 } gfx_ioc_display_commit_t;
 
@@ -273,8 +274,9 @@ typedef struct gfx_ioc_display_event_read {
 	uint32_t ger_dropped;
 	uint32_t ger_reserved0;
 	uint32_t ger_reserved1;
+	uint32_t ger_reserved2;
+	uint32_t ger_reserved3;
 	gfx_display_event_t ger_events[GFX_DISPLAY_EVENT_READ_MAX];
-	uint64_t ger_reserved2[4];
 } gfx_ioc_display_event_read_t;
 
 #define	GFX_IOC_DISPLAY_TOPOLOGY	_IOWR('G', 0x50, \

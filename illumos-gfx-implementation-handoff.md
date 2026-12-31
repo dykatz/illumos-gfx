@@ -329,10 +329,10 @@ explicit revocation/handoff and owner-close release, atomic plane commits with
 provider-certified completion, input fences, completion and scanout-release
 fences, explicit disable/power/reset, bounded framed event queues with poll and
 overflow recovery, and renderer-to-display and display-to-accelerator fence
-flows are implemented and statically validated (`gate_e_display` runtime
-validation pending). Split-provider module topology, independent provider
-withdrawal tests and split-topology stress coverage remain to be implemented
-before this gate can pass.
+flows are implemented and runtime-tested on illumos (`gate_e_display`).
+Split-provider module topology, independent provider withdrawal tests and
+split-topology stress coverage remain to be implemented before this gate can
+pass.
 
 Deliver atomic display transactions, ownership, event queueing, input/output synchronization and explicit scanout release. Exercise the split in both topologies: (1) a combined driver registering display and accelerator roles against a shared private device context, and (2) separate display and accelerator providers/modules. Neither role may reach into the other's private structures or use LDI node calls for cross-role coordination.
 
