@@ -379,9 +379,11 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   transcoder A configured; DPC/DPD are disabled. A display-owned system-memory
   domain and restricted HDMIB/DDI B/transcoder A scanout commit path are now
   implemented: display setup captures the firmware pipe A timing and verifies
-  the active path; commits map the core BO through GGTT on a display taskq,
-  program the DDI/transcoder/pipe/plane state, complete through core, and
-  unmap the previous scanout on replacement/disable/reset/shutdown. This path
+  the active path; commits map the core BO into the firmware display
+  surface's saved contiguous GGTT PTE range (saving/restoring original PTEs),
+  program the DDI/transcoder/pipe/plane state on a display taskq, and
+  complete through core; replacement saves PTEs for rollback and
+  disable/reset/shutdown restore the original firmware PTEs. This path
   reuses the firmware pipe timing and shared PLL/clock frequency and does not
   retrain HDMI or restore the console; it awaits hardware validation. The
   current console is `vgatext` on the legacy VGA path; a console recovery

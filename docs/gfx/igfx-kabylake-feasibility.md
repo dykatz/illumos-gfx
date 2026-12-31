@@ -61,8 +61,12 @@ transcoder A configured). The restricted HDMIB/DDI B/transcoder A scanout
 commit path was then implemented: display setup captures the firmware
 pipe A timing and verifies the active path; commit maps the core BO through
 GGTT, programs the DDI/transcoder/pipe/primary-plane state on a display taskq,
-completes through the core display API, and releases/unmaps the previous
-scanout on replacement, disable, reset or shutdown. This path does not
+completes through the core display API, and restores the saved firmware
+surface PTEs on disable, reset or shutdown. Because firmware-handoff GGTT PTEs
+are too fragmented for a fresh 1920x1080 contiguous allocation (the allocator
+reported `max_free_run=85` pages for a 2025-page request), the restricted path
+reuses the firmware-programmed display surface's existing contiguous GGTT PTE
+range and saves its original PTEs for restore. This path does not
 reprogram the shared display PLL/clock frequency, retrain the HDMI link or
 restore the console; it awaits hardware validation. The host was left unbound
 with `igfx` unloaded and SLiM disabled.
@@ -697,13 +701,15 @@ and requires the selected connector to be HDMIB on DDI B with transcoder A
 routed to port B, the DDI buffer enabled and a valid non-NONE port clock
 selection. A display-owned system-memory domain is registered for display
 role BOs. Commits validate that the plane/head is the selected connector and
-that the requested mode matches the captured active pipe mode, bind the BO
-pages, allocate a GGTT range, and on a display taskq program `TRANS_CLK_SEL_A`,
+that the requested mode and stride match the captured active pipe mode, bind
+the BO pages, save and replace the firmware display surface's existing
+contiguous GGTT PTE range, and on a display taskq program `TRANS_CLK_SEL_A`,
 `TRANS_DDI_FUNC_CTL_A` (HDMI/8bpc/port B), `DDI_BUF_CTL_B`, pipe timing,
 `PIPECONF`, and primary plane `DSPSTRIDE`/`DSPSIZE`/`DSPOFFSET`/`DSPADDR`/
-`DSPSURF`/`DSPCNTR`. The previous scanout mapping is unmapped after the new
-surface is programmed, and disable/reset/shutdown disable the plane and
-release the mapping. `gate_f_igfx_scanout` exercises validate-only mode
+`DSPSURF`/`DSPCNTR`. On replacement the same fixed surface range is
+rewritten after saving the current PTEs for rollback; on failure the saved
+PTEs are restored, and on disable/reset/shutdown the plane is disabled and
+the original firmware PTEs are restored. `gate_f_igfx_scanout` exercises validate-only mode
 discovery, negative layout rejection, commit/replacement/disable/reset fences
 and owner scanout state. The implementation deliberately reuses the
 firmware-programmed pipe timing and shared clock/PLL frequency; PLL

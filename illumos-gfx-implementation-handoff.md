@@ -407,9 +407,9 @@ with HDMIB `edid=present` and all accelerator jobs completing. A read-only
 DDI/HDMI path probe was hardware-validated: HDMIB is selected on DDI B with
 its DDI buffer enabled and transcoder A configured; DPC/DPD DDI buffers are
 disabled. A restricted HDMIB/DDI B/transcoder A scanout commit path is
-implemented using captured firmware pipe timing, GGTT BO mapping and
-display-taskq plane/pipe/DDI programming with release/unmap and reset, and
-awaits hardware validation. This is not yet a full core accelerator-role
+implemented using captured firmware pipe timing, the firmware display
+surface's saved contiguous GGTT PTE range, and display-taskq plane/pipe/DDI
+programming with rollback/restore and reset; it awaits hardware validation. This is not yet a full core accelerator-role
 `I01` result or display `I02`/`C10` evidence; full GPUVM isolation/security,
 full fault containment, PLL/link modesetting and console recovery remain.
 NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
