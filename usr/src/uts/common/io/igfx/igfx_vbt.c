@@ -372,7 +372,7 @@ igfx_vbt_probe(dev_info_t *dip, ddi_acc_handle_t cfg, igfx_vbt_info_t *info)
 	return (rc);
 }
 
-static const char *
+const char *
 igfx_vbt_port_name(uint8_t port)
 {
 	switch (port) {

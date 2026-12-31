@@ -50,5 +50,6 @@ typedef struct igfx_vbt_info {
 
 int igfx_vbt_probe(dev_info_t *, ddi_acc_handle_t, igfx_vbt_info_t *);
 void igfx_vbt_log(const igfx_vbt_info_t *);
+const char *igfx_vbt_port_name(uint8_t);
 
 #endif /* _IGFX_VBT_H */

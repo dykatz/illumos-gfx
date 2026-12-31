@@ -16,8 +16,9 @@
 # module.
 #
 # With --igfx, also run the full synthetic suite, then temporarily bind the
-# Intel igfx driver (bringup_selftest=1, bringup_provider=1), run the Gate F
-# igfx hardware tests, and clean up the igfx alias/module/config/path state.
+# Intel igfx driver (bringup_selftest=1, bringup_provider=1, bringup_display=1),
+# run the Gate F igfx hardware tests, and clean up the igfx
+# alias/module/config/path state.
 # This loads kernel modules and executes hardware tests; get explicit approval
 # before running it.
 #
@@ -42,6 +43,7 @@ IGFX_MODE=0
 IGFX_DEV_PATH=${IGFX_DEV_PATH:-/devices/pci@0,0/display@2}
 IGFX_PCI_ALIAS=${IGFX_PCI_ALIAS:-pci8086,5912}
 IGFX_RENDER_NODE=${IGFX_RENDER_NODE:-}
+IGFX_DISPLAY_NODE=${IGFX_DISPLAY_NODE:-}
 IGFX_TMPDIR=
 IGFX_CLEANUP_NEEDED=0
 PRIV=
@@ -62,6 +64,7 @@ usage()
 	print "  IGFX_DEV_PATH     device path (default $IGFX_DEV_PATH)"
 	print "  IGFX_PCI_ALIAS    PCI alias (default $IGFX_PCI_ALIAS)"
 	print "  IGFX_RENDER_NODE  render node (default: detect newly attached node)"
+	print "  IGFX_DISPLAY_NODE display node (default: detect newly attached node)"
 }
 
 igfx_cleanup()
@@ -120,7 +123,10 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_provider.d" \
 		    "$TESTDIR/gate_f_igfx_job" \
 		    "$TESTDIR/gate_f_igfx_job.o" \
-		    "$TESTDIR/gate_f_igfx_job.d"
+		    "$TESTDIR/gate_f_igfx_job.d" \
+		    "$TESTDIR/gate_f_igfx_display" \
+		    "$TESTDIR/gate_f_igfx_display.o" \
+		    "$TESTDIR/gate_f_igfx_display.d"
 	fi
 	if [ -n "$IGFX_TMPDIR" ]; then
 		rm -rf "$IGFX_TMPDIR"
@@ -442,9 +448,37 @@ wait_for_igfx_render()
 	return 1
 }
 
+wait_for_igfx_display()
+{
+	i=1
+	candidate=
+
+	while [ "$i" -le 5 ]; do
+		if [ -n "$IGFX_DISPLAY_NODE" ]; then
+			if [ -e "$IGFX_DISPLAY_NODE" ]; then
+				return 0
+			fi
+		else
+			for candidate in /devices/pseudo/gfx@0:display*; do
+				[ -e "$candidate" ] || continue
+				if printf '%s\n' "$before_display" |
+				    grep -Fxq "$candidate"; then
+					continue
+				fi
+				IGFX_DISPLAY_NODE="$candidate"
+				return 0
+			done
+		fi
+		sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
 igfx_setup()
 {
 	before_render=
+	before_display=
 
 	if [ "$HAVE_PRIV" -ne 1 ]; then
 		print -u2 "Root or pfexec authority is required for --igfx."
@@ -461,6 +495,7 @@ igfx_setup()
 	IGFX_CLEANUP_NEEDED=1
 
 	before_render=$(ls /devices/pseudo/gfx@0:render* 2>/dev/null || true)
+	before_display=$(ls /devices/pseudo/gfx@0:display* 2>/dev/null || true)
 
 	$PRIV cp -f "$ROOT/kernel/drv/$MACH64/igfx" \
 	    "/kernel/drv/$MACH64/igfx"
@@ -480,7 +515,11 @@ igfx_setup()
 			return 1
 		}
 	fi
-	$PRIV chmod 0666 "$IGFX_RENDER_NODE"
+	if ! wait_for_igfx_display; then
+		print -u2 "igfx display node did not appear after attach."
+		return 1
+	fi
+	$PRIV chmod 0666 "$IGFX_RENDER_NODE" "$IGFX_DISPLAY_NODE"
 
 	#
 	# Remove the temporary PCI alias as soon as the device is attached.
@@ -497,6 +536,7 @@ igfx_setup()
 		rm -f "$tmp" "$tmp.2"
 	' sh "$IGFX_PCI_ALIAS" "pciex8086,5912" >/dev/null 2>&1 || true
 	print "igfx render node: $IGFX_RENDER_NODE"
+	print "igfx display node: $IGFX_DISPLAY_NODE"
 }
 
 run_igfx_tests()
@@ -504,6 +544,7 @@ run_igfx_tests()
 	igfx_setup
 	"$TESTDIR/gate_f_igfx_provider" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
+	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
 }
 
 while [ "$#" -gt 0 ]; do

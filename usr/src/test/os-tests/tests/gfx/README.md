@@ -19,18 +19,20 @@ build.
 The `--igfx` flag runs the same build/module/synthetic-suite path, then
 temporarily binds the Intel `igfx` driver with `bringup_selftest=1`,
 `bringup_provider=1` and `bringup_display=1` (read-only VBT/OpRegion
-discovery), runs `gate_f_igfx_provider` and `gate_f_igfx_job` on the newly
-attached render node, removes the temporary PCI alias immediately after
-attach, and cleans up the `igfx` module, config, alias, `path_to_inst` entry
-and test binaries on exit. It requires root or `pfexec` authority and loads
-kernel modules/runs hardware tests:
+discovery plus restricted display-provider topology), runs
+`gate_f_igfx_provider`, `gate_f_igfx_job` and `gate_f_igfx_display` on the
+newly attached render/display nodes, removes the temporary PCI alias
+immediately after attach, and cleans up the `igfx` module, config, alias,
+`path_to_inst` entry and test binaries on exit. It requires root or `pfexec`
+authority and loads kernel modules/runs hardware tests:
 
 ```sh
 ./run-tests.sh --igfx
 ```
 
-`IGFX_DEV_PATH`, `IGFX_PCI_ALIAS` and `IGFX_RENDER_NODE` may override the
-default device path, PCI alias and render node detection.
+`IGFX_DEV_PATH`, `IGFX_PCI_ALIAS`, `IGFX_RENDER_NODE` and
+`IGFX_DISPLAY_NODE` may override the default device path, PCI alias and
+render/display node detection.
 
 Individual tests can also be built and run after loading modules:
 
@@ -56,8 +58,9 @@ make
 ```
 
 `gate_f_igfx_provider` and `gate_f_igfx_job` require an attached igfx device
-with `bringup_provider=1`; they are run by `./run-tests.sh --igfx`, or
-individually by passing their render node explicitly:
+with `bringup_provider=1`; `gate_f_igfx_display` requires
+`bringup_display=1`. They are run by `./run-tests.sh --igfx`, or
+individually by passing their render or display node explicitly:
 
 ```sh
 ./gate_f_igfx_provider /dev/gfx/render0
@@ -220,6 +223,15 @@ identity, blitter engine discovery, accelerator-owned system-memory BO
 accounting, queue lifecycle, and clean job failure until BO/VM/job execution is
 wired. It requires hardware and `bringup_provider=1`; it is not synthetic
 hardware-execution evidence and does not test the internal blitter self-test.
+
+### Gate F igfx restricted display provider
+
+`gate_f_igfx_display` checks display-node identity and wrong-node rejection,
+queries the VBT-derived connector/head/plane topology, and exercises owner
+acquire/release plus power-off/on, disable and reset callbacks. The provider
+is restricted: connector status is `UNKNOWN`, commit requests fail closed
+with `ENOTSUP`, and no scanout/modesetting is claimed. It requires hardware
+and `bringup_display=1`; it is not `I02`/`C10` evidence.
 
 ### Gate F igfx restricted BO job execution
 

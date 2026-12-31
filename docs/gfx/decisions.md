@@ -357,8 +357,11 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   OpRegion using the raw ASLS offset, marks the synthetic PCI regspec
   relocatable so the PCI nexus does not substitute the device's BAR address,
   and parses the VBT/BDB child table (VBT 100, BDB 209, child size 38; DPA,
-  HDMIB, DPC, DPD and DPE entries) on the target. The display role is still
-  pending connected-output confirmation, display provider/register
+  HDMIB, DPC, DPD and DPE entries) on the target. A restricted display
+  provider path builds up to four VBT-derived connector/head/plane
+  descriptors with `UNKNOWN` status and fail-closed `ENOTSUP` commits; it is
+  independent of the accelerator role and awaits hardware validation. The
+  display role is still pending connected-output confirmation, real scanout
   programming and console recovery. The current console is `vgatext` on the
   legacy VGA path; a console recovery procedure is required before hardware
   modesetting tests.

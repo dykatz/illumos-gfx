@@ -42,6 +42,7 @@
 #include <sys/gfx/gfx.h>
 #include <sys/gfx/gfx_provider.h>
 #include <sys/gfx/gfx_accel_provider.h>
+#include <sys/gfx/gfx_display_provider.h>
 #include <sys/gfx/gfx_memory_provider.h>
 #include <sys/gfx/gfx_bo.h>
 
@@ -109,8 +110,18 @@ struct igfx_state {
 	gfx_engine_desc_t is_engine;
 	gfx_accel_ops_t	is_accel_ops;
 	gfx_accel_provider_t is_accel_provider;
+	gfx_display_ops_t is_display_ops;
+	gfx_display_provider_t is_display_provider;
+	gfx_display_connector_desc_t
+	    is_connectors[GFX_DISPLAY_MAX_CONNECTORS];
+	gfx_display_head_desc_t is_heads[GFX_DISPLAY_MAX_HEADS];
+	gfx_display_plane_desc_t is_planes[GFX_DISPLAY_MAX_PLANES];
+	uint32_t	is_connector_count;
+	uint32_t	is_head_count;
+	uint32_t	is_plane_count;
 	gfx_memory_domain_t is_memory_domain;
 	boolean_t	is_provider_registered;
+	boolean_t	is_display_registered;
 	boolean_t	is_memory_registered;
 	ddi_taskq_t	*is_taskq;
 	ddi_taskq_t	*is_irq_taskq;
@@ -2263,6 +2274,203 @@ igfx_cleanup_jobs(igfx_state_t *st)
 	mutex_destroy(&st->is_ggtt_lock);
 }
 
+static uint32_t
+igfx_display_connector_type(const igfx_vbt_child_t *child)
+{
+	switch (child->ivc_dvo_port) {
+	case 0:
+	case 1:
+	case 2:
+	case 3:
+		return (GFX_DISPLAY_CONNECTOR_HDMI);
+	case 4:
+		return (GFX_DISPLAY_CONNECTOR_DISPLAYPORT);
+	case 5:
+		return (GFX_DISPLAY_CONNECTOR_HDMI);
+	case 6:
+		return (GFX_DISPLAY_CONNECTOR_VGA);
+	case 7:
+	case 8:
+	case 9:
+	case 10:
+	case 11:
+	case 12:
+		return (GFX_DISPLAY_CONNECTOR_DISPLAYPORT);
+	default:
+		return (0);
+	}
+}
+
+static int
+igfx_display_validate(void *priv, const gfx_display_state_t *state)
+{
+	igfx_state_t *st = priv;
+	uint32_t i;
+
+	if (st == NULL || state == NULL || state->gds_plane_count == 0 ||
+	    state->gds_plane_count > st->is_plane_count)
+		return (EINVAL);
+	for (i = 0; i < state->gds_plane_count; i++) {
+		const gfx_display_state_plane_t *plane =
+		    &state->gds_planes[i];
+		const gfx_display_plane_desc_t *desc;
+
+		if (plane->gdsp_plane_id >= st->is_plane_count ||
+		    plane->gdsp_head_id >= st->is_head_count ||
+		    plane->gdsp_format == 0 ||
+		    (plane->gdsp_format & ~GFX_FORMAT_MASK) != 0 ||
+		    plane->gdsp_width == 0 || plane->gdsp_height == 0)
+			return (EINVAL);
+		desc = &st->is_planes[plane->gdsp_plane_id];
+		if (desc->gdpd_head_id != plane->gdsp_head_id ||
+		    (plane->gdsp_format & desc->gdpd_formats) == 0 ||
+		    plane->gdsp_width > desc->gdpd_max_width ||
+		    plane->gdsp_height > desc->gdpd_max_height ||
+		    plane->gdsp_stride <
+		    (uint64_t)plane->gdsp_width * 4 ||
+		    plane->gdsp_offset > plane->gdsp_bo_size)
+			return (EINVAL);
+	}
+	return (0);
+}
+
+static int
+igfx_display_commit(void *priv, uint64_t commit_id,
+    const gfx_display_state_t *state, uint32_t flags, uint64_t delay_ns)
+{
+	(void) priv;
+	(void) commit_id;
+	(void) state;
+	(void) flags;
+	(void) delay_ns;
+	return (ENOTSUP);
+}
+
+static void
+igfx_display_cancel(void *priv, uint64_t commit_id)
+{
+	(void) priv;
+	(void) commit_id;
+}
+
+static int
+igfx_display_disable_scanout(void *priv)
+{
+	(void) priv;
+	return (0);
+}
+
+static int
+igfx_display_set_power(void *priv, uint32_t on)
+{
+	(void) priv;
+	(void) on;
+	return (0);
+}
+
+static int
+igfx_display_reset(void *priv)
+{
+	(void) priv;
+	return (0);
+}
+
+static int
+igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
+{
+	uint32_t i;
+	uint32_t count = 0;
+	uint32_t skipped = 0;
+
+	(void) memset(st->is_connectors, 0, sizeof (st->is_connectors));
+	(void) memset(st->is_heads, 0, sizeof (st->is_heads));
+	(void) memset(st->is_planes, 0, sizeof (st->is_planes));
+	if (vbt == NULL || !vbt->ivi_found || !vbt->ivi_bdb_found)
+		return (-1);
+	for (i = 0; i < vbt->ivi_child_count; i++) {
+		const igfx_vbt_child_t *child = &vbt->ivi_children[i];
+		gfx_display_connector_desc_t *conn;
+		gfx_display_head_desc_t *head;
+		gfx_display_plane_desc_t *plane;
+		uint32_t type;
+
+		if (child->ivc_handle == 0 && child->ivc_device_type == 0)
+			continue;
+		type = igfx_display_connector_type(child);
+		if (type == 0)
+			continue;
+		if (count >= GFX_DISPLAY_MAX_CONNECTORS) {
+			skipped++;
+			continue;
+		}
+		conn = &st->is_connectors[count];
+		conn->gdcd_id = count;
+		conn->gdcd_type = type;
+		conn->gdcd_status = GFX_DISPLAY_CONNECTOR_UNKNOWN;
+		conn->gdcd_reserved = 0;
+		(void) snprintf(conn->gdcd_name, sizeof (conn->gdcd_name),
+		    "igfx-%s", igfx_vbt_port_name(child->ivc_dvo_port));
+		head = &st->is_heads[count];
+		head->gdhd_id = count;
+		head->gdhd_connector_id = count;
+		head->gdhd_max_width = 4096;
+		head->gdhd_max_height = 2160;
+		head->gdhd_capabilities = 0;
+		plane = &st->is_planes[count];
+		plane->gdpd_id = count;
+		plane->gdpd_head_id = count;
+		plane->gdpd_formats = GFX_FORMAT_XRGB8888 |
+		    GFX_FORMAT_ARGB8888 | GFX_FORMAT_XBGR8888;
+		plane->gdpd_max_width = 4096;
+		plane->gdpd_max_height = 2160;
+		plane->gdpd_stride_align = 64;
+		count++;
+	}
+	if (skipped != 0) {
+		cmn_err(CE_WARN,
+		    "igfx: display topology truncated: %u VBT connector(s) "
+		    "skipped", skipped);
+	}
+	if (count == 0)
+		return (-1);
+	st->is_connector_count = count;
+	st->is_head_count = count;
+	st->is_plane_count = count;
+	(void) memset(&st->is_display_ops, 0, sizeof (st->is_display_ops));
+	st->is_display_ops.gdo_size = sizeof (gfx_display_ops_t);
+	st->is_display_ops.gdo_version = GFX_DISPLAY_OPS_VERSION;
+	st->is_display_ops.gdo_validate = igfx_display_validate;
+	st->is_display_ops.gdo_commit = igfx_display_commit;
+	st->is_display_ops.gdo_cancel = igfx_display_cancel;
+	st->is_display_ops.gdo_disable_scanout = igfx_display_disable_scanout;
+	st->is_display_ops.gdo_set_power = igfx_display_set_power;
+	st->is_display_ops.gdo_reset = igfx_display_reset;
+	(void) memset(&st->is_display_provider, 0,
+	    sizeof (st->is_display_provider));
+	st->is_display_provider.gdp_size = sizeof (gfx_display_provider_t);
+	st->is_display_provider.gdp_version = GFX_DISPLAY_PROVIDER_VERSION;
+	st->is_display_provider.gdp_name = st->is_name;
+	st->is_display_provider.gdp_capabilities = GFX_CAP_DISPLAY;
+	st->is_display_provider.gdp_connectors = st->is_connectors;
+	st->is_display_provider.gdp_connector_count = count;
+	st->is_display_provider.gdp_heads = st->is_heads;
+	st->is_display_provider.gdp_head_count = count;
+	st->is_display_provider.gdp_planes = st->is_planes;
+	st->is_display_provider.gdp_plane_count = count;
+	st->is_display_provider.gdp_ops = &st->is_display_ops;
+	st->is_display_provider.gdp_priv = st;
+	return (0);
+}
+
+static int
+igfx_display_register(igfx_state_t *st)
+{
+	if (gfx_display_provider_register(&st->is_display_provider) != 0)
+		return (-1);
+	st->is_display_registered = B_TRUE;
+	return (0);
+}
+
 static void
 igfx_init_provider(igfx_state_t *st, int instance)
 {
@@ -2331,6 +2539,11 @@ igfx_init_provider(igfx_state_t *st, int instance)
 static void
 igfx_cleanup_registration(igfx_state_t *st)
 {
+	if (st->is_display_registered) {
+		(void) gfx_display_provider_unregister(
+		    &st->is_display_provider);
+		st->is_display_registered = B_FALSE;
+	}
 	if (st->is_provider_registered) {
 		(void) gfx_accel_provider_unregister(&st->is_accel_provider);
 		st->is_provider_registered = B_FALSE;
@@ -2550,9 +2763,25 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_display", 0) != 0) {
 		igfx_vbt_info_t vbt;
+		int vbt_rc;
 
-		(void) igfx_vbt_probe(dip, st->is_cfg, &vbt);
+		vbt_rc = igfx_vbt_probe(dip, st->is_cfg, &vbt);
 		igfx_vbt_log(&vbt);
+		if (vbt_rc == 0 && igfx_display_setup(st, &vbt) == 0) {
+			if (igfx_display_register(st) == 0) {
+				cmn_err(CE_NOTE,
+				    "igfx: restricted display provider "
+				    "registered; connectors=%u",
+				    st->is_connector_count);
+			} else {
+				cmn_err(CE_WARN,
+				    "igfx: display provider registration "
+				    "failed");
+			}
+		} else {
+			cmn_err(CE_WARN,
+			    "igfx: display topology unavailable");
+		}
 	}
 
 	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,

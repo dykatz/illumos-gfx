@@ -34,10 +34,15 @@ cancels jobs, resets the blitter, and reports failure without terminalizing
 core jobs; failed reset marks the role wedged and rejects new work until a
 successful reset. Read-only VBT discovery now maps the ACPI OpRegion
 physical page (honoring the ASLS offset), parses VBT/BDB headers and logs
-the child-device topology without programming display registers or
-publishing a display role. Full GPUVM isolation/security, full
-fault-containment matrices and display programming are not implemented.
-The host was left unbound with `igfx` unloaded and SLiM disabled.
+the child-device topology without programming display registers. Full GPUVM
+isolation/security, full fault-containment matrices and display programming
+are not implemented.
+Restricted display-provider registration is implemented but has not yet
+been hardware-validated: with `bringup_display=1`, VBT child entries are
+turned into connector/head/plane descriptors (up to the UAPI limit of four
+connectors, status `UNKNOWN`), and commit callbacks fail closed with
+`ENOTSUP` until real scanout programming exists. The host was left unbound
+with `igfx` unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -546,6 +551,27 @@ during the first 60 seconds of boot and `run-tests.sh --igfx` removes the
 temporary PCI alias immediately after attach; cleanup also removes the
 canonical `/pci@0,0/display@2` `path_to_inst` entry.
 
+## Restricted display-provider implementation (pending hardware validation)
+
+With `bringup_display=1`, the driver now builds a restricted display
+topology from the parsed VBT child table and registers a display provider
+role (`GFX_CAP_DISPLAY`) with `gfxcore`. Each non-empty VBT child with a
+known port is mapped to a connector type (HDMIA-D -> HDMI; DPB-F/DPA-DPE ->
+DisplayPort; LVDS/eDP -> DisplayPort; CRT -> VGA) and gets a matching head
+and plane descriptor. The UAPI currently allows four connectors/heads/planes,
+so the target's five non-empty VBT child entries are truncated to four and a
+warning is logged; connector status remains `UNKNOWN` because DDC/DPCD
+connected-output detection is not implemented yet.
+
+The restricted display callbacks validate plane state structurally, report
+commit requests as `ENOTSUP` (fail closed, no scanout programming), and
+acknowledge disable/power/reset without touching display hardware. Display
+provider registration is independent of the accelerator role. A new
+hardware-only `gate_f_igfx_display` test and display-node detection in
+`run-tests.sh --igfx` were added; this implementation has passed static
+checks (`cstyle`, `smatch`, kernel and test builds) only and awaits an
+approved hardware validation run. It is not `I02`/`C10` evidence.
+
 ## Blockers and risks
 
 - **Hardware runtime approval:** loading any kernel module and running hardware
@@ -573,9 +599,10 @@ canonical `/pci@0,0/display@2` `path_to_inst` entry.
   validated, while full GPUVM isolation/security, command validation, full
   fault containment and display programming remain for later stages.
 - **Display output path:** VBT/BDB child topology is now recorded from the
-  OpRegion, but the connected output, DDI/DP/HDMI link state and console
-  recovery path are not yet confirmed. Display provider implementation and
-  modesetting remain BLOCKED until that is resolved.
+  OpRegion and a restricted display provider can expose it, but the
+  connected output, DDI/DP/HDMI link state and console recovery path are not
+  yet confirmed. Real display modesetting remains BLOCKED until that is
+  resolved and the restricted provider is hardware-validated.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.
