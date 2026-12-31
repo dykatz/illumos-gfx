@@ -32,6 +32,7 @@
 #include <sys/pci.h>
 #include <sys/atomic.h>
 #include <sys/list.h>
+#include <sys/ddi_intr.h>
 #include <sys/stddef.h>
 
 #include <sys/gfx/gfx.h>
@@ -89,8 +90,17 @@ struct igfx_state {
 	boolean_t	is_provider_registered;
 	boolean_t	is_memory_registered;
 	ddi_taskq_t	*is_taskq;
+	ddi_taskq_t	*is_irq_taskq;
 	kmutex_t	is_job_lock;
+	kcondvar_t	is_job_cv;
 	list_t		is_jobs;
+	uint32_t	is_irq_seq;
+	ddi_intr_handle_t is_intr_handle;
+	uint_t		is_intr_pri;
+	int		is_intr_type;
+	boolean_t	is_intr_added;
+	boolean_t	is_intr_enabled;
+	boolean_t	is_irq_active;
 };
 
 static void *igfx_state;
@@ -124,6 +134,9 @@ static const igfx_fw_domain_t igfx_fw_domains[] = {
 static int igfx_accel_submit_job(void *, const gfx_accel_job_desc_t *);
 static void igfx_accel_cancel(void *, uint64_t);
 static void igfx_job_worker(void *);
+static void igfx_irq_worker(void *);
+static uint_t igfx_intr_handler(caddr_t, caddr_t);
+static void igfx_irq_teardown(igfx_state_t *);
 static int igfx_attach(dev_info_t *, ddi_attach_cmd_t);
 static int igfx_detach(dev_info_t *, ddi_detach_cmd_t);
 
@@ -257,6 +270,151 @@ igfx_fw_release_all(igfx_state_t *st)
 
 	for (i = (int)IGFX_FW_DOMAIN_COUNT - 1; i >= 0; i--)
 		igfx_fw_put(st, i);
+}
+
+static void
+igfx_irq_worker(void *arg)
+{
+	igfx_state_t *st = arg;
+
+	mutex_enter(&st->is_job_lock);
+	st->is_irq_seq++;
+	cv_broadcast(&st->is_job_cv);
+	mutex_exit(&st->is_job_lock);
+}
+
+static uint_t
+igfx_intr_handler(caddr_t arg1, caddr_t arg2)
+{
+	igfx_state_t *st = (igfx_state_t *)arg1;
+	uint32_t iir;
+
+	(void) arg2;
+	iir = igfx_mmio_read32(st, IGFX_GEN8_GT_IIR0);
+	if ((iir & IGFX_GT_BCS_USER_IRQ) == 0)
+		return (DDI_INTR_UNCLAIMED);
+	igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0, iir);
+	if (st->is_irq_taskq != NULL) {
+		(void) ddi_taskq_dispatch(st->is_irq_taskq,
+		    igfx_irq_worker, st, DDI_NOSLEEP);
+	}
+	return (DDI_INTR_CLAIMED);
+}
+
+static int
+igfx_irq_hw_enable(igfx_state_t *st)
+{
+	int i;
+
+	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
+		if (igfx_fw_get(st, i) != 0) {
+			igfx_fw_release_all(st);
+			return (-1);
+		}
+	}
+	igfx_mmio_write32(st, IGFX_RING_IMR(IGFX_BLT_MMIO_BASE),
+	    ~IGFX_GT_BCS_USER_IRQ);
+	igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0, 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_GEN8_GT_IER0, IGFX_GT_BCS_USER_IRQ);
+	igfx_mmio_write32(st, IGFX_GEN8_GT_IMR0, ~IGFX_GT_BCS_USER_IRQ);
+	igfx_mmio_write32(st, IGFX_GEN8_MASTER_IRQ,
+	    IGFX_GEN8_MASTER_IRQ_CONTROL);
+	(void) igfx_mmio_read32(st, IGFX_GEN8_GT_IIR0);
+	igfx_fw_release_all(st);
+	return (0);
+}
+
+static void
+igfx_irq_hw_disable(igfx_state_t *st)
+{
+	int i;
+
+	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
+		if (igfx_fw_get(st, i) != 0) {
+			igfx_fw_release_all(st);
+			return;
+		}
+	}
+	igfx_mmio_write32(st, IGFX_RING_IMR(IGFX_BLT_MMIO_BASE), 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_GEN8_GT_IER0, 0);
+	igfx_mmio_write32(st, IGFX_GEN8_GT_IMR0, 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0, 0xffffffffU);
+	igfx_fw_release_all(st);
+}
+
+static int
+igfx_irq_setup(igfx_state_t *st)
+{
+	int types = 0;
+	int actual = 0;
+	int rc;
+	ddi_intr_handle_t h = NULL;
+
+	if (ddi_intr_get_supported_types(st->is_dip, &types) != DDI_SUCCESS)
+		return (-1);
+	if ((types & DDI_INTR_TYPE_MSI) != 0) {
+		rc = ddi_intr_alloc(st->is_dip, &h, DDI_INTR_TYPE_MSI, 0,
+		    1, &actual, DDI_INTR_ALLOC_NORMAL);
+		if (rc == DDI_SUCCESS && actual >= 1) {
+			st->is_intr_type = DDI_INTR_TYPE_MSI;
+		} else {
+			if (h != NULL)
+				(void) ddi_intr_free(h);
+			h = NULL;
+		}
+	}
+	if (h == NULL && (types & DDI_INTR_TYPE_FIXED) != 0) {
+		rc = ddi_intr_alloc(st->is_dip, &h, DDI_INTR_TYPE_FIXED,
+		    0, 1, &actual, DDI_INTR_ALLOC_NORMAL);
+		if (rc == DDI_SUCCESS && actual >= 1) {
+			st->is_intr_type = DDI_INTR_TYPE_FIXED;
+		} else {
+			if (h != NULL)
+				(void) ddi_intr_free(h);
+			h = NULL;
+		}
+	}
+	if (h == NULL)
+		return (-1);
+	st->is_intr_handle = h;
+	if (ddi_intr_get_pri(h, &st->is_intr_pri) != DDI_SUCCESS)
+		goto fail;
+	if (ddi_intr_add_handler(h, igfx_intr_handler, st, NULL) !=
+	    DDI_SUCCESS)
+		goto fail;
+	st->is_intr_added = B_TRUE;
+	if (ddi_intr_enable(h) != DDI_SUCCESS)
+		goto fail;
+	st->is_intr_enabled = B_TRUE;
+	if (igfx_irq_hw_enable(st) != 0)
+		goto fail;
+	st->is_irq_active = B_TRUE;
+	cmn_err(CE_NOTE, "igfx: using %s interrupt",
+	    st->is_intr_type == DDI_INTR_TYPE_MSI ? "MSI" : "fixed");
+	return (0);
+fail:
+	igfx_irq_teardown(st);
+	return (-1);
+}
+
+static void
+igfx_irq_teardown(igfx_state_t *st)
+{
+	if (st->is_intr_enabled) {
+		(void) ddi_intr_disable(st->is_intr_handle);
+		st->is_intr_enabled = B_FALSE;
+	}
+	if (st->is_intr_handle != NULL)
+		igfx_irq_hw_disable(st);
+	st->is_irq_active = B_FALSE;
+	if (st->is_intr_added) {
+		(void) ddi_intr_remove_handler(st->is_intr_handle);
+		st->is_intr_added = B_FALSE;
+	}
+	if (st->is_intr_handle != NULL) {
+		(void) ddi_intr_free(st->is_intr_handle);
+		st->is_intr_handle = NULL;
+	}
 }
 
 typedef struct igfx_dma_buf {
@@ -528,7 +686,8 @@ igfx_ggtt_restore_pages(igfx_state_t *st, uint32_t base, uint32_t count,
 
 static int
 igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf, uint32_t dest_ggtt,
-    volatile uint32_t *dest_cpu, uint32_t pattern, const char *label)
+    volatile uint32_t *dest_cpu, uint32_t pattern, const char *label,
+    igfx_job_t *job, ddi_dma_handle_t dest_dma)
 {
 	uint32_t *hws;
 	uint32_t *ctx;
@@ -539,7 +698,12 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf, uint32_t dest_ggtt,
 	uint32_t ctx_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_CTX_OFF;
 	uint32_t batch_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_BATCH_OFF;
 	uint32_t ring_tail;
+	uint32_t irq_seq = 0;
 	uint32_t i;
+	clock_t ticks;
+	boolean_t use_irq;
+	boolean_t got_irq;
+	boolean_t canceled;
 	int attempt;
 
 	if (igfx_engine_stop(st) != 0)
@@ -603,7 +767,16 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf, uint32_t dest_ggtt,
 
 		igfx_mmio_write32(st, IGFX_RING_EIR(base), 0xffffffffU);
 		igfx_mmio_write32(st, IGFX_RING_EMR(base), ~(uint32_t)1);
-		igfx_mmio_write32(st, IGFX_RING_IMR(base), 0);
+		use_irq = st->is_irq_active;
+		if (use_irq) {
+			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0,
+			    0xffffffffU);
+			mutex_enter(&st->is_job_lock);
+			irq_seq = st->is_irq_seq;
+			mutex_exit(&st->is_job_lock);
+		}
+		igfx_mmio_write32(st, IGFX_RING_IMR(base),
+		    use_irq ? ~IGFX_GT_BCS_USER_IRQ : 0xffffffffU);
 		igfx_mmio_write32(st, IGFX_RING_MODE_GEN7(base),
 		    IGFX_MASKED_ENABLE(IGFX_RUN_LIST_ENABLE));
 		igfx_mmio_write32(st, IGFX_RING_MI_MODE(base),
@@ -629,13 +802,45 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf, uint32_t dest_ggtt,
 		igfx_mmio_write32(st, IGFX_RING_ELSP(base),
 		    ctx_ggtt | 0x10dU);
 
-		for (i = 0; i < 100000; i++) {
+		if (use_irq) {
+			ticks = drv_usectohz(1000000);
+			got_irq = B_FALSE;
+			canceled = B_FALSE;
+			mutex_enter(&st->is_job_lock);
+			while (st->is_irq_seq == irq_seq) {
+				if (job != NULL && job->ij_canceled) {
+					canceled = B_TRUE;
+					break;
+				}
+				if (ticks <= 0)
+					break;
+				ticks = cv_timedwait(&st->is_job_cv,
+				    &st->is_job_lock, ticks);
+				if (ticks < 0)
+					break;
+			}
+			if (st->is_irq_seq != irq_seq)
+				got_irq = B_TRUE;
+			if (job != NULL && job->ij_canceled)
+				canceled = B_TRUE;
+			mutex_exit(&st->is_job_lock);
+			if (canceled)
+				return (-1);
+			if (dest_dma != NULL) {
+				(void) ddi_dma_sync(dest_dma, 0, 0,
+				    DDI_DMA_SYNC_FORKERNEL);
+			}
+			if (got_irq && *dest_cpu == pattern)
+				break;
+		} else {
+			for (i = 0; i < 100000; i++) {
+				if (*dest_cpu == pattern)
+					break;
+				drv_usecwait(10);
+			}
 			if (*dest_cpu == pattern)
 				break;
-			drv_usecwait(10);
 		}
-		if (*dest_cpu == pattern)
-			break;
 		cmn_err(CE_WARN,
 		    "igfx: %s attempt %d timeout dest=0x%x "
 		    "mi_mode=0x%x head=0x%x tail=0x%x esr=0x%x eir=0x%x "
@@ -691,7 +896,7 @@ igfx_selftest(igfx_state_t *st)
 	dest = (volatile uint32_t *)(buf.idb_vaddr +
 	    IGFX_SELFTEST_DEST_OFF);
 	if (igfx_blitter_exec(st, &buf, dest_ggtt, dest,
-	    IGFX_SELFTEST_PATTERN, "selftest") != 0)
+	    IGFX_SELFTEST_PATTERN, "selftest", NULL, NULL) != 0)
 		goto out;
 
 	cmn_err(CE_NOTE,
@@ -780,7 +985,7 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 		fw_held = 1;
 	}
 	if (igfx_blitter_exec(st, &buf, dest_ggtt, dest, pattern,
-	    "job") != 0) {
+	    "job", job, bo_map.idm_handle) != 0) {
 		cmn_err(CE_WARN, "igfx: job blitter execution failed");
 		goto out;
 	}
@@ -916,6 +1121,7 @@ igfx_accel_cancel(void *arg, uint64_t job_id)
 	    job = list_next(&st->is_jobs, job)) {
 		if (job->ij_job_id == job_id) {
 			job->ij_canceled = B_TRUE;
+			cv_broadcast(&st->is_job_cv);
 			break;
 		}
 	}
@@ -926,9 +1132,16 @@ static void
 igfx_init_jobs(igfx_state_t *st)
 {
 	mutex_init(&st->is_job_lock, NULL, MUTEX_DRIVER, NULL);
+	cv_init(&st->is_job_cv, NULL, CV_DEFAULT, NULL);
 	list_create(&st->is_jobs, sizeof (igfx_job_t),
 	    offsetof(igfx_job_t, ij_link));
 	st->is_taskq = NULL;
+	st->is_irq_taskq = NULL;
+	st->is_irq_seq = 0;
+	st->is_intr_handle = NULL;
+	st->is_intr_added = B_FALSE;
+	st->is_intr_enabled = B_FALSE;
+	st->is_irq_active = B_FALSE;
 }
 
 static void
@@ -943,6 +1156,7 @@ igfx_cleanup_jobs(igfx_state_t *st)
 	}
 	mutex_exit(&st->is_job_lock);
 	list_destroy(&st->is_jobs);
+	cv_destroy(&st->is_job_cv);
 	mutex_destroy(&st->is_job_lock);
 }
 
@@ -1011,6 +1225,12 @@ igfx_cleanup_registration(igfx_state_t *st)
 	if (st->is_provider_registered) {
 		(void) gfx_accel_provider_unregister(&st->is_accel_provider);
 		st->is_provider_registered = B_FALSE;
+	}
+	igfx_irq_teardown(st);
+	if (st->is_irq_taskq != NULL) {
+		ddi_taskq_wait(st->is_irq_taskq);
+		ddi_taskq_destroy(st->is_irq_taskq);
+		st->is_irq_taskq = NULL;
 	}
 	if (st->is_taskq != NULL) {
 		ddi_taskq_wait(st->is_taskq);
@@ -1208,6 +1428,7 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_provider", 0) != 0) {
 		char tqname[32];
+		char irqname[32];
 
 		(void) snprintf(tqname, sizeof (tqname), "igfx%u_jobs",
 		    instance);
@@ -1215,6 +1436,18 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		    TASKQ_DEFAULTPRI, 0);
 		if (st->is_taskq == NULL) {
 			cmn_err(CE_WARN, "igfx: cannot create job taskq");
+			goto fail;
+		}
+		(void) snprintf(irqname, sizeof (irqname), "igfx%u_irq",
+		    instance);
+		st->is_irq_taskq = ddi_taskq_create(dip, irqname, 1,
+		    TASKQ_DEFAULTPRI, 0);
+		if (st->is_irq_taskq == NULL) {
+			cmn_err(CE_WARN, "igfx: cannot create irq taskq");
+			goto fail;
+		}
+		if (igfx_irq_setup(st) != 0) {
+			cmn_err(CE_WARN, "igfx: interrupt setup failed");
 			goto fail;
 		}
 		if (igfx_register_provider(st) != 0) {

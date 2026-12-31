@@ -162,6 +162,11 @@ or timer completion cannot double-release storage or change terminal state.
 The restricted `igfx` provider dispatches BO jobs to a single-thread DDI taskq
 from `gao_submit_job`, marks jobs canceled from `gao_cancel`, and drains and
 destroys the taskq during provider unregister/teardown before freeing state.
+Its high-level interrupt handler only acknowledges the GT IIR and dispatches a
+separate interrupt taskq with `DDI_NOSLEEP`; that taskq signals the job condvar
+without calling core entry points from interrupt context. Teardown disables
+and removes the DDI interrupt, then drains both taskqs before destroying the
+provider state.
 
 Provider callback bookkeeping uses its own lock (for vgfx, `vs_lock`), always
 acquired after `gfx_lock`. Callback paths release their own lock before

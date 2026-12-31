@@ -81,6 +81,17 @@
 #define	IGFX_RING_ACTHD(base)		((base) + 0x74)
 #define	IGFX_RING_INSTDONE(base)	((base) + 0x6c)
 
+/*
+ * Gen8+ GT interrupt controller registers and the BCS user-interrupt bit
+ * (GT_RENDER_USER_INTERRUPT shifted into the BCS bank slot).
+ */
+#define	IGFX_GEN8_MASTER_IRQ		0x44200
+#define	IGFX_GEN8_MASTER_IRQ_CONTROL	(1U << 31)
+#define	IGFX_GEN8_GT_IMR0		0x44304
+#define	IGFX_GEN8_GT_IIR0		0x44308
+#define	IGFX_GEN8_GT_IER0		0x4430c
+#define	IGFX_GT_BCS_USER_IRQ		(1U << 16)
+
 #define	IGFX_RING_VALID			(1U << 0)
 #define	IGFX_RING_STOP			(1U << 8)
 #define	IGFX_RING_MODE_IDLE		(1U << 9)

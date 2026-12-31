@@ -366,8 +366,9 @@ detach/unload). A restricted `gao_submit_job` core-BO GGTT/taskq execution
 path was runtime-validated with `gate_f_igfx_job` (core fence wait and CPU
 readback, plus fail-closed negative cases); the first-submission timeout was
 fixed by writing both Gen8/9 ELSP ports and flushing scratch DMA before
-submission. This is not yet a full core accelerator-role `I01` result; GPUVM
-isolation, interrupts and display validation remain. NVIDIA,
+submission. Interrupt setup/handler and interrupt-driven job completion are
+implemented pending runtime validation. This is not yet a full core
+accelerator-role `I01` result; GPUVM isolation and display validation remain. NVIDIA,
 VirtualBox and ARM remain blocked on hardware/configuration selection. The
 full Gate F pass criteria below still apply.
 
