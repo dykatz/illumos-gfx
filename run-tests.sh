@@ -113,7 +113,11 @@ cleanup()
 	igfx_cleanup || true
 	if [ "$IGFX_MODE" -eq 1 ]; then
 		rm -f "$TESTDIR/gate_f_igfx_provider" \
-		    "$TESTDIR/gate_f_igfx_job"
+		    "$TESTDIR/gate_f_igfx_provider.o" \
+		    "$TESTDIR/gate_f_igfx_provider.d" \
+		    "$TESTDIR/gate_f_igfx_job" \
+		    "$TESTDIR/gate_f_igfx_job.o" \
+		    "$TESTDIR/gate_f_igfx_job.d"
 	fi
 	if [ -n "$IGFX_TMPDIR" ]; then
 		rm -rf "$IGFX_TMPDIR"
