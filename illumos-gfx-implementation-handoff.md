@@ -401,12 +401,12 @@ Distinct GMBUS reason reporting was added afterward; a further run reported
 corrected to PCH offsets (`0xc5100`..`0xc5120`). The next run found a valid
 EDID on HDMIB (DPA timeout, DPC NAK, DPD timeout), but the first accelerator
 job failed to observe its BCS user interrupt. Masking GMBUS alone did not fix
-it; display/PCH interrupt status/mask registers are now masked/cleared around
-restricted GT interrupt setup and GMBUS PCH status is cleared after EDID
-transactions, pending hardware validation. This is not yet a full core
-accelerator-role `I01` result or display `I02`/`C10` evidence; full GPUVM
-isolation/security, full fault containment, real scanout/modesetting and
-console recovery remain.
+it; masking/clearing display/PCH interrupt status/mask registers around
+restricted GT interrupt setup fixed the regression and was hardware-validated
+with HDMIB `edid=present` and all accelerator jobs completing. This is not yet
+a full core accelerator-role `I01` result or display `I02`/`C10` evidence;
+full GPUVM isolation/security, full fault containment, DDI/HDMI
+modesetting/scanout and console recovery remain.
 NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
 selection. The full Gate F pass criteria below still apply.
 
@@ -521,12 +521,11 @@ runtime-validated (four VBT-derived connectors, fail-closed commit, no
 scanout), and the read-only GMBUS EDID probe was hardware-validated with no
 EDID found on the exposed connectors; after correcting the GMBUS window to
 PCH offsets, HDMIB reported a valid EDID but exposed a BCS user-interrupt
-regression from GMBUS interrupt masking; masking GMBUS alone did not fix it,
-and display/PCH interrupt status/mask registers are now masked/cleared around
-restricted GT interrupt setup pending hardware validation. Full GPUVM
-isolation/security and full fault-containment work remain, and display
-bring-up remains pending real scanout/modesetting programming and console
-recovery.
+regression from GMBUS interrupt masking; masking/clearing display/PCH
+interrupt status/mask registers around restricted GT interrupt setup fixed it
+and was hardware-validated. Full GPUVM isolation/security and full
+fault-containment work remain, and display bring-up remains pending DDI/HDMI
+modesetting/scanout programming and console recovery.
 `./run-tests.sh --igfx` encodes the approved
 synthetic-plus-igfx validation and cleanup workflow. Runtime hardware
 experiments await explicit approval. NVIDIA, VirtualBox and ARM targets remain blocked on

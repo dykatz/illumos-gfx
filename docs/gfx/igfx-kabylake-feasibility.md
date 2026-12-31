@@ -48,13 +48,13 @@ Distinct NAK/timeout/unavailable/invalid reason reporting then showed uniform
 timeouts, so the GMBUS register window was corrected to PCH offsets
 (`0xc5100`..`0xc5120`). A further hardware run found a valid EDID on HDMIB
 (the other exposed connectors reported timeout/NAK), but the first accelerator
-job then failed because the BCS user interrupt was not observed. The GMBUS
-probe was changed to keep GMBUS interrupts masked and clear controller state;
-a further run still showed the BCS-interrupt timeout, so display/PCH interrupt
-status/mask registers (`DEIMR/DEIIR/DEIER` and `SDEIMR/SDEIIR/SDEIER`) are now
-masked and cleared when the restricted GT interrupt is enabled and the GMBUS
-PCH status bit is cleared after EDID transactions. That fix awaits hardware
-validation. The host was left unbound with `igfx` unloaded and SLiM disabled.
+job then failed because the BCS user interrupt was not observed. Masking
+GMBUS interrupts alone was insufficient; masking and clearing display/PCH
+interrupt status/mask registers (`DEIMR/DEIIR/DEIER` and
+`SDEIMR/SDEIIR/SDEIER`) around restricted GT interrupt setup and clearing the
+GMBUS PCH status bit fixed the regression. A final hardware run passed with
+HDMIB EDID present and all accelerator jobs completing; the host was left
+unbound with `igfx` unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -649,11 +649,13 @@ keep GMBUS interrupts masked and to clear GMBUS controller state before and
 after each transaction. A further approved run still failed the first
 accelerator job with the BCS user interrupt not observed, while HDMIB EDID
 was again present and the display test passed. The remaining pending source
-is display/PCH interrupt status (including `SDE_GMBUS_CPT`) delivered on the
+was display/PCH interrupt status (including `SDE_GMBUS_CPT`) delivered on the
 shared MSI path; the restricted interrupt setup now masks and clears
 `DEIMR/DEIIR/DEIER` and `SDEIMR/SDEIIR/SDEIER` and clears the GMBUS PCH
-status bit after EDID transactions. This fix is statically validated and
-awaits hardware validation. This remains restricted
+status bit after EDID transactions. A final approved run then exited `0`:
+HDMIB again reported `edid=present`, `gate_f_igfx_display` reported
+`ok connectors=4`, and accelerator jobs `166`/`167`/`169`/`176`/`180` all
+completed with `worker rc=0`. This remains restricted
 display-topology/provider lifecycle evidence only: no display register was
 programmed for modesetting, no scanout/modeset or commit success was
 exercised, and it is not `I02`/`C10` evidence.
@@ -689,12 +691,11 @@ exercised, and it is not `I02`/`C10` evidence.
   correcting GMBUS to PCH offsets, a valid EDID was detected on HDMIB (DPA
   timeout, DPC NAK, DPD timeout), confirming a connected HDMI path candidate.
   That run also exposed an accelerator BCS-interrupt regression from GMBUS
-  interrupt masking; masking GMBUS interrupts alone did not fix it, so
-  display/PCH interrupt status/mask registers are now masked/cleared around
-  restricted GT interrupt setup and GMBUS PCH status is cleared after EDID
-  transactions, pending hardware validation. Real display modesetting
-  remains BLOCKED until the regression fix is validated and a connected
-  output path/console recovery is established.
+  interrupt masking; masking/clearing display/PCH interrupt status/mask
+  registers around restricted GT interrupt setup fixed it and was
+  hardware-validated with all accelerator jobs completing. HDMIB is the
+  connected HDMI candidate; real display modesetting remains BLOCKED until
+  the DDI/HDMI output path and console recovery are implemented.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.
