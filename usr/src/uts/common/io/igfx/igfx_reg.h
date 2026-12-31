@@ -126,9 +126,10 @@
 #define	IGFX_GGTT_FLUSH_EN		(1U << 0)
 #define	IGFX_GGTT_PAGE_PRESENT		1ULL
 #define	IGFX_GGTT_GUARD_PAGES		4096U
-#define	IGFX_GGTT_MAX_MAP_PAGES		9U
-#define	IGFX_GGTT_JOB_MAX_PAGES		IGFX_GGTT_MAX_MAP_PAGES
-#define	IGFX_SELFTEST_PAGES		IGFX_GGTT_MAX_MAP_PAGES
+#define	IGFX_GGTT_JOB_MAX_PAGES		9U
+#define	IGFX_GGTT_MAX_MAP_PAGES		4096U
+#define	IGFX_DISPLAY_MAX_PAGES		IGFX_GGTT_MAX_MAP_PAGES
+#define	IGFX_SELFTEST_PAGES		IGFX_GGTT_JOB_MAX_PAGES
 #define	IGFX_SELFTEST_SIZE		(IGFX_SELFTEST_PAGES * 4096)
 #define	IGFX_SELFTEST_HWS_OFF		0x0000
 #define	IGFX_SELFTEST_CTX_OFF		0x1000
@@ -228,5 +229,53 @@
 #define	IGFX_DP_TP_CTL_ENABLE		(1U << 31)
 #define	IGFX_TRANS_DDI_FUNC_CTL_A	0x60400U
 #define	IGFX_TRANS_DDI_FUNC_CTL_B	0x61400U
+#define	IGFX_TRANS_DDI_FUNC_ENABLE	(1U << 31)
+#define	IGFX_TRANS_DDI_PORT_MASK	(7U << 28)
+#define	IGFX_TRANS_DDI_SELECT_PORT(port)	((uint32_t)(port) << 28)
+#define	IGFX_TRANS_DDI_MODE_SELECT_MASK	(7U << 24)
+#define	IGFX_TRANS_DDI_MODE_SELECT_HDMI	(0U << 24)
+#define	IGFX_TRANS_DDI_MODE_SELECT_DVI	(1U << 24)
+#define	IGFX_TRANS_DDI_BPC_8		(0U << 20)
+#define	IGFX_TRANS_DDI_PVSYNC		(1U << 17)
+#define	IGFX_TRANS_DDI_PHSYNC		(1U << 16)
+#define	IGFX_PORT_CLK_SEL_B		0x46104U
+#define	IGFX_PORT_CLK_SEL_MASK		(7U << 29)
+#define	IGFX_PORT_CLK_SEL_NONE		(7U << 29)
+#define	IGFX_TRANS_CLK_SEL_A		0x46140U
+#define	IGFX_TRANS_CLK_SEL_PORT(port)	(((uint32_t)(port) + 1U) << 29)
+#define	IGFX_LCPLL_CTL			0x130040U
+
+/*
+ * Display pipe A and primary plane A registers used by the restricted
+ * HDMIB/DDI B/transcoder A modeset path.  Timing values are captured from
+ * the firmware-programmed pipe and rewritten during commit so the commit
+ * sequence programs a complete, consistent pipe/transcoder/plane state.
+ */
+#define	IGFX_PIPE_A_HTOTAL		0x60000U
+#define	IGFX_PIPE_A_HBLANK		0x60004U
+#define	IGFX_PIPE_A_HSYNC		0x60008U
+#define	IGFX_PIPE_A_VTOTAL		0x6000cU
+#define	IGFX_PIPE_A_VBLANK		0x60010U
+#define	IGFX_PIPE_A_VSYNC		0x60014U
+#define	IGFX_PIPE_A_PIPESRC		0x6001cU
+#define	IGFX_PIPE_A_PIPECONF		0x70008U
+#define	IGFX_PIPECONF_ENABLE		(1U << 31)
+#define	IGFX_PIPECONF_PROGRESSIVE	(0U << 21)
+#define	IGFX_PIPECONF_8BPC		(0U << 5)
+#define	IGFX_GAMMA_MODE_A		0x4a480U
+#define	IGFX_DSPCNTR_A			0x70180U
+#define	IGFX_DSPADDR_A			0x70184U
+#define	IGFX_DSPSTRIDE_A		0x70188U
+#define	IGFX_DSPPOS_A			0x7018cU
+#define	IGFX_DSPSIZE_A			0x70190U
+#define	IGFX_DSPSURF_A			0x7019cU
+#define	IGFX_DSPOFFSET_A		0x701a4U
+#define	IGFX_DSPSURFLIVE_A		0x701acU
+#define	IGFX_DSPCNTR_ENABLE		(1U << 31)
+#define	IGFX_DSPCNTR_GAMMA_ENABLE	(1U << 30)
+#define	IGFX_DSPCNTR_FORMAT_MASK	(0xfU << 26)
+#define	IGFX_DSPCNTR_BGRX888		(0x6U << 26)
+#define	IGFX_DSPCNTR_RGBX888		(0xeU << 26)
+#define	IGFX_DSPCNTR_TRICKLE_FEED_DISABLE	(1U << 14)
 
 #endif /* _IGFX_REG_H */

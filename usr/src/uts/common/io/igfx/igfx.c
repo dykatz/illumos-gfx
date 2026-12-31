@@ -66,6 +66,7 @@
 typedef struct igfx_state igfx_state_t;
 typedef struct igfx_vm igfx_vm_t;
 typedef struct igfx_vm_mapping igfx_vm_mapping_t;
+typedef struct igfx_display_work igfx_display_work_t;
 
 typedef struct igfx_ggtt_map {
 	igfx_state_t	*igm_state;
@@ -94,6 +95,22 @@ typedef struct igfx_job {
 	igfx_vm_mapping_t *ij_mapping;
 } igfx_job_t;
 
+struct igfx_display_work {
+	igfx_state_t	*idw_state;
+	uint64_t	idw_commit_id;
+	uint32_t	idw_plane_id;
+	uint32_t	idw_head_id;
+	uint32_t	idw_format;
+	uint64_t	idw_bo_id;
+	uint64_t	idw_bo_size;
+	caddr_t		idw_bo_kvaddr;
+	uint32_t	idw_width;
+	uint32_t	idw_height;
+	uint64_t	idw_stride;
+	uint64_t	idw_offset;
+	boolean_t	idw_canceled;
+};
+
 struct igfx_state {
 	dev_info_t	*is_dip;
 	ddi_acc_handle_t is_cfg;
@@ -111,6 +128,7 @@ struct igfx_state {
 	uint8_t		is_revision;
 	char		is_name[GFX_PROVIDER_NAME_MAX];
 	char		is_mem_name[GFX_MEMORY_DOMAIN_NAME_MAX];
+	char		is_display_mem_name[GFX_MEMORY_DOMAIN_NAME_MAX];
 	gfx_engine_desc_t is_engine;
 	gfx_accel_ops_t	is_accel_ops;
 	gfx_accel_provider_t is_accel_provider;
@@ -124,10 +142,31 @@ struct igfx_state {
 	uint32_t	is_head_count;
 	uint32_t	is_plane_count;
 	int		is_selected_connector;
+	int		is_selected_ddi;
+	boolean_t	is_display_path_ready;
+	uint32_t	is_display_width;
+	uint32_t	is_display_height;
+	uint32_t	is_display_htotal;
+	uint32_t	is_display_hblank;
+	uint32_t	is_display_hsync;
+	uint32_t	is_display_vtotal;
+	uint32_t	is_display_vblank;
+	uint32_t	is_display_vsync;
+	uint32_t	is_display_pipesrc;
+	uint32_t	is_display_ddi_buf;
+	uint32_t	is_display_port_clk_sel;
+	kmutex_t	is_display_lock;
+	boolean_t	is_scanout_active;
+	uint64_t	is_scanout_commit;
+	igfx_ggtt_map_t	is_scanout_map;
+	igfx_display_work_t *is_display_pending;
+	ddi_taskq_t	*is_display_taskq;
 	gfx_memory_domain_t is_memory_domain;
+	gfx_memory_domain_t is_display_memory_domain;
 	boolean_t	is_provider_registered;
 	boolean_t	is_display_registered;
 	boolean_t	is_memory_registered;
+	boolean_t	is_display_memory_registered;
 	ddi_taskq_t	*is_taskq;
 	ddi_taskq_t	*is_irq_taskq;
 	kmutex_t	is_job_lock;
@@ -582,7 +621,7 @@ static ddi_dma_attr_t igfx_bo_dma_attr = {
 	1,
 	0x00000000ffffffffULL,
 	0x00000000ffffffffULL,
-	IGFX_GGTT_JOB_MAX_PAGES,
+	IGFX_DISPLAY_MAX_PAGES,
 	4096,
 	0
 };
@@ -828,9 +867,9 @@ igfx_dma_map_free(igfx_dma_map_t *map)
 }
 
 static int
-igfx_dma_bind_pages_flags(igfx_state_t *st, caddr_t vaddr, size_t size,
+igfx_dma_bind_pages_flags_max(igfx_state_t *st, caddr_t vaddr, size_t size,
     igfx_dma_map_t *map, uint64_t *pages, uint32_t *page_count,
-    boolean_t can_sleep)
+    boolean_t can_sleep, uint32_t max_pages)
 {
 	const ddi_dma_cookie_t *cookie;
 	uint64_t off;
@@ -846,7 +885,7 @@ igfx_dma_bind_pages_flags(igfx_state_t *st, caddr_t vaddr, size_t size,
 	if (vaddr == NULL || size == 0 || (size & (PAGESIZE - 1)) != 0)
 		return (-1);
 	want = (uint32_t)(size / PAGESIZE);
-	if (want == 0 || want > IGFX_GGTT_JOB_MAX_PAGES)
+	if (want == 0 || want > max_pages)
 		return (-1);
 	rc = ddi_dma_alloc_handle(st->is_dip, &igfx_bo_dma_attr,
 	    wait, NULL, &map->idm_handle);
@@ -890,6 +929,15 @@ igfx_dma_bind_pages_flags(igfx_state_t *st, caddr_t vaddr, size_t size,
 fail:
 	igfx_dma_map_free(map);
 	return (-1);
+}
+
+static int
+igfx_dma_bind_pages_flags(igfx_state_t *st, caddr_t vaddr, size_t size,
+    igfx_dma_map_t *map, uint64_t *pages, uint32_t *page_count,
+    boolean_t can_sleep)
+{
+	return (igfx_dma_bind_pages_flags_max(st, vaddr, size, map, pages,
+	    page_count, can_sleep, IGFX_GGTT_JOB_MAX_PAGES));
 }
 
 static int
@@ -2263,6 +2311,15 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_ggtt_used = NULL;
 	st->is_ggtt_pages = 0;
 	st->is_ggtt_ready = B_FALSE;
+	mutex_init(&st->is_display_lock, NULL, MUTEX_DRIVER, NULL);
+	st->is_selected_connector = -1;
+	st->is_selected_ddi = -1;
+	st->is_display_path_ready = B_FALSE;
+	st->is_scanout_active = B_FALSE;
+	st->is_scanout_commit = 0;
+	(void) memset(&st->is_scanout_map, 0, sizeof (st->is_scanout_map));
+	st->is_display_pending = NULL;
+	st->is_display_taskq = NULL;
 }
 
 static void
@@ -2295,6 +2352,7 @@ igfx_cleanup_jobs(igfx_state_t *st)
 	st->is_ggtt_pages = 0;
 	st->is_ggtt_ready = B_FALSE;
 	mutex_destroy(&st->is_ggtt_lock);
+	mutex_destroy(&st->is_display_lock);
 }
 
 static int
@@ -2460,77 +2518,356 @@ igfx_display_connector_type(const igfx_vbt_child_t *child)
 	}
 }
 
+static void
+igfx_display_disable_locked(igfx_state_t *st)
+{
+	if (!st->is_scanout_active)
+		return;
+	igfx_mmio_write32(st, IGFX_DSPCNTR_A, 0);
+	(void) igfx_mmio_read32(st, IGFX_DSPCNTR_A);
+	igfx_ggtt_unmap(st, &st->is_scanout_map);
+	st->is_scanout_active = B_FALSE;
+	st->is_scanout_commit = 0;
+}
+
+static int
+igfx_display_format_bits(uint32_t format, uint32_t *bitsp)
+{
+	switch (format) {
+	case GFX_FORMAT_XRGB8888:
+	case GFX_FORMAT_ARGB8888:
+		*bitsp = IGFX_DSPCNTR_BGRX888;
+		return (0);
+	case GFX_FORMAT_XBGR8888:
+		*bitsp = IGFX_DSPCNTR_RGBX888;
+		return (0);
+	default:
+		return (-1);
+	}
+}
+
+static int
+igfx_display_program_locked(igfx_state_t *st,
+    const igfx_display_work_t *work, const igfx_ggtt_map_t *map)
+{
+	uint32_t ddi_buf;
+	uint32_t dspcntr;
+	uint32_t format;
+	uint32_t trans;
+
+	if (igfx_display_format_bits(work->idw_format, &format) != 0)
+		return (-1);
+	if (!st->is_display_path_ready ||
+	    work->idw_width != st->is_display_width ||
+	    work->idw_height != st->is_display_height ||
+	    work->idw_stride > 0xffffffffULL ||
+	    (work->idw_stride & (st->is_planes[
+	    (uint32_t)st->is_selected_connector].gdpd_stride_align - 1)) != 0)
+		return (-1);
+
+	ddi_buf = igfx_mmio_read32(st, IGFX_DDI_BUF_CTL(1));
+	if (ddi_buf == 0xffffffffU)
+		return (-1);
+
+	/*
+	 * Program the complete HDMIB/DDI B/transcoder A path.  The timing
+	 * values are the firmware-programmed pipe timing captured during
+	 * display setup; this restricted bring-up path does not reprogram
+	 * the shared display PLL/clock frequency.
+	 */
+	igfx_mmio_write32(st, IGFX_DSPCNTR_A, 0);
+	igfx_mmio_write32(st, IGFX_TRANS_CLK_SEL_A,
+	    IGFX_TRANS_CLK_SEL_PORT(1));
+	trans = IGFX_TRANS_DDI_FUNC_ENABLE |
+	    IGFX_TRANS_DDI_SELECT_PORT(1) |
+	    IGFX_TRANS_DDI_MODE_SELECT_HDMI |
+	    IGFX_TRANS_DDI_BPC_8 |
+	    IGFX_TRANS_DDI_PVSYNC |
+	    IGFX_TRANS_DDI_PHSYNC;
+	igfx_mmio_write32(st, IGFX_TRANS_DDI_FUNC_CTL_A, trans);
+	igfx_mmio_write32(st, IGFX_DDI_BUF_CTL(1),
+	    ddi_buf | IGFX_DDI_BUF_CTL_ENABLE);
+	(void) igfx_mmio_read32(st, IGFX_DDI_BUF_CTL(1));
+
+	igfx_mmio_write32(st, IGFX_PIPE_A_HTOTAL, st->is_display_htotal);
+	igfx_mmio_write32(st, IGFX_PIPE_A_HBLANK, st->is_display_hblank);
+	igfx_mmio_write32(st, IGFX_PIPE_A_HSYNC, st->is_display_hsync);
+	igfx_mmio_write32(st, IGFX_PIPE_A_VTOTAL, st->is_display_vtotal);
+	igfx_mmio_write32(st, IGFX_PIPE_A_VBLANK, st->is_display_vblank);
+	igfx_mmio_write32(st, IGFX_PIPE_A_VSYNC, st->is_display_vsync);
+	igfx_mmio_write32(st, IGFX_PIPE_A_PIPESRC, st->is_display_pipesrc);
+	igfx_mmio_write32(st, IGFX_GAMMA_MODE_A, 0);
+	igfx_mmio_write32(st, IGFX_PIPE_A_PIPECONF,
+	    IGFX_PIPECONF_ENABLE | IGFX_PIPECONF_PROGRESSIVE |
+	    IGFX_PIPECONF_8BPC);
+
+	dspcntr = IGFX_DSPCNTR_ENABLE | IGFX_DSPCNTR_GAMMA_ENABLE |
+	    format | IGFX_DSPCNTR_TRICKLE_FEED_DISABLE;
+	igfx_mmio_write32(st, IGFX_DSPSTRIDE_A,
+	    (uint32_t)work->idw_stride);
+	igfx_mmio_write32(st, IGFX_DSPSIZE_A,
+	    ((work->idw_height - 1) << 16) | (work->idw_width - 1));
+	igfx_mmio_write32(st, IGFX_DSPPOS_A, 0);
+	igfx_mmio_write32(st, IGFX_DSPOFFSET_A, 0);
+	igfx_mmio_write32(st, IGFX_DSPADDR_A, 0);
+	igfx_mmio_write32(st, IGFX_DSPSURF_A, map->igm_base);
+	igfx_mmio_write32(st, IGFX_DSPCNTR_A, dspcntr);
+	(void) igfx_mmio_read32(st, IGFX_DSPCNTR_A);
+	cmn_err(CE_NOTE,
+	    "igfx: scanout commit %llu mode=%ux%u stride=0x%llx "
+	    "ggtt=0x%x dspcntr=0x%x surflive=0x%x ddi_buf=0x%x trans=0x%x",
+	    (u_longlong_t)work->idw_commit_id, work->idw_width,
+	    work->idw_height, (u_longlong_t)work->idw_stride,
+	    map->igm_base, igfx_mmio_read32(st, IGFX_DSPCNTR_A),
+	    igfx_mmio_read32(st, IGFX_DSPSURFLIVE_A),
+	    igfx_mmio_read32(st, IGFX_DDI_BUF_CTL(1)),
+	    igfx_mmio_read32(st, IGFX_TRANS_DDI_FUNC_CTL_A));
+	return (0);
+}
+
+static void
+igfx_display_commit_worker(void *arg)
+{
+	igfx_display_work_t *work = arg;
+	igfx_state_t *st = work->idw_state;
+	igfx_dma_map_t dma_map;
+	igfx_ggtt_map_t map;
+	uint64_t *pages;
+	uint64_t map_bytes;
+	uint32_t page_count;
+	uint32_t max_pages = IGFX_DISPLAY_MAX_PAGES;
+	boolean_t canceled;
+	int rc = -1;
+
+	(void) memset(&dma_map, 0, sizeof (dma_map));
+	(void) memset(&map, 0, sizeof (map));
+	page_count = (uint32_t)((work->idw_height * work->idw_stride +
+	    PAGESIZE - 1) / PAGESIZE);
+	if (page_count == 0 || page_count > max_pages) {
+		cmn_err(CE_WARN, "igfx: scanout invalid page count %u",
+		    page_count);
+		goto out;
+	}
+	map_bytes = (uint64_t)page_count * PAGESIZE;
+	pages = kmem_alloc(page_count * sizeof (uint64_t), KM_SLEEP);
+	if (pages == NULL)
+		goto out;
+	if (igfx_dma_bind_pages_flags_max(st,
+	    work->idw_bo_kvaddr + work->idw_offset, map_bytes,
+	    &dma_map, pages, &page_count, B_TRUE, max_pages) != 0) {
+		kmem_free(pages, page_count * sizeof (uint64_t));
+		cmn_err(CE_WARN,
+		    "igfx: scanout BO DMA bind failed offset=0x%llx "
+		    "size=0x%llx", (u_longlong_t)work->idw_offset,
+		    (u_longlong_t)map_bytes);
+		goto out;
+	}
+	igfx_dma_map_free(&dma_map);
+	if (igfx_ggtt_map(st, pages, page_count, &map) != 0) {
+		kmem_free(pages, page_count * sizeof (uint64_t));
+		cmn_err(CE_WARN, "igfx: scanout GGTT map failed pages=%u",
+		    page_count);
+		goto out;
+	}
+	kmem_free(pages, page_count * sizeof (uint64_t));
+
+	mutex_enter(&st->is_display_lock);
+	if (work->idw_canceled) {
+		mutex_exit(&st->is_display_lock);
+		igfx_ggtt_unmap(st, &map);
+		goto out;
+	}
+	rc = igfx_display_program_locked(st, work, &map);
+	if (rc == 0) {
+		if (st->is_scanout_active) {
+			igfx_ggtt_map_t old = st->is_scanout_map;
+
+			st->is_scanout_active = B_FALSE;
+			st->is_scanout_commit = 0;
+			(void) memset(&st->is_scanout_map, 0,
+			    sizeof (st->is_scanout_map));
+			igfx_ggtt_unmap(st, &old);
+		}
+		st->is_scanout_map = map;
+		st->is_scanout_active = B_TRUE;
+		st->is_scanout_commit = work->idw_commit_id;
+		(void) memset(&map, 0, sizeof (map));
+	}
+	if (st->is_display_pending == work)
+		st->is_display_pending = NULL;
+	canceled = work->idw_canceled;
+	mutex_exit(&st->is_display_lock);
+
+	if (map.igm_mapped)
+		igfx_ggtt_unmap(st, &map);
+	if (!canceled) {
+		(void) gfx_display_commit_complete(
+		    &st->is_display_provider, work->idw_commit_id,
+		    rc == 0 ? GFX_DISPLAY_COMPLETE_OK :
+		    GFX_DISPLAY_COMPLETE_ERROR);
+	}
+out:
+	kmem_free(work, sizeof (*work));
+}
+
+static int
+igfx_display_validate_plane(igfx_state_t *st,
+    const gfx_display_state_plane_t *plane)
+{
+	uint32_t format;
+	uint64_t map_bytes;
+
+	if (st == NULL || plane == NULL || !st->is_display_path_ready ||
+	    st->is_selected_connector < 0 || st->is_selected_ddi != 1)
+		return (ENOTSUP);
+	if (plane->gdsp_plane_id != (uint32_t)st->is_selected_connector ||
+	    plane->gdsp_head_id != (uint32_t)st->is_selected_connector)
+		return (ENOTSUP);
+	if (igfx_display_format_bits(plane->gdsp_format, &format) != 0)
+		return (ENOTSUP);
+	if (plane->gdsp_width != st->is_display_width ||
+	    plane->gdsp_height != st->is_display_height)
+		return (ENOSPC);
+	if (plane->gdsp_stride < (uint64_t)plane->gdsp_width * 4 ||
+	    (plane->gdsp_stride & 63) != 0 ||
+	    plane->gdsp_stride > 0xffffffffULL)
+		return (ENOSPC);
+	if ((plane->gdsp_offset & (PAGESIZE - 1)) != 0)
+		return (EINVAL);
+	if (plane->gdsp_bo_kvaddr == NULL ||
+	    ((uintptr_t)plane->gdsp_bo_kvaddr & (PAGESIZE - 1)) != 0)
+		return (EINVAL);
+	map_bytes = (uint64_t)plane->gdsp_height * plane->gdsp_stride;
+	if (map_bytes == 0 ||
+	    map_bytes > (uint64_t)IGFX_DISPLAY_MAX_PAGES * PAGESIZE)
+		return (ENOSPC);
+	if (plane->gdsp_offset > plane->gdsp_bo_size ||
+	    map_bytes > plane->gdsp_bo_size - plane->gdsp_offset)
+		return (ENOSPC);
+	return (0);
+}
+
 static int
 igfx_display_validate(void *priv, const gfx_display_state_t *state)
 {
 	igfx_state_t *st = priv;
-	uint32_t i;
 
 	if (st == NULL || state == NULL || state->gds_plane_count == 0 ||
 	    state->gds_plane_count > st->is_plane_count)
 		return (EINVAL);
-	for (i = 0; i < state->gds_plane_count; i++) {
-		const gfx_display_state_plane_t *plane =
-		    &state->gds_planes[i];
-		const gfx_display_plane_desc_t *desc;
-
-		if (plane->gdsp_plane_id >= st->is_plane_count ||
-		    plane->gdsp_head_id >= st->is_head_count ||
-		    plane->gdsp_format == 0 ||
-		    (plane->gdsp_format & ~GFX_FORMAT_MASK) != 0 ||
-		    plane->gdsp_width == 0 || plane->gdsp_height == 0)
-			return (EINVAL);
-		desc = &st->is_planes[plane->gdsp_plane_id];
-		if (desc->gdpd_head_id != plane->gdsp_head_id ||
-		    (plane->gdsp_format & desc->gdpd_formats) == 0 ||
-		    plane->gdsp_width > desc->gdpd_max_width ||
-		    plane->gdsp_height > desc->gdpd_max_height ||
-		    plane->gdsp_stride <
-		    (uint64_t)plane->gdsp_width * 4 ||
-		    plane->gdsp_offset > plane->gdsp_bo_size)
-			return (EINVAL);
-	}
-	return (0);
+	if (state->gds_plane_count != 1)
+		return (ENOTSUP);
+	return (igfx_display_validate_plane(st, &state->gds_planes[0]));
 }
 
 static int
 igfx_display_commit(void *priv, uint64_t commit_id,
     const gfx_display_state_t *state, uint32_t flags, uint64_t delay_ns)
 {
-	(void) priv;
-	(void) commit_id;
-	(void) state;
-	(void) flags;
+	igfx_state_t *st = priv;
+	igfx_display_work_t *work;
+	int error;
+
 	(void) delay_ns;
-	return (ENOTSUP);
+	if (st == NULL || state == NULL || state->gds_plane_count != 1)
+		return (EINVAL);
+	if ((flags & GFX_DISPLAY_COMMIT_FLAG_TEST_MASK) != 0)
+		return (ENOTSUP);
+	error = igfx_display_validate_plane(st, &state->gds_planes[0]);
+	if (error != 0)
+		return (error);
+	if (st->is_display_taskq == NULL)
+		return (ENXIO);
+	work = kmem_zalloc(sizeof (*work), KM_NOSLEEP);
+	if (work == NULL)
+		return (ENOMEM);
+	work->idw_state = st;
+	work->idw_commit_id = commit_id;
+	work->idw_plane_id = state->gds_planes[0].gdsp_plane_id;
+	work->idw_head_id = state->gds_planes[0].gdsp_head_id;
+	work->idw_format = state->gds_planes[0].gdsp_format;
+	work->idw_bo_id = state->gds_planes[0].gdsp_bo_id;
+	work->idw_bo_size = state->gds_planes[0].gdsp_bo_size;
+	work->idw_bo_kvaddr = state->gds_planes[0].gdsp_bo_kvaddr;
+	work->idw_width = state->gds_planes[0].gdsp_width;
+	work->idw_height = state->gds_planes[0].gdsp_height;
+	work->idw_stride = state->gds_planes[0].gdsp_stride;
+	work->idw_offset = state->gds_planes[0].gdsp_offset;
+
+	mutex_enter(&st->is_display_lock);
+	if (st->is_display_pending != NULL) {
+		mutex_exit(&st->is_display_lock);
+		kmem_free(work, sizeof (*work));
+		return (EBUSY);
+	}
+	st->is_display_pending = work;
+	mutex_exit(&st->is_display_lock);
+	if (ddi_taskq_dispatch(st->is_display_taskq,
+	    igfx_display_commit_worker, work, DDI_NOSLEEP) != DDI_SUCCESS) {
+		mutex_enter(&st->is_display_lock);
+		if (st->is_display_pending == work)
+			st->is_display_pending = NULL;
+		mutex_exit(&st->is_display_lock);
+		kmem_free(work, sizeof (*work));
+		return (ENOMEM);
+	}
+	return (0);
 }
 
 static void
 igfx_display_cancel(void *priv, uint64_t commit_id)
 {
-	(void) priv;
-	(void) commit_id;
+	igfx_state_t *st = priv;
+
+	if (st == NULL)
+		return;
+	mutex_enter(&st->is_display_lock);
+	if (st->is_display_pending != NULL &&
+	    st->is_display_pending->idw_commit_id == commit_id)
+		st->is_display_pending->idw_canceled = B_TRUE;
+	if (st->is_scanout_active && st->is_scanout_commit == commit_id)
+		igfx_display_disable_locked(st);
+	mutex_exit(&st->is_display_lock);
 }
 
 static int
 igfx_display_disable_scanout(void *priv)
 {
-	(void) priv;
+	igfx_state_t *st = priv;
+
+	if (st == NULL)
+		return (EINVAL);
+	mutex_enter(&st->is_display_lock);
+	igfx_display_disable_locked(st);
+	mutex_exit(&st->is_display_lock);
 	return (0);
 }
 
 static int
 igfx_display_set_power(void *priv, uint32_t on)
 {
-	(void) priv;
-	(void) on;
+	igfx_state_t *st = priv;
+
+	if (st == NULL)
+		return (EINVAL);
+	if (!on) {
+		mutex_enter(&st->is_display_lock);
+		igfx_display_disable_locked(st);
+		mutex_exit(&st->is_display_lock);
+	}
 	return (0);
 }
 
 static int
 igfx_display_reset(void *priv)
 {
-	(void) priv;
+	igfx_state_t *st = priv;
+
+	if (st == NULL)
+		return (EINVAL);
+	mutex_enter(&st->is_display_lock);
+	igfx_display_disable_locked(st);
+	mutex_exit(&st->is_display_lock);
 	return (0);
 }
 
@@ -2567,6 +2904,8 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	uint32_t skipped = 0;
 
 	st->is_selected_connector = -1;
+	st->is_selected_ddi = -1;
+	st->is_display_path_ready = B_FALSE;
 	(void) memset(st->is_connectors, 0, sizeof (st->is_connectors));
 	(void) memset(st->is_heads, 0, sizeof (st->is_heads));
 	(void) memset(st->is_planes, 0, sizeof (st->is_planes));
@@ -2632,6 +2971,7 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 			    GFX_DISPLAY_CONNECTOR_CONNECTED &&
 			    st->is_selected_connector < 0) {
 				st->is_selected_connector = (int)count;
+				st->is_selected_ddi = ddi;
 				cmn_err(CE_NOTE,
 				    "igfx: selected display connector %s "
 				    "ddi=%c trans_a=0x%x trans_b=0x%x",
@@ -2657,6 +2997,88 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		plane->gdpd_max_height = 2160;
 		plane->gdpd_stride_align = 64;
 		count++;
+	}
+	{
+		uint32_t pipeconf;
+		uint32_t pipesrc;
+		uint32_t htotal;
+		uint32_t hblank;
+		uint32_t hsync;
+		uint32_t vtotal;
+		uint32_t vblank;
+		uint32_t vsync;
+		uint32_t trans_a;
+		uint32_t ddi_buf;
+		uint32_t port_clk;
+		uint32_t trans_clk;
+		uint32_t lcpll;
+		uint32_t width;
+		uint32_t height;
+
+		pipeconf = igfx_mmio_read32(st, IGFX_PIPE_A_PIPECONF);
+		pipesrc = igfx_mmio_read32(st, IGFX_PIPE_A_PIPESRC);
+		htotal = igfx_mmio_read32(st, IGFX_PIPE_A_HTOTAL);
+		hblank = igfx_mmio_read32(st, IGFX_PIPE_A_HBLANK);
+		hsync = igfx_mmio_read32(st, IGFX_PIPE_A_HSYNC);
+		vtotal = igfx_mmio_read32(st, IGFX_PIPE_A_VTOTAL);
+		vblank = igfx_mmio_read32(st, IGFX_PIPE_A_VBLANK);
+		vsync = igfx_mmio_read32(st, IGFX_PIPE_A_VSYNC);
+		trans_a = igfx_mmio_read32(st,
+		    IGFX_TRANS_DDI_FUNC_CTL_A);
+		ddi_buf = igfx_mmio_read32(st, IGFX_DDI_BUF_CTL(1));
+		port_clk = igfx_mmio_read32(st, IGFX_PORT_CLK_SEL_B);
+		trans_clk = igfx_mmio_read32(st, IGFX_TRANS_CLK_SEL_A);
+		lcpll = igfx_mmio_read32(st, IGFX_LCPLL_CTL);
+		width = ((pipesrc >> 16) & 0xffffU) + 1U;
+		height = (pipesrc & 0xffffU) + 1U;
+		if (pipesrc == 0 || pipesrc == 0xffffffffU) {
+			width = 0;
+			height = 0;
+		}
+		st->is_display_width = width;
+		st->is_display_height = height;
+		st->is_display_htotal = htotal;
+		st->is_display_hblank = hblank;
+		st->is_display_hsync = hsync;
+		st->is_display_vtotal = vtotal;
+		st->is_display_vblank = vblank;
+		st->is_display_vsync = vsync;
+		st->is_display_pipesrc = pipesrc;
+		st->is_display_ddi_buf = ddi_buf;
+		st->is_display_port_clk_sel = port_clk;
+		cmn_err(CE_NOTE,
+		    "igfx: display pipe A pipeconf=0x%x pipesrc=0x%x "
+		    "htotal=0x%x hblank=0x%x hsync=0x%x vtotal=0x%x "
+		    "vblank=0x%x vsync=0x%x port_clk=0x%x trans_clk=0x%x "
+		    "lcpll=0x%x",
+		    pipeconf, pipesrc, htotal, hblank, hsync, vtotal,
+		    vblank, vsync, port_clk, trans_clk, lcpll);
+		if (st->is_selected_connector >= 0 &&
+		    st->is_selected_ddi == 1 &&
+		    (pipeconf & IGFX_PIPECONF_ENABLE) != 0 &&
+		    (trans_a & IGFX_TRANS_DDI_FUNC_ENABLE) != 0 &&
+		    (trans_a & IGFX_TRANS_DDI_PORT_MASK) ==
+		    IGFX_TRANS_DDI_SELECT_PORT(1) &&
+		    ((trans_a & IGFX_TRANS_DDI_MODE_SELECT_MASK) ==
+		    IGFX_TRANS_DDI_MODE_SELECT_HDMI ||
+		    (trans_a & IGFX_TRANS_DDI_MODE_SELECT_MASK) ==
+		    IGFX_TRANS_DDI_MODE_SELECT_DVI) &&
+		    (ddi_buf & IGFX_DDI_BUF_CTL_ENABLE) != 0 &&
+		    ddi_buf != 0xffffffffU && width >= 1 && width <= 4096 &&
+		    height >= 1 && height <= 2160 && htotal != 0 &&
+		    vtotal != 0 &&
+		    (port_clk & IGFX_PORT_CLK_SEL_MASK) !=
+		    IGFX_PORT_CLK_SEL_NONE) {
+			st->is_display_path_ready = B_TRUE;
+			cmn_err(CE_NOTE,
+			    "igfx: display path HDMIB/DDI B/transcoder A "
+			    "ready mode=%ux%u trans_ddi=0x%x ddi_buf=0x%x",
+			    width, height, trans_a, ddi_buf);
+		} else {
+			cmn_err(CE_WARN,
+			    "igfx: display path HDMIB/DDI B/transcoder A "
+			    "not ready; scanout commits disabled");
+		}
 	}
 	if (skipped != 0) {
 		cmn_err(CE_WARN,
@@ -2710,6 +3132,9 @@ igfx_init_provider(igfx_state_t *st, int instance)
 	    instance);
 	(void) snprintf(st->is_mem_name, sizeof (st->is_mem_name),
 	    "%s-mem", st->is_name);
+	(void) snprintf(st->is_display_mem_name,
+	    sizeof (st->is_display_mem_name), "%s-display-mem",
+	    st->is_name);
 
 	(void) memset(&st->is_engine, 0, sizeof (st->is_engine));
 	st->is_engine.ged_size = sizeof (gfx_engine_desc_t);
@@ -2766,11 +3191,54 @@ igfx_init_provider(igfx_state_t *st, int instance)
 	st->is_memory_domain.gmd_iommu_requirements =
 	    GFX_MEMORY_IOMMU_IDENTITY;
 	st->is_memory_domain.gmd_failure_flags = GFX_MEMORY_FAIL_NONE;
+
+	(void) memset(&st->is_display_memory_domain, 0,
+	    sizeof (st->is_display_memory_domain));
+	st->is_display_memory_domain.gmd_size =
+	    sizeof (gfx_memory_domain_t);
+	st->is_display_memory_domain.gmd_version =
+	    GFX_MEMORY_DOMAIN_VERSION;
+	st->is_display_memory_domain.gmd_owner = GFX_MEMORY_OWNER_DISPLAY;
+	st->is_display_memory_domain.gmd_capabilities =
+	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_CPU_MAPPABLE |
+	    GFX_MEMORY_CAP_COHERENT;
+	st->is_display_memory_domain.gmd_name = st->is_display_mem_name;
+	st->is_display_memory_domain.gmd_provider = st->is_name;
+	st->is_display_memory_domain.gmd_import_capabilities =
+	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_DISPLAY_LOCAL |
+	    GFX_MEMORY_CAP_DEVICE_LOCAL;
+	st->is_display_memory_domain.gmd_alignment = PAGESIZE;
+	st->is_display_memory_domain.gmd_max_bytes = GFX_BO_MAX_BYTES;
+	st->is_display_memory_domain.gmd_max_address = GFX_BO_MAX_BYTES;
+	st->is_display_memory_domain.gmd_segment_limit = GFX_BO_MAX_BYTES;
+	st->is_display_memory_domain.gmd_iommu_capabilities =
+	    GFX_MEMORY_IOMMU_IDENTITY | GFX_MEMORY_IOMMU_SHARED |
+	    GFX_MEMORY_IOMMU_COHERENT;
+	st->is_display_memory_domain.gmd_iommu_requirements =
+	    GFX_MEMORY_IOMMU_IDENTITY;
+	st->is_display_memory_domain.gmd_failure_flags =
+	    GFX_MEMORY_FAIL_NONE;
+}
+
+static void
+igfx_display_shutdown(igfx_state_t *st)
+{
+	if (st->is_display_taskq != NULL) {
+		ddi_taskq_wait(st->is_display_taskq);
+		ddi_taskq_destroy(st->is_display_taskq);
+		st->is_display_taskq = NULL;
+	}
+	if (!st->is_display_registered && !st->is_scanout_active)
+		return;
+	mutex_enter(&st->is_display_lock);
+	igfx_display_disable_locked(st);
+	mutex_exit(&st->is_display_lock);
 }
 
 static void
 igfx_cleanup_registration(igfx_state_t *st)
 {
+	igfx_display_shutdown(st);
 	if (st->is_display_registered) {
 		(void) gfx_display_provider_unregister(
 		    &st->is_display_provider);
@@ -2794,6 +3262,11 @@ igfx_cleanup_registration(igfx_state_t *st)
 	if (st->is_memory_registered) {
 		(void) gfx_memory_domain_unregister(&st->is_memory_domain);
 		st->is_memory_registered = B_FALSE;
+	}
+	if (st->is_display_memory_registered) {
+		(void) gfx_memory_domain_unregister(
+		    &st->is_display_memory_domain);
+		st->is_display_memory_registered = B_FALSE;
 	}
 }
 
@@ -2995,8 +3468,24 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_display", 0) != 0) {
 		igfx_vbt_info_t vbt;
+		char dtqname[32];
 		int vbt_rc;
 
+		(void) snprintf(dtqname, sizeof (dtqname), "igfx%u_display",
+		    instance);
+		st->is_display_taskq = ddi_taskq_create(dip, dtqname, 1,
+		    TASKQ_DEFAULTPRI, 0);
+		if (st->is_display_taskq == NULL) {
+			cmn_err(CE_WARN, "igfx: cannot create display taskq");
+			goto fail;
+		}
+		if (gfx_memory_domain_register(
+		    &st->is_display_memory_domain) != 0) {
+			cmn_err(CE_WARN,
+			    "igfx: display memory domain registration failed");
+			goto fail;
+		}
+		st->is_display_memory_registered = B_TRUE;
 		vbt_rc = igfx_vbt_probe(dip, st->is_cfg, &vbt);
 		igfx_vbt_log(&vbt);
 		if (vbt_rc == 0 && igfx_display_setup(st, &vbt) == 0) {

@@ -126,7 +126,10 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_job.d" \
 		    "$TESTDIR/gate_f_igfx_display" \
 		    "$TESTDIR/gate_f_igfx_display.o" \
-		    "$TESTDIR/gate_f_igfx_display.d"
+		    "$TESTDIR/gate_f_igfx_display.d" \
+		    "$TESTDIR/gate_f_igfx_scanout" \
+		    "$TESTDIR/gate_f_igfx_scanout.o" \
+		    "$TESTDIR/gate_f_igfx_scanout.d"
 	fi
 	if [ -n "$IGFX_TMPDIR" ]; then
 		rm -rf "$IGFX_TMPDIR"
@@ -545,6 +548,7 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_provider" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
 }
 
 while [ "$#" -gt 0 ]; do

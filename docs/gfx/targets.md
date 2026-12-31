@@ -88,7 +88,10 @@ restricted GT interrupt setup; the final run passed with all accelerator jobs
 completing and HDMIB `edid=present`. A read-only DDI/HDMI path probe was hardware-validated:
 HDMIB is selected on DDI B with `DDI_BUF_CTL=0x80000000` (enabled),
 `DP_TP_CTL=0`, and transcoder A DDI control `0x90030000`; DPC/DPD DDI
-buffers read zero. No scanout/modesetting path exists yet. The console is on the legacy VGA text path via `vgatext`; console
+buffers read zero. A restricted HDMIB/DDI B/transcoder A scanout commit path
+using the captured firmware pipe timing (GGTT BO mapping, plane/pipe/DDI
+programming, release/unmap, disable/reset) is implemented and awaits hardware
+validation; PLL/link modesetting and console recovery remain unimplemented. The console is on the legacy VGA text path via `vgatext`; console
 recovery must be recorded before any hardware modesetting test. The
 accelerator role is independent of display output selection.
 

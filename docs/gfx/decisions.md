@@ -197,7 +197,9 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 ## Display ownership, commits and events (Gate E)
 
 - Display providers register topology descriptors (connectors, heads, planes)
-  and display callbacks (`gfx_display_ops_t`, provider KPI version 2).
+  and display callbacks (`gfx_display_ops_t`, provider KPI version 3, which
+  adds the core-owned BO kernel mapping to validated plane state for
+  scanout programming).
   Descriptors are validated and copied at registration; the topology snapshot
   ioctl returns them with a membership generation that changes on display
   provider registration/withdrawal. Display nodes reject accelerator-only
@@ -374,10 +376,16 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   setup fixed it and was hardware-validated with HDMIB `edid=present` and all
   accelerator jobs completing. The read-only DDI/HDMI path probe was
   hardware-validated: HDMIB is selected on DDI B with its buffer enabled and
-  transcoder A configured; DPC/DPD are disabled. The display role is still
-  pending DDI/HDMI modesetting and console recovery. The current console is `vgatext` on the
-  legacy VGA path; a console recovery procedure is required before hardware
-  modesetting tests.
+  transcoder A configured; DPC/DPD are disabled. A display-owned system-memory
+  domain and restricted HDMIB/DDI B/transcoder A scanout commit path are now
+  implemented: display setup captures the firmware pipe A timing and verifies
+  the active path; commits map the core BO through GGTT on a display taskq,
+  program the DDI/transcoder/pipe/plane state, complete through core, and
+  unmap the previous scanout on replacement/disable/reset/shutdown. This path
+  reuses the firmware pipe timing and shared PLL/clock frequency and does not
+  retrain HDMI or restore the console; it awaits hardware validation. The
+  current console is `vgatext` on the legacy VGA path; a console recovery
+  procedure is required before broader modesetting tests.
 - An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):
   it validates `8086:5912`, maps BAR0/BAR2/BAR4 through DDI, exercises Gen9
   forcewake and status reads, and has a property-gated restricted blitter

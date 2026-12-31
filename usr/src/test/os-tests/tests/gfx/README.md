@@ -18,10 +18,11 @@ build.
 
 The `--igfx` flag runs the same build/module/synthetic-suite path, then
 temporarily binds the Intel `igfx` driver with `bringup_selftest=1`,
-`bringup_provider=1` and `bringup_display=1` (read-only VBT/OpRegion
-discovery plus restricted display-provider topology), runs
-`gate_f_igfx_provider`, `gate_f_igfx_job` and `gate_f_igfx_display` on the
-newly attached render/display nodes, removes the temporary PCI alias
+`bringup_provider=1` and `bringup_display=1` (VBT/OpRegion discovery,
+restricted display-provider topology and restricted HDMIB scanout commit
+path), runs `gate_f_igfx_provider`, `gate_f_igfx_job`,
+`gate_f_igfx_display` and `gate_f_igfx_scanout` on the newly attached
+render/display nodes, removes the temporary PCI alias
 immediately after attach, and cleans up the `igfx` module, config, alias,
 `path_to_inst` entry and test binaries on exit. It requires root or `pfexec`
 authority and loads kernel modules/runs hardware tests:
@@ -58,13 +59,17 @@ make
 ```
 
 `gate_f_igfx_provider` and `gate_f_igfx_job` require an attached igfx device
-with `bringup_provider=1`; `gate_f_igfx_display` requires
-`bringup_display=1`. They are run by `./run-tests.sh --igfx`, or
-individually by passing their render or display node explicitly:
+with `bringup_provider=1`; `gate_f_igfx_display` and
+`gate_f_igfx_scanout` require `bringup_display=1`, and the scanout test
+requires an active HDMIB/DDI B/transcoder A path. They are run by
+`./run-tests.sh --igfx`, or individually by passing their render or display
+node explicitly:
 
 ```sh
 ./gate_f_igfx_provider /dev/gfx/render0
 ./gate_f_igfx_job /dev/gfx/render0
+./gate_f_igfx_display /dev/gfx/display0
+./gate_f_igfx_scanout /dev/gfx/display0
 ```
 
 The tests are not installed by the package.

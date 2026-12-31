@@ -57,8 +57,15 @@ HDMIB EDID present and all accelerator jobs completing. A read-only
 DDI/HDMI path probe was then added and hardware-validated: it maps the
 selected connector to its DDI port and logs `DDI_BUF_CTL`, `DP_TP_CTL` and
 transcoder DDI control state (HDMIB selected on DDI B with buffer enabled and
-transcoder A configured). The host was left unbound with `igfx` unloaded and
-SLiM disabled.
+transcoder A configured). The restricted HDMIB/DDI B/transcoder A scanout
+commit path was then implemented: display setup captures the firmware
+pipe A timing and verifies the active path; commit maps the core BO through
+GGTT, programs the DDI/transcoder/pipe/primary-plane state on a display taskq,
+completes through the core display API, and releases/unmaps the previous
+scanout on replacement, disable, reset or shutdown. This path does not
+reprogram the shared display PLL/clock frequency, retrain the HDMI link or
+restore the console; it awaits hardware validation. The host was left unbound
+with `igfx` unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -188,7 +195,11 @@ provider/register programming and console recovery.
 5. **Display bring-up (`I02`, `C10`):** enumerate VBT/connectors, select one
    real output, implement atomic plane validation/commit/disable/reset,
    scanout release fences and console recovery. Display-only operation must
-   work with no accelerator role registered.
+   work with no accelerator role registered. Progress: VBT/connector/EDID and
+   read-only DDI path probing are hardware-validated; restricted HDMIB/DDI
+   B/transcoder A scanout commit programming using captured firmware timing
+   is implemented and awaits hardware validation. PLL/link modesetting and
+   console recovery remain.
 6. **Combined-role conformance:** run the common suite plus `I01`/`I02` and
    record per-role PASS/FAIL/BLOCKED/UNSUPPORTED evidence with commit, target,
    firmware state, commands and logs.
@@ -677,10 +688,28 @@ HDMIB's DDI buffer is enabled (`0x80000000`) with DP transport control zero
 (HDMI path), and transcoder A's DDI function control is populated
 (`0x90030000`); DPC/DPD DDI buffers are disabled and DPA has idle/detect
 state (`0x81`). All synthetic, display-provider and accelerator jobs passed
-in that run. The probe performs no register writes. This remains restricted
-display-topology/provider lifecycle evidence only: no display register was
-programmed for modesetting, no scanout/modeset or commit success was
-exercised, and it is not `I02`/`C10` evidence.
+in that run. The read-only probe performs no register writes.
+
+The next restricted display step is now implemented but not yet
+hardware-validated. Display setup captures the firmware pipe A timing
+(`HTOTAL`/`HBLANK`/`HSYNC`/`VTOTAL`/`VBLANK`/`VSYNC`/`PIPESRC`/`PIPECONF`)
+and requires the selected connector to be HDMIB on DDI B with transcoder A
+routed to port B, the DDI buffer enabled and a valid non-NONE port clock
+selection. A display-owned system-memory domain is registered for display
+role BOs. Commits validate that the plane/head is the selected connector and
+that the requested mode matches the captured active pipe mode, bind the BO
+pages, allocate a GGTT range, and on a display taskq program `TRANS_CLK_SEL_A`,
+`TRANS_DDI_FUNC_CTL_A` (HDMI/8bpc/port B), `DDI_BUF_CTL_B`, pipe timing,
+`PIPECONF`, and primary plane `DSPSTRIDE`/`DSPSIZE`/`DSPOFFSET`/`DSPADDR`/
+`DSPSURF`/`DSPCNTR`. The previous scanout mapping is unmapped after the new
+surface is programmed, and disable/reset/shutdown disable the plane and
+release the mapping. `gate_f_igfx_scanout` exercises validate-only mode
+discovery, negative layout rejection, commit/replacement/disable/reset fences
+and owner scanout state. The implementation deliberately reuses the
+firmware-programmed pipe timing and shared clock/PLL frequency; PLL
+reprogramming, HDMI link retraining, audio/infoframes, full modeset scaling
+and console recovery remain unimplemented. This is still restricted scanout
+evidence, not full `I02`/`C10` acceptance.
 
 ## Blockers and risks
 
@@ -718,8 +747,11 @@ exercised, and it is not `I02`/`C10` evidence.
   hardware-validated with all accelerator jobs completing. HDMIB is the
   connected HDMI candidate; the read-only DDI/HDMI path probe was
   hardware-validated (HDMIB on DDI B with buffer enabled and transcoder A
-  configured; DPC/DPD disabled). Real display modesetting remains BLOCKED
-  until DDI/HDMI output programming and console recovery are implemented.
+  configured; DPC/DPD disabled). Restricted HDMIB/DDI B/transcoder A scanout
+  commit programming is implemented (captured firmware pipe timing, GGTT BO
+  mapping, plane/pipe/transcoder/DDI programming, release/unmap and reset)
+  and awaits hardware validation. Real display modesetting remains BLOCKED
+  until PLL/link programming and console recovery are implemented.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.

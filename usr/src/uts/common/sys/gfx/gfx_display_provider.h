@@ -14,7 +14,7 @@
 #include <sys/gfx/gfx_display.h>
 #include <sys/gfx/gfx_memory_provider.h>
 
-#define	GFX_DISPLAY_PROVIDER_VERSION	2
+#define	GFX_DISPLAY_PROVIDER_VERSION	3
 #define	GFX_DISPLAY_OPS_VERSION		1
 
 #define	GFX_DISPLAY_COMPLETE_OK		0U
@@ -22,8 +22,11 @@
 
 /*
  * Validated plane state handed to display provider callbacks.  It contains
- * core object identity and layout only; providers never receive user handles
- * or pointers to other providers' private structures.
+ * core object identity, layout and the core-owned BO kernel mapping needed
+ * for scanout; providers never receive user handles or pointers to other
+ * providers' private structures.  The mapping remains valid only while the
+ * core holds the commit or scanout reference and must not be retained after
+ * completion or scanout release.
  */
 typedef struct gfx_display_state_plane {
 	uint32_t gdsp_plane_id;
@@ -37,6 +40,7 @@ typedef struct gfx_display_state_plane {
 	uint64_t gdsp_stride;
 	uint64_t gdsp_offset;
 	uint64_t gdsp_bo_size;
+	void *gdsp_bo_kvaddr;
 	char gdsp_domain[GFX_MEMORY_DOMAIN_NAME_MAX];
 } gfx_display_state_plane_t;
 

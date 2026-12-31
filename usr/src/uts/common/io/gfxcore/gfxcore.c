@@ -6343,6 +6343,7 @@ gfx_ioc_display_commit(dev_t dev, intptr_t arg, int mode)
 		state.gds_planes[i].gdsp_stride = ps->gdps_stride;
 		state.gds_planes[i].gdsp_offset = ps->gdps_offset;
 		state.gds_planes[i].gdsp_bo_size = bo->gbo_size;
+		state.gds_planes[i].gdsp_bo_kvaddr = bo->gbo_kvaddr;
 		(void) strlcpy(state.gds_planes[i].gdsp_domain,
 		    bo->gbo_domain->gmde_name,
 		    sizeof (state.gds_planes[i].gdsp_domain));
