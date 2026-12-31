@@ -54,10 +54,11 @@ interrupt status/mask registers (`DEIMR/DEIIR/DEIER` and
 `SDEIMR/SDEIIR/SDEIER`) around restricted GT interrupt setup and clearing the
 GMBUS PCH status bit fixed the regression. A final hardware run passed with
 HDMIB EDID present and all accelerator jobs completing. A read-only
-DDI/HDMI path probe was then added to map the selected connector to its DDI
-port and log `DDI_BUF_CTL`, `DP_TP_CTL` and transcoder DDI control state; it
-awaits hardware validation. The host was left unbound with `igfx` unloaded
-and SLiM disabled.
+DDI/HDMI path probe was then added and hardware-validated: it maps the
+selected connector to its DDI port and logs `DDI_BUF_CTL`, `DP_TP_CTL` and
+transcoder DDI control state (HDMIB selected on DDI B with buffer enabled and
+transcoder A configured). The host was left unbound with `igfx` unloaded and
+SLiM disabled.
 
 ## Scope and target
 
@@ -662,8 +663,21 @@ completed with `worker rc=0`. A read-only DDI/HDMI path probe was then added:
 for each VBT connector it logs the mapped DDI port's `DDI_BUF_CTL` and
 `DP_TP_CTL` values, and for the first EDID-connected connector (expected
 HDMIB / DDI B) it logs the transcoder DDI function control state and selects
-that connector for the future display path. The probe performs no register
-writes and awaits hardware validation. This remains restricted
+that connector for the future display path. An approved run then reported:
+
+```
+igfx: connector igfx-DPA ddi=A buf=0x81 tp=0x0
+igfx: connector igfx-HDMIB ddi=B buf=0x80000000 tp=0x0
+igfx: selected display connector igfx-HDMIB ddi=B trans_a=0x90030000 trans_b=0x30000
+igfx: connector igfx-DPC ddi=C buf=0x0 tp=0x0
+igfx: connector igfx-DPD ddi=D buf=0x0 tp=0x0
+```
+
+HDMIB's DDI buffer is enabled (`0x80000000`) with DP transport control zero
+(HDMI path), and transcoder A's DDI function control is populated
+(`0x90030000`); DPC/DPD DDI buffers are disabled and DPA has idle/detect
+state (`0x81`). All synthetic, display-provider and accelerator jobs passed
+in that run. The probe performs no register writes. This remains restricted
 display-topology/provider lifecycle evidence only: no display register was
 programmed for modesetting, no scanout/modeset or commit success was
 exercised, and it is not `I02`/`C10` evidence.
@@ -702,10 +716,10 @@ exercised, and it is not `I02`/`C10` evidence.
   interrupt masking; masking/clearing display/PCH interrupt status/mask
   registers around restricted GT interrupt setup fixed it and was
   hardware-validated with all accelerator jobs completing. HDMIB is the
-  connected HDMI candidate; a read-only DDI/HDMI path probe now logs the
-  mapped DDI buffer/transport and transcoder state and awaits hardware
-  validation. Real display modesetting remains BLOCKED until DDI/HDMI output
-  programming and console recovery are implemented.
+  connected HDMI candidate; the read-only DDI/HDMI path probe was
+  hardware-validated (HDMIB on DDI B with buffer enabled and transcoder A
+  configured; DPC/DPD disabled). Real display modesetting remains BLOCKED
+  until DDI/HDMI output programming and console recovery are implemented.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.

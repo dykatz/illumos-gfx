@@ -85,9 +85,10 @@ identifying HDMIB as an HDMI-connected output candidate (DPA timeout, DPC NAK,
 DPD timeout). A BCS user-interrupt regression from GMBUS/display interrupt
 status was fixed by masking/clearing display/PCH interrupt registers around
 restricted GT interrupt setup; the final run passed with all accelerator jobs
-completing and HDMIB `edid=present`. A read-only DDI/HDMI path probe now logs
-the mapped DDI buffer/transport and transcoder state and awaits hardware
-validation. No scanout/modesetting path exists yet. The console is on the legacy VGA text path via `vgatext`; console
+completing and HDMIB `edid=present`. A read-only DDI/HDMI path probe was hardware-validated:
+HDMIB is selected on DDI B with `DDI_BUF_CTL=0x80000000` (enabled),
+`DP_TP_CTL=0`, and transcoder A DDI control `0x90030000`; DPC/DPD DDI
+buffers read zero. No scanout/modesetting path exists yet. The console is on the legacy VGA text path via `vgatext`; console
 recovery must be recorded before any hardware modesetting test. The
 accelerator role is independent of display output selection.
 

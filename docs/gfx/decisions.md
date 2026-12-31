@@ -372,10 +372,10 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   interrupt masking. Masking GMBUS alone did not fix it; masking/clearing
   display/PCH interrupt status/mask registers around restricted GT interrupt
   setup fixed it and was hardware-validated with HDMIB `edid=present` and all
-  accelerator jobs completing. A read-only DDI/HDMI path probe maps the
-  selected connector to its DDI port and logs buffer/transport/transcoder
-  state pending hardware validation. The display role is still pending
-  DDI/HDMI modesetting and console recovery. The current console is `vgatext` on the
+  accelerator jobs completing. The read-only DDI/HDMI path probe was
+  hardware-validated: HDMIB is selected on DDI B with its buffer enabled and
+  transcoder A configured; DPC/DPD are disabled. The display role is still
+  pending DDI/HDMI modesetting and console recovery. The current console is `vgatext` on the
   legacy VGA path; a console recovery procedure is required before hardware
   modesetting tests.
 - An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):
