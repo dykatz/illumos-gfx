@@ -100,6 +100,13 @@ extern int gdi_display_provider_register(
     const gdi_display_provider_t *);
 extern int gdi_display_provider_unregister(
     const gdi_display_provider_t *);
+/*
+ * Report a connector status change from provider taskq/process context (not
+ * from a core-locked provider callback).  Updates topology and may quiesce an
+ * active scanout; returns EIO if scanout restore fails.
+ */
+extern int gdi_display_provider_connector_changed(
+    const gdi_display_provider_t *, uint32_t, uint32_t);
 extern int gdi_display_commit_complete(const gdi_display_provider_t *,
     uint64_t, uint32_t);
 #endif

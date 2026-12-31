@@ -7,6 +7,7 @@ SYMBOL_SCOPE {
 		_info;
 		gdi_display_provider_register;
 		gdi_display_provider_unregister;
+		gdi_display_provider_connector_changed;
 		gdi_accel_provider_register;
 		gdi_accel_provider_unregister;
 		gdi_accel_job_complete;

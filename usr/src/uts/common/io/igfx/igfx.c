@@ -21,9 +21,10 @@
  * engine-fault recovery are implemented.  The display provider supports the
  * restricted HDMIB/DDI B/transcoder A path, EDID mode discovery and explicit
  * progressive HDMI modesetting with DPLL1/DDI/pipe/plane programming and
- * AVI/GCP infoframes; visual console observation, hotplug and full GPUVM
- * isolation/security remain incomplete.  Unprivileged submission is not
- * implemented.
+ * AVI/GCP infoframes; selected-connector hotplug polling and connector-status
+ * notifications are implemented.  Visual console observation, HDMI audio and
+ * full GPUVM isolation/security remain incomplete.  Unprivileged submission
+ * is not implemented.
  */
 
 #include <sys/types.h>
@@ -73,6 +74,7 @@
 #define	IGFX_HDMI_DDI_POLL_COUNT	500
 #define	IGFX_HDMI_PLL_POLL_USECS	100
 #define	IGFX_HDMI_PLL_POLL_COUNT	50
+#define	IGFX_HOTPLUG_POLL_USECS	2000000
 
 typedef struct igfx_state igfx_state_t;
 typedef struct igfx_vm igfx_vm_t;
@@ -212,6 +214,7 @@ struct igfx_state {
 	    is_connector_modes[GDI_DISPLAY_MAX_CONNECTORS]
 	    [GDI_DISPLAY_MAX_MODES];
 	uint32_t	is_connector_mode_counts[GDI_DISPLAY_MAX_CONNECTORS];
+	uint8_t		is_connector_ddc[GDI_DISPLAY_MAX_CONNECTORS];
 	uint32_t	is_connector_count;
 	uint32_t	is_head_count;
 	uint32_t	is_plane_count;
@@ -262,6 +265,9 @@ struct igfx_state {
 	uint64_t	is_scanout_commit;
 	igfx_display_work_t *is_display_pending;
 	ddi_taskq_t	*is_display_taskq;
+	ddi_taskq_t	*is_hotplug_taskq;
+	kcondvar_t	is_hotplug_cv;
+	boolean_t	is_hotplug_stop;
 	gdi_memory_domain_t is_memory_domain;
 	gdi_memory_domain_t is_display_memory_domain;
 	boolean_t	is_provider_registered;
@@ -2439,6 +2445,9 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_display_orig_ptes = NULL;
 	st->is_display_pending = NULL;
 	st->is_display_taskq = NULL;
+	st->is_hotplug_taskq = NULL;
+	cv_init(&st->is_hotplug_cv, NULL, CV_DEFAULT, NULL);
+	st->is_hotplug_stop = B_FALSE;
 }
 
 static void
@@ -2471,6 +2480,7 @@ igfx_cleanup_jobs(igfx_state_t *st)
 	st->is_ggtt_pages = 0;
 	st->is_ggtt_ready = B_FALSE;
 	mutex_destroy(&st->is_ggtt_lock);
+	cv_destroy(&st->is_hotplug_cv);
 	mutex_destroy(&st->is_display_lock);
 }
 
@@ -3579,10 +3589,15 @@ igfx_display_validate_plane(igfx_state_t *st,
 	uint64_t map_bytes;
 
 	if (st == NULL || plane == NULL || !st->is_display_path_ready ||
-	    st->is_selected_connector < 0 || st->is_selected_ddi != 1 ||
+	    st->is_selected_connector < 0 ||
+	    st->is_selected_connector >= (int)st->is_connector_count ||
+	    st->is_selected_ddi != 1 ||
 	    st->is_display_orig_ptes == NULL ||
 	    st->is_display_surf_pages == 0)
 		return (ENOTSUP);
+	if (st->is_connectors[st->is_selected_connector].gdcd_status !=
+	    GDI_DISPLAY_CONNECTOR_CONNECTED)
+		return (ENXIO);
 	if (plane->gdsp_plane_id != (uint32_t)st->is_selected_connector ||
 	    plane->gdsp_head_id != (uint32_t)st->is_selected_connector)
 		return (ENOTSUP);
@@ -3854,6 +3869,8 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	    sizeof (st->is_connector_modes));
 	(void) memset(st->is_connector_mode_counts, 0,
 	    sizeof (st->is_connector_mode_counts));
+	(void) memset(st->is_connector_ddc, 0,
+	    sizeof (st->is_connector_ddc));
 	if (vbt == NULL || !vbt->ivi_found || !vbt->ivi_bdb_found)
 		return (-1);
 	for (i = 0; i < vbt->ivi_child_count; i++) {
@@ -3879,6 +3896,7 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 			continue;
 		}
 		conn = &st->is_connectors[count];
+		st->is_connector_ddc[count] = child->ivc_ddc_pin;
 		conn->gdcd_id = count;
 		conn->gdcd_type = type;
 		conn->gdcd_status = GDI_DISPLAY_CONNECTOR_UNKNOWN;
@@ -4204,6 +4222,85 @@ igfx_display_register(igfx_state_t *st)
 }
 
 static void
+igfx_display_hotplug_poll(igfx_state_t *st)
+{
+	uint8_t edid[IGFX_EDID_BLOCK_SIZE];
+	uint32_t selected;
+	uint32_t ddc;
+	uint32_t old_status;
+	uint32_t new_status;
+	int rc;
+
+	mutex_enter(&st->is_display_lock);
+	if (!st->is_display_registered || st->is_selected_connector < 0 ||
+	    st->is_selected_connector >= (int)st->is_connector_count) {
+		mutex_exit(&st->is_display_lock);
+		return;
+	}
+	selected = (uint32_t)st->is_selected_connector;
+	ddc = st->is_connector_ddc[selected];
+	mutex_exit(&st->is_display_lock);
+
+	(void) memset(edid, 0, sizeof (edid));
+	rc = igfx_gmbus_read_edid(st, ddc, edid);
+	new_status = (rc == 0 && igfx_edid_valid(edid)) ?
+	    GDI_DISPLAY_CONNECTOR_CONNECTED :
+	    GDI_DISPLAY_CONNECTOR_DISCONNECTED;
+
+	mutex_enter(&st->is_display_lock);
+	if (!st->is_display_registered || st->is_selected_connector < 0 ||
+	    (uint32_t)st->is_selected_connector != selected) {
+		mutex_exit(&st->is_display_lock);
+		return;
+	}
+	old_status = st->is_connectors[selected].gdcd_status;
+	if (old_status == new_status) {
+		mutex_exit(&st->is_display_lock);
+		return;
+	}
+	st->is_connectors[selected].gdcd_status = new_status;
+	if (new_status == GDI_DISPLAY_CONNECTOR_CONNECTED) {
+		igfx_display_store_edid_modes(st, selected, edid);
+		cmn_err(CE_NOTE,
+		    "igfx: connector %s hotplug connected modes=%u",
+		    st->is_connectors[selected].gdcd_name,
+		    st->is_connector_mode_counts[selected]);
+	} else {
+		st->is_connector_mode_counts[selected] = 0;
+		cmn_err(CE_NOTE,
+		    "igfx: connector %s hotplug disconnected reason=%s",
+		    st->is_connectors[selected].gdcd_name,
+		    rc == 0 ? "invalid" : igfx_gmbus_reason(rc));
+	}
+	mutex_exit(&st->is_display_lock);
+	(void) gdi_display_provider_connector_changed(
+	    &st->is_display_provider, selected, new_status);
+}
+
+static void
+igfx_display_hotplug_worker(void *arg)
+{
+	igfx_state_t *st = arg;
+
+	for (;;) {
+		mutex_enter(&st->is_display_lock);
+		if (st->is_hotplug_stop) {
+			mutex_exit(&st->is_display_lock);
+			break;
+		}
+		(void) cv_reltimedwait(&st->is_hotplug_cv,
+		    &st->is_display_lock,
+		    drv_usectohz(IGFX_HOTPLUG_POLL_USECS), TR_CLOCK_TICK);
+		if (st->is_hotplug_stop) {
+			mutex_exit(&st->is_display_lock);
+			break;
+		}
+		mutex_exit(&st->is_display_lock);
+		igfx_display_hotplug_poll(st);
+	}
+}
+
+static void
 igfx_init_provider(igfx_state_t *st, int instance)
 {
 	(void) snprintf(st->is_name, sizeof (st->is_name), "igfx%u",
@@ -4301,6 +4398,15 @@ igfx_init_provider(igfx_state_t *st, int instance)
 static void
 igfx_display_shutdown(igfx_state_t *st)
 {
+	if (st->is_hotplug_taskq != NULL) {
+		mutex_enter(&st->is_display_lock);
+		st->is_hotplug_stop = B_TRUE;
+		cv_signal(&st->is_hotplug_cv);
+		mutex_exit(&st->is_display_lock);
+		ddi_taskq_wait(st->is_hotplug_taskq);
+		ddi_taskq_destroy(st->is_hotplug_taskq);
+		st->is_hotplug_taskq = NULL;
+	}
 	if (st->is_display_taskq != NULL) {
 		ddi_taskq_wait(st->is_display_taskq);
 		ddi_taskq_destroy(st->is_display_taskq);
@@ -4565,6 +4671,28 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		if (st->is_display_taskq == NULL) {
 			cmn_err(CE_WARN, "igfx: cannot create display taskq");
 			goto fail;
+		}
+		if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+		    "bringup_hotplug", 0) != 0) {
+			char htqname[32];
+
+			(void) snprintf(htqname, sizeof (htqname),
+			    "igfx%u_hotplug", instance);
+			st->is_hotplug_stop = B_FALSE;
+			st->is_hotplug_taskq = ddi_taskq_create(dip, htqname,
+			    1, TASKQ_DEFAULTPRI, 0);
+			if (st->is_hotplug_taskq == NULL) {
+				cmn_err(CE_WARN,
+				    "igfx: cannot create hotplug taskq");
+				goto fail;
+			}
+			if (ddi_taskq_dispatch(st->is_hotplug_taskq,
+			    igfx_display_hotplug_worker, st,
+			    DDI_NOSLEEP) != DDI_SUCCESS) {
+				cmn_err(CE_WARN,
+				    "igfx: cannot start hotplug worker");
+				goto fail;
+			}
 		}
 		if (gdi_memory_domain_register(
 		    &st->is_display_memory_domain) != 0) {

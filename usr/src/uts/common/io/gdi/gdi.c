@@ -1286,6 +1286,104 @@ gdi_display_provider_unregister(const gdi_display_provider_t *provider)
 	    provider));
 }
 
+static boolean_t
+gdi_display_connector_scanout_locked(gdi_provider_inst_t *p,
+    uint32_t connector_id)
+{
+	uint32_t i;
+	uint32_t j;
+	uint32_t head_id = UINT32_MAX;
+
+	for (i = 0; i < p->gpi_scanout_count; i++) {
+		gdi_scanout_t *gs = &p->gpi_scanouts[i];
+
+		if (!gs->gs_active)
+			continue;
+		head_id = UINT32_MAX;
+		for (j = 0; j < p->gpi_plane_count; j++) {
+			if (p->gpi_planes[j].gdpd_id == gs->gs_plane_id) {
+				head_id = p->gpi_planes[j].gdpd_head_id;
+				break;
+			}
+		}
+		if (head_id == UINT32_MAX)
+			continue;
+		for (j = 0; j < p->gpi_head_count; j++) {
+			if (p->gpi_heads[j].gdhd_id == head_id &&
+			    p->gpi_heads[j].gdhd_connector_id == connector_id)
+				return (B_TRUE);
+		}
+	}
+	return (B_FALSE);
+}
+
+/*
+ * Providers call this from their own taskq/context when a connector status
+ * changes.  It updates the core topology snapshot and emits a
+ * CONNECTOR_CHANGED event.  Disconnecting the connector that owns an active
+ * scanout quiesces scanout and releases its core scanout/fence references; a
+ * failed provider restore leaves scanout active and returns EIO so storage is
+ * not reclaimed while hardware may still reference it.
+ */
+int
+gdi_display_provider_connector_changed(const gdi_display_provider_t *provider,
+    uint32_t connector_id, uint32_t status)
+{
+	gdi_provider_inst_t *p;
+	gdi_display_connector_desc_t *conn = NULL;
+	uint32_t old_status;
+	uint32_t i;
+	int error = 0;
+
+	if (provider == NULL ||
+	    (status != GDI_DISPLAY_CONNECTOR_DISCONNECTED &&
+	    status != GDI_DISPLAY_CONNECTOR_CONNECTED &&
+	    status != GDI_DISPLAY_CONNECTOR_UNKNOWN))
+		return (EINVAL);
+	mutex_enter(&gdi_lock);
+	p = gdi_find_provider_by_desc_locked(GDI_PROVIDER_ROLE_DISPLAY,
+	    provider);
+	if (p == NULL || !p->gpi_published || p->gpi_withdrawn) {
+		mutex_exit(&gdi_lock);
+		return (ENXIO);
+	}
+	for (i = 0; i < p->gpi_connector_count; i++) {
+		if (p->gpi_connectors[i].gdcd_id == connector_id) {
+			conn = &p->gpi_connectors[i];
+			break;
+		}
+	}
+	if (conn == NULL) {
+		mutex_exit(&gdi_lock);
+		return (ENOENT);
+	}
+	old_status = conn->gdcd_status;
+	if (old_status != status) {
+		conn->gdcd_status = status;
+		gdi_display_topology_gen++;
+		gdi_display_event_post_locked(p,
+		    GDI_DISPLAY_EVENT_CONNECTOR_CHANGED, connector_id,
+		    status, old_status);
+	}
+	if (status != GDI_DISPLAY_CONNECTOR_CONNECTED &&
+	    gdi_display_connector_scanout_locked(p, connector_id)) {
+		if (p->gpi_has_display_ops &&
+		    p->gpi_display_ops.gdo_disable_scanout != NULL &&
+		    p->gpi_display_ops.gdo_disable_scanout(
+		    p->gpi_display_priv) != 0) {
+			error = EIO;
+		} else {
+			(void) gdi_display_scanout_release_locked(p, B_TRUE);
+			gdi_display_event_post_locked(p,
+			    GDI_DISPLAY_EVENT_DISPLAY_LOST, connector_id,
+			    status, old_status);
+			gdi_display_event_pollwake_locked(p);
+		}
+	}
+	mutex_exit(&gdi_lock);
+	return (error);
+}
+
 int
 gdi_display_commit_complete(const gdi_display_provider_t *provider,
     uint64_t commit_id, uint32_t status)

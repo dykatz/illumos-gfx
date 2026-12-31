@@ -562,8 +562,12 @@ for the full and display-only cycles, switching explicit EDID modes
 programming, AVI/GCP infoframes, rollback snapshots and successful
 replacement/disable release fences; each cycle logged 17 successful firmware
 restores with no mismatch/failure; a second approved run repeated `rc=0`
-with the same transitions and restore counts. Hotplug, HDMI audio and visual
-console observation remain open. P0.3 display-lifecycle hardening is hardware-validated: an approved
+with the same transitions and restore counts. Hotplug polling and connector
+status notifications are implemented pending hardware validation;
+`gate_f_igfx_hotplug` supports topology/event checks and manual `--wait`
+disconnect/reconnect. HDMI audio is explicitly outside the restricted
+display-only path (no HDA integration); visual console/panel observation
+remains a manual check. P0.3 display-lifecycle hardening is hardware-validated: an approved
 `./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only
 cycles, with no render node or accelerator setup in display-only mode,
 repeated enable/disable cycles, controlled replacement-failure rollback

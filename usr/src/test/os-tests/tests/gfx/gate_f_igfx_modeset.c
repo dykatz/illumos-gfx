@@ -155,6 +155,7 @@ main(int argc, char *argv[])
 {
 	const char *display_path = argc > 1 ? argv[1] :
 	    "/dev/gfx/display0";
+	unsigned long hold_s = argc > 2 ? strtoul(argv[2], NULL, 10) : 0;
 	gdi_ioc_display_topology_t topo;
 	gdi_ioc_display_owner_t owner;
 	gdi_ioc_display_modes_t modes;
@@ -279,6 +280,15 @@ main(int argc, char *argv[])
 	if (query_fence(display, h[1].rfence, GDI_SYNC_STATUS_SIGNALED,
 	    "alternate mode release") != 0)
 		goto out;
+	if (hold_s > 3600) {
+		(void) fprintf(stderr, "invalid hold seconds\n");
+		goto out;
+	}
+	if (hold_s != 0) {
+		(void) fprintf(stderr,
+		    "holding preferred mode for %lu seconds\n", hold_s);
+		(void) sleep((unsigned)hold_s);
+	}
 	if (expect_ok(gdi_display_disable(display), "modeset disable") != 0)
 		goto out;
 	if (query_fence(display, h[2].rfence, GDI_SYNC_STATUS_SIGNALED,

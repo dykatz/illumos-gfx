@@ -335,6 +335,8 @@ typedef struct gdi_ioc_display_lease {
 #define	GDI_DISPLAY_EVENT_POWER		4U
 #define	GDI_DISPLAY_EVENT_RESET		5U
 #define	GDI_DISPLAY_EVENT_DISPLAY_LOST	6U
+/* gde_object_id is the connector id; gde_data0 is the new status. */
+#define	GDI_DISPLAY_EVENT_CONNECTOR_CHANGED	7U
 
 typedef struct gdi_display_event {
 	uint32_t gde_size;

@@ -10,7 +10,7 @@ hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
-| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion, dynamic GGTT allocation, provider-specific default memory-domain selection, restricted persistent per-VM PPGTT execution, provider reset/wedged-role handling and read-only VBT/OpRegion child enumeration verified; restricted display-provider registration/topology and restricted scanout/recovery programming hardware-validated; EDID detailed-timing mode query hardware-validated; display-lifecycle hardening (display-only attach, repeated cycles, rollback/accounting checks) hardware-validated; visual console observation, full GPUVM isolation, hotplug and HDMI audio pending |
+| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion, dynamic GGTT allocation, provider-specific default memory-domain selection, restricted persistent per-VM PPGTT execution, provider reset/wedged-role handling and read-only VBT/OpRegion child enumeration verified; restricted display-provider registration/topology and restricted scanout/recovery programming hardware-validated; EDID detailed-timing mode query hardware-validated; display-lifecycle hardening (display-only attach, repeated cycles, rollback/accounting checks) hardware-validated; hotplug implemented pending hardware validation; visual console observation, full GPUVM isolation and HDMI audio (unsupported in restricted path) pending |
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
 | `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED (no hardware) |
@@ -93,8 +93,10 @@ using captured firmware timing and the firmware surface GGTT range was
 hardware-validated (`gate_f_igfx_scanout: ok mode=1920x1080`; commit,
 replacement/disable/reset release fences and owner scanout state passed).
 This is restricted scanout programming evidence without visual output
-verification; real DPLL/DDI/pipe modesetting is implemented pending hardware
-validation, while hotplug, audio and console recovery remain open.
+verification; real DPLL/DDI/pipe modesetting is hardware-validated; hotplug
+polling/notifications are implemented pending hardware validation, HDMI audio
+is unsupported in the restricted path and console recovery remains a manual
+check.
 After the `gdi` rename and test-only `vgfx*` changes, an approved
 `./run-tests.sh --igfx` revalidation passed (`rc=0`) with synthetic tests,
 `gate-f-igfx-display` and `gate-f-igfx-scanout` passing and no `vgfx*`/`igfx`
@@ -116,8 +118,10 @@ connectors=4 modes=2 preferred=1920x1080@60`, with HDMIB reporting
 1920x1080@60 and 1366x768@60 detailed timings and the synthetic negative
 checks passing. P0.2b real modesetting (DPLL1/DDI/pipe/plane programming,
 AVI/GCP infoframes and `gate_f_igfx_modeset`) is hardware-validated for
-preferred and alternate EDID modes; hotplug, HDMI audio and visual console
-observation remain open. P0.3 display-lifecycle
+preferred and alternate EDID modes; hotplug polling/status notifications and
+`gate_f_igfx_hotplug` are implemented pending hardware validation; HDMI audio
+is explicitly unsupported in this restricted display-only path and visual
+console observation remains a manual check. P0.3 display-lifecycle
 hardening is hardware-validated: a display-only attach cycle without
 accelerator setup (no render node or accelerator setup in dmesg), repeated
 enable/disable recovery cycles, controlled replacement-failure rollback

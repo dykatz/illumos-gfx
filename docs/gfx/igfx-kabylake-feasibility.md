@@ -212,8 +212,9 @@ provider/register programming and console recovery.
    B/transcoder A scanout commit programming using captured firmware timing
    and the firmware surface GGTT range was hardware-validated
    (`gate_f_igfx_scanout: ok mode=1920x1080`). Real DPLL/DDI/pipe modesetting
-   is hardware-validated; hotplug, audio, visual verification and console
-   recovery remain.
+   is hardware-validated; hotplug polling/notifications are implemented pending
+   hardware validation; HDMI audio is unsupported in the restricted path and
+   visual verification/console recovery remain manual checks.
 6. **Combined-role conformance:** run the common suite plus `I01`/`I02` and
    record per-role PASS/FAIL/BLOCKED/UNSUPPORTED evidence with commit, target,
    firmware state, commands and logs.
@@ -813,8 +814,15 @@ including live withdrawal. An initial run completed all tests but its
 restore delta failed because the kernel ring wrapped between snapshots; the
 harness now compares the latest restore counters. A second approved run also
 passed (`rc=0`) with the same preferred/alternate transitions and 17
-successful restores per cycle. Hotplug, HDMI audio and visual console/panel
-observation remain open.
+successful restores per cycle. Hotplug polling and core connector-status
+notifications are implemented pending hardware validation: `bringup_hotplug=1`
+polls the selected connector's EDID, emits `GDI_DISPLAY_EVENT_CONNECTOR_CHANGED`
+with topology-generation updates, and quiesces/release-fences an active scanout
+on disconnect; `gate_f_igfx_hotplug` covers topology/event framing and has a
+`--wait` operator disconnect/reconnect mode. HDMI audio is explicitly outside
+this restricted display-only path because no HDA audio stack is integrated;
+visual console/panel observation remains a manual open item (the modeset test
+now accepts a hold-seconds argument for local observation).
 
 P0.3 display lifecycle hardening is implemented and hardware-validated:
 `run-tests.sh --igfx` runs a second display-only attach (`bringup_display=1`
@@ -872,8 +880,9 @@ objects. Both cycles logged 16 successful display restores with matching
   commit programming was hardware-validated (`gate_f_igfx_scanout: ok
   mode=1920x1080`; commit/replacement/disable/reset release and owner scanout
   state passed; no visual output check). Real display modesetting is
-  hardware-validated; hotplug, audio, visual verification and console
-  recovery remain open.
+  hardware-validated; hotplug polling/notifications are implemented pending
+  hardware validation; HDMI audio is unsupported in the restricted path and
+  visual verification/console recovery remain manual checks.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.

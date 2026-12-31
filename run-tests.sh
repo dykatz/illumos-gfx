@@ -169,7 +169,10 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_modes.d" \
 		    "$TESTDIR/gate_f_igfx_modeset" \
 		    "$TESTDIR/gate_f_igfx_modeset.o" \
-		    "$TESTDIR/gate_f_igfx_modeset.d"
+		    "$TESTDIR/gate_f_igfx_modeset.d" \
+		    "$TESTDIR/gate_f_igfx_hotplug" \
+		    "$TESTDIR/gate_f_igfx_hotplug.o" \
+		    "$TESTDIR/gate_f_igfx_hotplug.d"
 	fi
 	if [ -n "$IGFX_TMPDIR" ]; then
 		rm -rf "$IGFX_TMPDIR"
@@ -574,10 +577,10 @@ igfx_setup()
 	$PRIV cp -f "$ROOT/kernel/drv/$MACH64/igfx" \
 	    "/kernel/drv/$MACH64/igfx"
 	if [ "$setup_mode" = display-only ]; then
-		$PRIV sh -c 'printf "bringup_display=1;\n" \
+		$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\n" \
 		    > /kernel/drv/igfx.conf'
 	else
-		$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\n" \
+		$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\n" \
 		    > /kernel/drv/igfx.conf'
 	fi
 	$PRIV /usr/sbin/add_drv -i "$IGFX_PCI_ALIAS" \
@@ -719,6 +722,7 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modeset" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
 	igfx_recovery_withdrawal
@@ -735,6 +739,7 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modeset" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
 	igfx_recovery_withdrawal
