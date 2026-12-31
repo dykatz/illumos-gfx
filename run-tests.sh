@@ -114,9 +114,40 @@ igfx_cleanup()
 	IGFX_CLEANUP_NEEDED=0
 }
 
+vgfx_cleanup()
+{
+	if [ "$HAVE_PRIV" -ne 1 ]; then
+		return 0
+	fi
+	for m in vgfxa vgfxd vgfx; do
+		id=$(/usr/sbin/modinfo 2>/dev/null |
+		    awk -v n="$m" '$6 == n {print $1; exit}')
+		if [ -n "$id" ]; then
+			$PRIV /usr/sbin/modunload -i "$id" \
+			    >/dev/null 2>&1 || true
+		fi
+	done
+	for m in vgfxa vgfxd vgfx; do
+		if grep -q "^${m}[[:space:]]" /etc/name_to_major \
+		    2>/dev/null; then
+			$PRIV /usr/sbin/rem_drv "$m" >/dev/null 2>&1 ||
+			    true
+		fi
+		$PRIV rm -f "/kernel/drv/$MACH64/$m" \
+		    "/kernel/drv/$m.conf" >/dev/null 2>&1 || true
+	done
+	for l in /dev/gfx/*; do
+		if [ -L "$l" ] && [ ! -e "$l" ]; then
+			$PRIV rm -f "$l" >/dev/null 2>&1 || true
+		fi
+	done
+	$PRIV rmdir /dev/gfx >/dev/null 2>&1 || true
+}
+
 cleanup()
 {
 	igfx_cleanup || true
+	vgfx_cleanup || true
 	if [ "$IGFX_MODE" -eq 1 ]; then
 		rm -f "$TESTDIR/gate_f_igfx_provider" \
 		    "$TESTDIR/gate_f_igfx_provider.o" \
@@ -203,6 +234,21 @@ load_modules()
 	MODDIR="$ROOT/kernel/drv/$MACH64"
 	MISCDIR="$ROOT/kernel/misc/$MACH64"
 	CONFDIR="$ROOT/kernel/drv"
+	TESTMODBASE="$REPO/usr/src/uts/intel"
+	TESTCONFBASE="$REPO/usr/src/uts/common/io"
+
+	test_module_binary()
+	{
+		m=$1
+		for d in debug64 obj64 debug32 obj32; do
+			if [ -f "$TESTMODBASE/$m/$d/$m" ]; then
+				print -r -- "$TESTMODBASE/$m/$d/$m"
+				return 0
+			fi
+		done
+		print -u2 "Missing test-only $m module build."
+		return 1
+	}
 
 	SYSEVENTD_PRIV="$PRIV"
 	pause_syseventd
@@ -226,14 +272,14 @@ load_modules()
 	unload_module gdi || return 1
 
 	$PRIV cp -f "$MODDIR/gfx" "/kernel/drv/$MACH64/gfx"
-	$PRIV cp -f "$MODDIR/vgfx" "/kernel/drv/$MACH64/vgfx"
-	$PRIV cp -f "$MODDIR/vgfxd" "/kernel/drv/$MACH64/vgfxd"
-	$PRIV cp -f "$MODDIR/vgfxa" "/kernel/drv/$MACH64/vgfxa"
 	$PRIV cp -f "$MISCDIR/gdi" "/kernel/misc/$MACH64/gdi"
 	$PRIV cp -f "$CONFDIR/gfx.conf" /kernel/drv/gfx.conf
-	$PRIV cp -f "$CONFDIR/vgfx.conf" /kernel/drv/vgfx.conf
-	$PRIV cp -f "$CONFDIR/vgfxd.conf" /kernel/drv/vgfxd.conf
-	$PRIV cp -f "$CONFDIR/vgfxa.conf" /kernel/drv/vgfxa.conf
+	for m in vgfx vgfxd vgfxa; do
+		modbin=$(test_module_binary "$m") || return 1
+		$PRIV cp -f "$modbin" "/kernel/drv/$MACH64/$m"
+		$PRIV cp -f "$TESTCONFBASE/$m/$m.conf" \
+		    "/kernel/drv/$m.conf"
+	done
 
 	$PRIV /usr/sbin/modload "/kernel/misc/$MACH64/gdi"
 
@@ -330,6 +376,15 @@ build_tree()
 	    "cd usr/src ; make setup"
 	/usr/bin/ksh93 "$REPO/tools/bldenv" -d "$ENVFILE" \
 	    "cd usr/src/uts ; make install"
+	#
+	# The synthetic vgfx/vgfxd/vgfxa providers are test-only and are not
+	# installed into the proto area. Build them explicitly in the build
+	# tree for the test harness.
+	#
+	for m in vgfx vgfxd vgfxa; do
+		/usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
+		    "cd usr/src/uts/intel/$m ; make all" || return 1
+	done
 	/usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
 	    "cd usr/src ; make install"
 

@@ -1,7 +1,9 @@
 # Gfx runtime tests
 
-These tests require illumos with the in-tree `gfx`, `gdi` and `vgfx`
-modules loaded. Cross-compilation is not runtime evidence.
+These tests require illumos with the in-tree `gfx` and `gdi` modules loaded
+plus the test-only synthetic `vgfx`/`vgfxd`/`vgfxa` providers, which
+`run-tests.sh` builds from the source tree and loads temporarily (they are
+not installed or packaged). Cross-compilation is not runtime evidence.
 
 ## Running
 

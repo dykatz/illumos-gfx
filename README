@@ -6,8 +6,9 @@ This ON (illumos) tree contains an experimental native graphics framework:
   registries, memory domains, BOs, mappings, sharing and attachments.
 - `gfx`: device-node driver shim publishing `/dev/gfx/displayN` and
   `/dev/gfx/renderN`.
-- `vgfx`: synthetic combined display/accelerator provider used for contract
-  and fault-injection testing.
+- `vgfx`: test-only synthetic combined display/accelerator provider used for
+  contract and fault-injection testing; not installed or packaged (built and
+  loaded temporarily by `run-tests.sh`).
 - `libgfx`, `gfxinfo` and os-tests covering Gates A and C.
 
 Gate C (storage, mappings, FD sharing, withdrawal/quarantine, constraints,
@@ -36,7 +37,7 @@ Key source directories:
 - `usr/src/uts/common/sys/gdi/` — UAPI and provider headers
 - `usr/src/uts/common/io/gfx/` — device-node shim
 - `usr/src/uts/common/io/gdi/` — shared core
-- `usr/src/uts/common/io/vgfx/` — synthetic provider
+- `usr/src/uts/common/io/vgfx/` — test-only synthetic provider (not installed)
 - `usr/src/lib/libgfx/` — userspace library
 - `usr/src/cmd/gfxinfo/` — discovery tool
 - `usr/src/test/os-tests/tests/gfx/` — runtime tests

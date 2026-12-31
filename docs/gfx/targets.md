@@ -14,7 +14,7 @@ hardware/configuration selection.
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
 | `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED (no hardware) |
-| `vgfx` | In-tree synthetic combined driver registering display and accelerator roles, with configurable role mask | Gate A/C synthetic contract tests runtime-validated on illumos |
+| `vgfx` | Test-only in-tree synthetic combined driver registering display and accelerator roles, with configurable role mask; not installed or packaged | Gate A/C synthetic contract tests runtime-validated on illumos |
 
 No physical or virtual hardware result is claimed. Before hardware bring-up,
 each row must record exact identifiers, firmware provenance, boot

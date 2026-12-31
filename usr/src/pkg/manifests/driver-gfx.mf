@@ -1,6 +1,6 @@
 set name=pkg.fmri value=pkg:/driver/graphics/gfx@$(PKGVERS)
 set name=pkg.description \
-    value="Experimental gdi core and synthetic display and accelerator providers"
+    value="Experimental gdi core and gfx graphics framework drivers"
 set name=pkg.send.convert.sunw-to-userland value=true
 set name=pkg.summary value="experimental illumos gfx framework"
 set name=org.opensolaris.consolidation value=skel
@@ -12,14 +12,10 @@ dir path=usr/lib
 dir path=usr/share/man/man1
 file path=kernel/drv/$(ARCH64)/gfx
 file path=kernel/drv/$(ARCH64)/igfx
-file path=kernel/drv/$(ARCH64)/vgfx
-file path=kernel/drv/$(ARCH64)/vgfxa
-file path=kernel/drv/$(ARCH64)/vgfxd
 file path=kernel/drv/gfx.conf
 file path=kernel/drv/igfx.conf
-file path=kernel/drv/vgfxa.conf
-file path=kernel/drv/vgfxd.conf
-file path=kernel/drv/vgfx.conf
+# Synthetic test providers are built by the development test harness;
+# they are intentionally not installed or packaged.
 file path=kernel/misc/$(ARCH64)/gdi
 file path=usr/bin/gfxinfo mode=0555
 file path=usr/include/libgfx.h
