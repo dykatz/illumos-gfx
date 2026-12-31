@@ -540,8 +540,11 @@ isolation/security and full fault-containment work remain, and display
 bring-up remains pending PLL/link modesetting, visual verification and
 console recovery.
 `./run-tests.sh --igfx` encodes the approved
-synthetic-plus-igfx validation and cleanup workflow. Runtime hardware
-experiments await explicit approval. NVIDIA, VirtualBox and ARM targets remain blocked on
+synthetic-plus-igfx validation and cleanup workflow; after the `gdi` rename
+and test-only `vgfx*` changes it was revalidated (`rc=0`) with the synthetic
+suite, `gate-f-igfx-display` and `gate-f-igfx-scanout` passing and test-only
+providers removed on exit. Runtime hardware experiments await explicit
+approval. NVIDIA, VirtualBox and ARM targets remain blocked on
 hardware/configuration selection; Gate G remains blocked on pinned external
 userspace integration repositories.
 

@@ -392,7 +392,12 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   completed and replacement/disable/reset release fences and owner scanout
   state passed, without visual output inspection. The current console is
   `vgatext` on the legacy VGA path; a console recovery procedure is required
-  before broader modesetting tests.
+  before broader modesetting tests. After the `gdi` rename and test-only
+  `vgfx*` staging changes, an approved `./run-tests.sh --igfx` revalidation
+  passed (`rc=0`) with the synthetic suite, `gate-f-igfx-display` and
+  `gate-f-igfx-scanout` passing; the harness now attaches the `gfx` shim with
+  `devfsadm -i gfx` before loading test providers and removes test-only
+  providers on exit.
 - An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):
   it validates `8086:5912`, maps BAR0/BAR2/BAR4 through DDI, exercises Gen9
   forcewake and status reads, and has a property-gated restricted blitter

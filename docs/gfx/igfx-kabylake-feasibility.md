@@ -730,6 +730,19 @@ HDMI output (host is SSH-only) and did not reprogram PLL/clock or retrain the
 link; this is restricted scanout programming and core lifecycle evidence, not
 full `I02`/`C10` acceptance.
 
+After renaming the shared module/headers/identifiers to `gdi` and making the
+synthetic `vgfx`/`vgfxd`/`vgfxa` providers test-only, an approved
+`./run-tests.sh --igfx` revalidation passed (`rc=0`): the synthetic suite,
+`gate-f-igfx-display: ok connectors=4` and
+`gate-f-igfx-scanout: ok mode=1920x1080` all passed, with accelerator jobs
+166/169/180 completing and scanout commits 83/84/85 on HDMIB/DDI B/transcoder
+A. The test-only providers were built from the build tree, staged temporarily
+and removed by cleanup; no `vgfx*` or `igfx` host artifacts remained. An
+initial revalidation attempt exposed that after removing `vgfx*` from the
+installed driver set, the test harness had to attach the `gfx` shim
+(`devfsadm -i gfx`) before loading providers; moving that step before provider
+loading fixed the harness.
+
 ## Blockers and risks
 
 - **Hardware runtime approval:** loading any kernel module and running hardware

@@ -289,6 +289,12 @@ load_modules()
 		$PRIV /usr/sbin/add_drv gfx
 	fi
 
+	#
+	# Ensure the gfx shim is attached before providers register minor
+	# nodes. modload alone does not attach an existing pseudo node.
+	#
+	$PRIV /usr/sbin/devfsadm -i gfx
+
 	if grep -q '^vgfx[[:space:]]' /etc/name_to_major; then
 		$PRIV /usr/sbin/modload "/kernel/drv/$MACH64/vgfx"
 	else
@@ -306,8 +312,6 @@ load_modules()
 	else
 		$PRIV /usr/sbin/add_drv vgfxa
 	fi
-
-	$PRIV /usr/sbin/devfsadm -i gfx
 
 	#
 	# devfsadm does not yet have a link rule for the experimental gfx

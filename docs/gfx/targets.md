@@ -93,9 +93,13 @@ using captured firmware timing and the firmware surface GGTT range was
 hardware-validated (`gate_f_igfx_scanout: ok mode=1920x1080`; commit,
 replacement/disable/reset release fences and owner scanout state passed).
 This is restricted scanout programming evidence without visual output
-verification; PLL/link modesetting and console recovery remain unimplemented. The console is on the legacy VGA text path via `vgatext`; console
-recovery must be recorded before claiming display/console acceptance. The
-accelerator role is independent of display output selection.
+verification; PLL/link modesetting and console recovery remain unimplemented.
+After the `gdi` rename and test-only `vgfx*` changes, an approved
+`./run-tests.sh --igfx` revalidation passed (`rc=0`) with synthetic tests,
+`gate-f-igfx-display` and `gate-f-igfx-scanout` passing and no `vgfx*`/`igfx`
+host artifacts left behind. The console is on the legacy VGA text path via
+`vgatext`; console recovery must be recorded before claiming display/console
+acceptance. The accelerator role is independent of display output selection.
 
 ### Documentation sources and provenance
 
