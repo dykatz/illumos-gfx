@@ -165,8 +165,8 @@ gfx_bo_destroy(int fd, uint32_t handle)
 }
 
 int
-gfx_bo_attach(int fd, uint32_t handle, const char *domain,
-    uint32_t *attachment_id, uint32_t *object_id)
+gfx_bo_attach_flags(int fd, uint32_t handle, const char *domain,
+    uint32_t flags, uint32_t *attachment_id, uint32_t *object_id)
 {
 	gfx_ioc_bo_attach_t ent;
 
@@ -178,6 +178,7 @@ gfx_bo_attach(int fd, uint32_t handle, const char *domain,
 	ent.gba_size = sizeof (ent);
 	ent.gba_version = GFX_BO_VERSION;
 	ent.gba_handle = handle;
+	ent.gba_flags = flags;
 	if (domain != NULL)
 		(void) strlcpy(ent.gba_domain, domain, sizeof (ent.gba_domain));
 	if (ioctl(fd, GFX_IOC_BO_ATTACH, &ent) != 0)
@@ -185,6 +186,14 @@ gfx_bo_attach(int fd, uint32_t handle, const char *domain,
 	*attachment_id = ent.gba_attachment_id;
 	*object_id = ent.gba_object_id;
 	return (0);
+}
+
+int
+gfx_bo_attach(int fd, uint32_t handle, const char *domain,
+    uint32_t *attachment_id, uint32_t *object_id)
+{
+	return (gfx_bo_attach_flags(fd, handle, domain, 0, attachment_id,
+	    object_id));
 }
 
 int

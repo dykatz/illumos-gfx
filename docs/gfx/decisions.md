@@ -1,8 +1,9 @@
 # Gfx Decisions
 
-Status: experimental; Gate C storage, quarantine, constraints, fault injection
-and accounting-baseline verification code is implemented; remaining acceptance
-work is later-gate scanout/job withdrawal.
+Status: experimental; Gate C storage, quarantine, constraints, fault injection,
+accounting baselines and synthetic scanout/job withdrawal coverage code is
+implemented; runtime proof for the new synthetic reference path is still
+required on illumos.
 
 ## Initial decisions
 
@@ -134,6 +135,9 @@ work is later-gate scanout/job withdrawal.
   require the target domain's import mask to accept a source capability.
   Incompatible attachments fail with `ENOTSUP`. Attachments pin the BO, target
   provider and target domain until detach or open teardown.
+- Gate C uses role-checked synthetic scanout and job attachment flags as
+  stand-ins for the later first-class objects. They pin the same BO, domain and
+  provider-role state and are not the final scanout/job ABI.
 - Invalid BO handles return `EBADF`; unknown domains and attachment IDs return
   `ENOENT`; rights failures return `EACCES`; allocation-limit failures return
   `ENOSPC`; malformed UAPI returns `EINVAL`; copy faults return `EFAULT` with
@@ -142,9 +146,10 @@ work is later-gate scanout/job withdrawal.
 ## Open decisions
 
 - Gate A, Gate C storage/mapping/sharing, provider withdrawal/quarantine,
-  synthetic constraints, fault injection and accounting-baseline runtime tests
-  pass on illumos. Remaining Gate C acceptance work is deferred scanout/job
-  withdrawal cases.
+  synthetic constraints, fault injection, accounting-baseline and synthetic
+  scanout/job reference code are implemented. The new synthetic reference path
+  needs runtime proof on illumos. Real scanout/job objects remain Gate D/E
+  work.
 - Minor naming and devfsadm rules for `/dev/gfx/displayN` and `/dev/gfx/renderN`
   require an illumos integration test before this node implementation is
   considered complete.

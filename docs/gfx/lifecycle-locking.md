@@ -71,7 +71,9 @@ and target memory domain. Same-domain attachments are accepted; cross-domain
 attachments check the target domain's import mask against the source domain
 capabilities. Provider withdrawal and domain unregistration remove active
 registry entries immediately, but BOs and attachments keep the copied provider
-and domain metadata pinned until final release. No provider-private pointers or
+and domain metadata pinned until final release. Gate C synthetic scanout and
+job flags use the same reference path, with display/accelerator role checks,
+until first-class scanout and job objects exist. No provider-private pointers or
 LDI calls are used for these cross-role objects.
 
 Memory domains are independent registry entries with an owner (`core`,

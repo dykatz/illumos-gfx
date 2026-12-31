@@ -35,6 +35,8 @@ extern int gfx_bo_create(int, uint64_t, const char *, uint32_t,
 extern int gfx_bo_query(int, uint32_t, gfx_ioc_bo_query_t *);
 extern int gfx_bo_destroy(int, uint32_t);
 extern int gfx_bo_attach(int, uint32_t, const char *, uint32_t *, uint32_t *);
+extern int gfx_bo_attach_flags(int, uint32_t, const char *, uint32_t,
+    uint32_t *, uint32_t *);
 extern int gfx_bo_detach(int, uint32_t);
 extern int gfx_bo_accounting(int, const char *,
     gfx_ioc_bo_accounting_t *);

@@ -11,6 +11,7 @@ SYMBOL_VERSION GFX_1.0 {
         gfx_bo_query;
         gfx_bo_destroy;
         gfx_bo_attach;
+        gfx_bo_attach_flags;
         gfx_bo_detach;
         gfx_bo_accounting;
         gfx_bo_export;

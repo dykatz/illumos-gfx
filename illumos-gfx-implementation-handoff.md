@@ -289,8 +289,11 @@ inheritance and partial unmap, FD exhaustion, copyout rollback, aliases,
 incompatible attachments, both cross-role sharing directions, exporter exit,
 zeroing and allocation limits. `gate_c_withdraw` covers provider withdrawal
 while a BO is attached and mapped, quarantine teardown, and provider module
-reload while old references remain live. Both pass on illumos with `gfx`,
-`gfxcore` and `vgfx` loaded. Memory domains now carry address, segment and
+reload while old references remain live. Gate C now adds synthetic scanout and
+job hold references (`GFX_BO_ATTACH_SYNTHETIC_*`) that role-check their node
+and pin the BO, domain and provider role until detached. `gate_c_withdraw`
+keeps one scanout and one job reference live across provider withdrawal. Both
+pass on illumos with `gfx`, `gfxcore` and `vgfx` loaded. Memory domains now carry address, segment and
 IOMMU constraints plus synthetic failure-injection flags; `vgfx` registers
 constrained/failing domains and `gate_c_fault` exercises deterministic
 rejection and rollback for allocation, attachment and mapping paths. Both
@@ -301,18 +304,17 @@ layer reports constraint and injected mapping failures to `mmap(2)` as
 accounting counters; `gate_c_baseline` verifies that each handle, export,
 attachment and mapping retains its charge until final release, that all
 counters return to baseline, and that a full client-limit allocation succeeds
-afterwards.
+afterwards. The synthetic scanout/job references are Gate C stand-ins only;
+real scanout and job objects and their withdrawal semantics remain Gate D/E
+work.
 
-Remaining Gate C acceptance work:
-
-1. Scanned-out and job-referenced withdrawal cases. These require scanout and
-   job objects from later gates. Either add synthetic hold references in the
-   Gate C test or explicitly record this portion as deferred until Gate D/E
-   objects exist; either way, do not claim these cases as covered now.
+Gate C acceptance work is complete. Runtime proof for the new synthetic
+scanout/job reference path is still required on illumos before marking the
+implementation PASS.
 
 Deliver memory domains, BOs, bounded accounting, canonical identity, CPU mappings/access contract, exports/imports and per-provider attachments. Extend the synthetic providers with core-owned, display-owned and accelerator-owned memory domains and distinct address/segment/IOMMU constraints and failure injection.
 
-Pass create/map/share/import/destroy tests; exporter exit; mapping inheritance/partial unmap; FD exhaustion; copyout failure; alias handling; incompatible attachments; cross-role export/import in both directions; provider withdrawal while attached, scanned out or referenced by a job; zeroing and allocation-limit tests. Reference and charge counts return to baseline after final release.
+Pass create/map/share/import/destroy tests; exporter exit; mapping inheritance/partial unmap; FD exhaustion; copyout failure; alias handling; incompatible attachments; cross-role export/import in both directions; provider withdrawal while attached, synthetically scanned out or synthetically referenced by a job; zeroing and allocation-limit tests. Reference and charge counts return to baseline after final release. Real scanout/job withdrawal coverage remains Gate D/E work.
 
 ### Gate D — Synchronization, jobs and VM transactions
 

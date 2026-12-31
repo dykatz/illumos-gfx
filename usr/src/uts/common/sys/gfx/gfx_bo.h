@@ -36,6 +36,16 @@
 
 #define	GFX_BO_FLAG_NONE		0U
 
+/*
+ * Gate C synthetic reference flags.  These stand in for display scanout and
+ * accelerator job references until those first-class objects exist; they pin
+ * the BO, memory domain and provider role exactly like real attachments.
+ */
+#define	GFX_BO_ATTACH_SYNTHETIC_SCANOUT	0x00000001U
+#define	GFX_BO_ATTACH_SYNTHETIC_JOB	0x00000002U
+#define	GFX_BO_ATTACH_SYNTHETIC_MASK	\
+	(GFX_BO_ATTACH_SYNTHETIC_SCANOUT | GFX_BO_ATTACH_SYNTHETIC_JOB)
+
 typedef struct gfx_ioc_bo_create {
 	uint32_t gbc_size;
 	uint32_t gbc_version;

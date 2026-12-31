@@ -154,6 +154,7 @@ typedef struct gfx_bo_attachment {
 	gfx_open_t *gba_open;
 	gfx_provider_inst_t *gba_provider;
 	gfx_memory_domain_entry_t *gba_domain;
+	uint32_t gba_flags;
 	uint32_t gba_id;
 } gfx_bo_attachment_t;
 
@@ -1248,7 +1249,8 @@ gfx_ioc_bo_attach(dev_t dev, intptr_t arg, int mode)
 	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
 		return (EFAULT);
 	if (ent.gba_size != sizeof (ent) ||
-	    ent.gba_version != GFX_BO_VERSION || ent.gba_flags != 0 ||
+	    ent.gba_version != GFX_BO_VERSION ||
+	    (ent.gba_flags & ~GFX_BO_ATTACH_SYNTHETIC_MASK) != 0 ||
 	    ent.gba_reserved != 0 ||
 	    strnlen(ent.gba_domain, sizeof (ent.gba_domain)) >=
 	    sizeof (ent.gba_domain))
@@ -1266,6 +1268,14 @@ gfx_ioc_bo_attach(dev_t dev, intptr_t arg, int mode)
 		mutex_exit(&gfx_lock);
 		kmem_free(gba, sizeof (*gba));
 		return (ENXIO);
+	}
+	if (((ent.gba_flags & GFX_BO_ATTACH_SYNTHETIC_SCANOUT) != 0 &&
+	    op->go_provider->gpi_role != GFX_PROVIDER_ROLE_DISPLAY) ||
+	    ((ent.gba_flags & GFX_BO_ATTACH_SYNTHETIC_JOB) != 0 &&
+	    op->go_provider->gpi_role != GFX_PROVIDER_ROLE_ACCEL)) {
+		mutex_exit(&gfx_lock);
+		kmem_free(gba, sizeof (*gba));
+		return (EINVAL);
 	}
 	gbh = gfx_bo_handle_find_locked(op, ent.gba_handle);
 	if (gbh == NULL) {
@@ -1307,6 +1317,7 @@ gfx_ioc_bo_attach(dev_t dev, intptr_t arg, int mode)
 	gba->gba_open = op;
 	gba->gba_provider = op->go_provider;
 	gba->gba_domain = domain;
+	gba->gba_flags = ent.gba_flags;
 	gba->gba_id = id;
 	list_insert_tail(&op->go_attachments, gba);
 	bo->gbo_attachment_count++;

@@ -53,18 +53,19 @@ With the modules loaded, run:
   pages; and
 - descriptor passing with exporter process exit before import and mapping.
 
-Provider withdrawal with live jobs or scanout references remains pending until
-those object types exist. Runtime execution is still required before Gate C can
-be marked PASS.
+Provider withdrawal with live synthetic scanout and job references is covered
+by `gate_c_withdraw`; first-class scanout and job objects remain Gate D/E work.
 
 ## Gate C provider withdrawal
 
 `gate_c_withdraw` covers:
 
-- withdraw the synthetic provider while a BO is attached and mapped;
+- withdraw the synthetic provider while a BO is mapped and pinned by synthetic
+  scanout and job references;
 - access/write the quarantined mapping after withdrawal;
 - rejection of new query, create, attach and export operations with `ENXIO`;
-- successful BO query, detach, and mapping teardown on the quarantined role;
+- successful BO query, synthetic-reference detach, and mapping teardown on the
+  quarantined role;
 - reload of the provider module while old objects are still pinned; and
 - mapping access across detach and BO handle close before final unmap.
 

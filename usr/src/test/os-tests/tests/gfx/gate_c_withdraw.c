@@ -9,10 +9,10 @@
 
 /*
  * Gate C provider withdrawal: withdraw the synthetic provider while a BO is
- * attached and mapped.  Storage, mapping and attachment references must remain
- * valid; new operations on the withdrawn role must fail safely.  The provider
- * module is reloaded while the old quarantined objects are still live, then the
- * old references are drained.
+ * mapped and pinned by synthetic scanout and job references.  Storage, mapping
+ * and attachment references must remain valid; new operations on the withdrawn
+ * role must fail safely.  The provider module is reloaded while the old
+ * quarantined objects are still live, then the old references are drained.
  */
 
 #define	_XOPEN_SOURCE	600
@@ -137,6 +137,9 @@ main(int argc, char *argv[])
 	unsigned char *newmap = MAP_FAILED;
 	uint32_t attachment = 0;
 	uint32_t object_id = 0;
+	uint32_t imported = 0;
+	uint32_t job_attachment = 0;
+	uint32_t rights = 0;
 	int display = -1;
 	int render = -1;
 	int newdisplay = -1;
@@ -145,7 +148,6 @@ main(int argc, char *argv[])
 	uint32_t export_id = 0;
 	int rc = EXIT_FAILURE;
 
-	(void) render_path;
 	(void) memset(&bo, 0, sizeof (bo));
 	(void) memset(&newbo, 0, sizeof (newbo));
 	page_size = sysconf(_SC_PAGESIZE);
@@ -162,15 +164,35 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "create BO: %s\n", strerror(errno));
 		goto out;
 	}
-	if (gfx_bo_attach(display, bo.gbc_handle, "vgfx-display0", &attachment,
-	    &object_id) != 0) {
-		(void) fprintf(stderr, "attach BO: %s\n", strerror(errno));
+	if (gfx_bo_attach_flags(display, bo.gbc_handle, "vgfx-display0",
+	    GFX_BO_ATTACH_SYNTHETIC_SCANOUT, &attachment, &object_id) != 0) {
+		(void) fprintf(stderr, "synthetic scanout attach: %s\n",
+		    strerror(errno));
 		goto out;
 	}
 	map = map_bo(display, bo.gbc_mmap_offset, (size_t)page_size * 2);
 	if (map == MAP_FAILED)
 		goto out;
 	map[21] = 0x77;
+
+	if (gfx_bo_export(display, bo.gbc_handle, GFX_EXPORT_BO_RIGHTS,
+	    &export_id, &export_fd) != 0 ||
+	    gfx_bo_import(render, 0, export_fd, &object_id, &rights,
+	    &imported) != 0 ||
+	    gfx_bo_attach_flags(render, imported, "vgfx-accel0",
+	    GFX_BO_ATTACH_SYNTHETIC_JOB, &job_attachment,
+	    &object_id) != 0 ||
+	    (rights & GFX_EXPORT_RIGHT_MAP) == 0) {
+		(void) fprintf(stderr, "synthetic job reference setup: %s\n",
+		    strerror(errno));
+		goto out;
+	}
+	if (gfx_bo_query(display, bo.gbc_handle, &query) != 0 ||
+	    query.gbq_attachments != 2) {
+		(void) fprintf(stderr,
+		    "synthetic references were not pinned\n");
+		goto out;
+	}
 
 	if (unload_vgfx() != 0) {
 		(void) fprintf(stderr, "vgfx provider withdrawal failed\n");
@@ -206,9 +228,10 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "withdrawn export did not fail ENXIO\n");
 		goto out;
 	}
-	if (gfx_bo_query(display, bo.gbc_handle, &query) != 0) {
-		(void) fprintf(stderr, "quarantined BO query failed: %s\n",
-		    strerror(errno));
+	if (gfx_bo_query(display, bo.gbc_handle, &query) != 0 ||
+	    query.gbq_attachments != 2) {
+		(void) fprintf(stderr,
+		    "quarantined BO query or synthetic refs failed\n");
 		goto out;
 	}
 
@@ -247,6 +270,14 @@ main(int argc, char *argv[])
 	(void) close(newdisplay);
 	newdisplay = -1;
 
+	if (gfx_bo_detach(render, job_attachment) != 0) {
+		(void) fprintf(stderr,
+		    "quarantined job detach failed: %s\n", strerror(errno));
+		goto out;
+	}
+	job_attachment = 0;
+	(void) gfx_bo_destroy(render, imported);
+	imported = 0;
 	if (map[21] != 0x77 || map[page_size + 19] != 0x3d) {
 		(void) fprintf(stderr, "old mapping was damaged\n");
 		goto out;
@@ -279,6 +310,10 @@ out:
 		(void) munmap(newmap, (size_t)page_size);
 	if (map != MAP_FAILED)
 		(void) munmap(map, (size_t)page_size * 2);
+	if (job_attachment != 0)
+		(void) gfx_bo_detach(render, job_attachment);
+	if (imported != 0)
+		(void) gfx_bo_destroy(render, imported);
 	if (bo.gbc_handle != 0)
 		(void) gfx_bo_destroy(display, bo.gbc_handle);
 	if (attachment != 0)
