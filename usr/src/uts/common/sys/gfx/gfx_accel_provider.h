@@ -16,7 +16,7 @@
 #define	GFX_ACCEL_PROVIDER_VERSION	4
 #define	GFX_ACCEL_MAX_ENGINES		4
 #define	GFX_ENGINE_DESC_VERSION		1
-#define	GFX_ACCEL_OPS_VERSION		2
+#define	GFX_ACCEL_OPS_VERSION		3
 
 #define	GFX_ACCEL_COMPLETE_OK		0U
 #define	GFX_ACCEL_COMPLETE_ERROR	1U
@@ -33,7 +33,7 @@ typedef struct gfx_engine_desc {
 	char ged_name[GFX_ENGINE_NAME_MAX];
 } gfx_engine_desc_t;
 
-#define	GFX_ACCEL_JOB_DESC_VERSION	2
+#define	GFX_ACCEL_JOB_DESC_VERSION	3
 
 /*
  * Core-owned job context passed to gao_submit_job.  The BO fields describe
@@ -41,8 +41,9 @@ typedef struct gfx_engine_desc {
  * gajd_bo_kvaddr is a kernel virtual mapping valid until the provider reports
  * completion or the job is canceled.  Provider code must not retain it after
  * completion.  gajd_vm_id is zero when the job has no VM; when nonzero,
- * gajd_vm_va/gajd_vm_length/gajd_vm_prot describe the core VM mapping that
- * covers the job BO at submission time.
+ * gajd_vm_mapping_id identifies the core VM mapping that covers the job BO
+ * and gajd_vm_va/gajd_vm_length/gajd_vm_prot describe that mapping at
+ * submission time.
  */
 typedef struct gfx_accel_job_desc {
 	uint32_t gajd_size;
@@ -55,6 +56,7 @@ typedef struct gfx_accel_job_desc {
 	uint64_t gajd_bo_size;
 	void *gajd_bo_kvaddr;
 	uint64_t gajd_vm_id;
+	uint64_t gajd_vm_mapping_id;
 	uint64_t gajd_vm_va;
 	uint64_t gajd_vm_length;
 	uint32_t gajd_vm_prot;
@@ -70,6 +72,15 @@ typedef struct gfx_accel_job_desc {
  * which may be called from thread or high-level interrupt context.  Providers
  * without callbacks fall back to the core's controlled synthetic completion
  * source.
+ *
+ * Optional persistent VM callbacks (either all four are supplied or none)
+ * are likewise invoked with the core lock held and must not sleep or call
+ * core entry points.  gao_vm_bind carries GFX_VM_BIND_REPLACE when it must
+ * atomically replace overlapping provider mappings; gao_vm_unbind removes
+ * all provider mappings fully contained in the supplied range.  Core holds
+ * the core VM and mapping BO references until these callbacks return.  On
+ * provider withdrawal gao_vm_destroy is called for every remaining VM; later
+ * core VM teardown must not call the withdrawn provider again.
  */
 typedef struct gfx_accel_ops {
 	uint32_t gao_size;
@@ -79,6 +90,15 @@ typedef struct gfx_accel_ops {
 	void (*gao_cancel)(void *gao_priv, uint64_t job_id);
 	int (*gao_submit_job)(void *gao_priv,
 	    const gfx_accel_job_desc_t *job);
+	int (*gao_vm_create)(void *gao_priv, uint64_t vm_id,
+	    uint64_t va_size);
+	void (*gao_vm_destroy)(void *gao_priv, uint64_t vm_id);
+	int (*gao_vm_bind)(void *gao_priv, uint64_t vm_id,
+	    uint64_t mapping_id, uint64_t bo_id, uint64_t bo_size,
+	    void *bo_kvaddr, uint64_t va, uint64_t length, uint32_t prot,
+	    uint32_t flags);
+	int (*gao_vm_unbind)(void *gao_priv, uint64_t vm_id,
+	    uint64_t va, uint64_t length);
 } gfx_accel_ops_t;
 
 typedef struct gfx_accel_provider {

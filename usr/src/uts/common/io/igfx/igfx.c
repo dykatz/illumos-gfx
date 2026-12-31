@@ -15,8 +15,9 @@
  * reads and has a property-gated internal blitter self-test.  With
  * bringup_provider=1 it also registers a restricted accelerator provider
  * role and accelerator-owned system-memory domain with gfxcore, and executes
- * restricted core BO jobs through a dynamically allocated GGTT window with
- * interrupt-driven completion.  GPUVM/PPGTT isolation, display provider
+ * restricted core BO jobs through dynamically allocated GGTT windows or
+ * persistent per-VM 3-level PPGTT page tables with interrupt-driven
+ * completion.  Full GPUVM isolation/fault containment, display provider
  * registration and unprivileged submission are not implemented.
  */
 
@@ -53,6 +54,8 @@
 #define	IGFX_BAR0_MAP_LEN	0x01000000
 
 typedef struct igfx_state igfx_state_t;
+typedef struct igfx_vm igfx_vm_t;
+typedef struct igfx_vm_mapping igfx_vm_mapping_t;
 
 typedef struct igfx_ggtt_map {
 	igfx_state_t	*igm_state;
@@ -69,6 +72,7 @@ typedef struct igfx_job {
 	uint64_t	ij_bo_id;
 	uint64_t	ij_bo_size;
 	uint64_t	ij_vm_id;
+	uint64_t	ij_vm_mapping_id;
 	uint64_t	ij_vm_va;
 	uint64_t	ij_vm_length;
 	uint32_t	ij_vm_prot;
@@ -76,6 +80,8 @@ typedef struct igfx_job {
 	uint32_t	ij_engine;
 	uint32_t	ij_flags;
 	boolean_t	ij_canceled;
+	igfx_vm_t	*ij_vm;
+	igfx_vm_mapping_t *ij_mapping;
 } igfx_job_t;
 
 struct igfx_state {
@@ -105,6 +111,8 @@ struct igfx_state {
 	kmutex_t	is_job_lock;
 	kcondvar_t	is_job_cv;
 	list_t		is_jobs;
+	kmutex_t	is_vm_lock;
+	list_t		is_vms;
 	uint32_t	is_irq_seq;
 	ddi_intr_handle_t is_intr_handle;
 	uint_t		is_intr_pri;
@@ -545,48 +553,64 @@ igfx_dma_free(igfx_dma_buf_t *buf)
 }
 
 static int
-igfx_dma_alloc(igfx_state_t *st, size_t size, igfx_dma_buf_t *buf)
+igfx_dma_alloc_flags(igfx_state_t *st, size_t size, igfx_dma_buf_t *buf,
+    boolean_t can_sleep)
 {
 	ddi_dma_cookie_t cookie;
 	uint_t count;
+	int (*wait)(caddr_t) = can_sleep ? DDI_DMA_SLEEP :
+	    DDI_DMA_DONTWAIT;
 	int rc;
 
 	(void) memset(buf, 0, sizeof (*buf));
-	rc = ddi_dma_alloc_handle(st->is_dip, &igfx_dma_attr,
-	    DDI_DMA_SLEEP, NULL, &buf->idb_handle);
+	rc = ddi_dma_alloc_handle(st->is_dip, &igfx_dma_attr, wait, NULL,
+	    &buf->idb_handle);
 	if (rc != DDI_SUCCESS) {
-		cmn_err(CE_WARN, "igfx: dma alloc handle failed (%d)", rc);
+		if (can_sleep)
+			cmn_err(CE_WARN,
+			    "igfx: dma alloc handle failed (%d)", rc);
 		return (-1);
 	}
 	rc = ddi_dma_mem_alloc(buf->idb_handle, size, &igfx_dma_acc_attr,
-	    DDI_DMA_CONSISTENT | IOMEM_DATA_UNCACHED, DDI_DMA_SLEEP, NULL,
+	    DDI_DMA_CONSISTENT | IOMEM_DATA_UNCACHED, wait, NULL,
 	    &buf->idb_vaddr, &buf->idb_len, &buf->idb_acc);
 	if (rc != DDI_SUCCESS) {
-		cmn_err(CE_WARN, "igfx: dma mem alloc failed (%d)", rc);
+		if (can_sleep)
+			cmn_err(CE_WARN,
+			    "igfx: dma mem alloc failed (%d)", rc);
 		igfx_dma_free(buf);
 		return (-1);
 	}
 	buf->idb_mapped = B_TRUE;
 	rc = ddi_dma_addr_bind_handle(buf->idb_handle, NULL,
 	    buf->idb_vaddr, buf->idb_len,
-	    DDI_DMA_RDWR | DDI_DMA_CONSISTENT, DDI_DMA_SLEEP, NULL,
+	    DDI_DMA_RDWR | DDI_DMA_CONSISTENT, wait, NULL,
 	    &cookie, &count);
 	if (rc != DDI_DMA_MAPPED) {
-		cmn_err(CE_WARN, "igfx: dma bind failed (%d)", rc);
+		if (can_sleep)
+			cmn_err(CE_WARN, "igfx: dma bind failed (%d)", rc);
 		igfx_dma_free(buf);
 		return (-1);
 	}
 	buf->idb_bound = B_TRUE;
 	if (count != 1 || cookie.dmac_size < size) {
-		cmn_err(CE_WARN,
-		    "igfx: DMA not contiguous count=%u size=0x%lx need=0x%lx",
-		    count, (ulong_t)cookie.dmac_size, (ulong_t)size);
+		if (can_sleep)
+			cmn_err(CE_WARN,
+			    "igfx: DMA not contiguous count=%u size=0x%lx "
+			    "need=0x%lx", count,
+			    (ulong_t)cookie.dmac_size, (ulong_t)size);
 		igfx_dma_free(buf);
 		return (-1);
 	}
 	buf->idb_cookie = cookie;
 	buf->idb_cookie_count = count;
 	return (0);
+}
+
+static int
+igfx_dma_alloc(igfx_state_t *st, size_t size, igfx_dma_buf_t *buf)
+{
+	return (igfx_dma_alloc_flags(st, size, buf, B_TRUE));
 }
 
 static uint64_t
@@ -676,13 +700,16 @@ igfx_dma_map_free(igfx_dma_map_t *map)
 }
 
 static int
-igfx_dma_bind_pages(igfx_state_t *st, caddr_t vaddr, size_t size,
-    igfx_dma_map_t *map, uint64_t *pages, uint32_t *page_count)
+igfx_dma_bind_pages_flags(igfx_state_t *st, caddr_t vaddr, size_t size,
+    igfx_dma_map_t *map, uint64_t *pages, uint32_t *page_count,
+    boolean_t can_sleep)
 {
 	const ddi_dma_cookie_t *cookie;
 	uint64_t off;
 	uint32_t want;
 	uint32_t idx = 0;
+	int (*wait)(caddr_t) = can_sleep ? DDI_DMA_SLEEP :
+	    DDI_DMA_DONTWAIT;
 	int nc;
 	int i;
 	int rc;
@@ -694,18 +721,20 @@ igfx_dma_bind_pages(igfx_state_t *st, caddr_t vaddr, size_t size,
 	if (want == 0 || want > IGFX_GGTT_JOB_MAX_PAGES)
 		return (-1);
 	rc = ddi_dma_alloc_handle(st->is_dip, &igfx_bo_dma_attr,
-	    DDI_DMA_SLEEP, NULL, &map->idm_handle);
+	    wait, NULL, &map->idm_handle);
 	if (rc != DDI_SUCCESS) {
-		cmn_err(CE_WARN, "igfx: BO dma alloc handle failed (%d)",
-		    rc);
+		if (can_sleep)
+			cmn_err(CE_WARN,
+			    "igfx: BO dma alloc handle failed (%d)", rc);
 		return (-1);
 	}
 	rc = ddi_dma_addr_bind_handle(map->idm_handle, NULL, vaddr, size,
-	    DDI_DMA_RDWR | DDI_DMA_CONSISTENT, DDI_DMA_SLEEP, NULL,
-	    NULL, NULL);
+	    DDI_DMA_RDWR | DDI_DMA_CONSISTENT, wait, NULL, NULL, NULL);
 	if (rc != DDI_DMA_MAPPED) {
-		cmn_err(CE_WARN, "igfx: BO dma bind failed rc=%d size=0x%lx",
-		    rc, (ulong_t)size);
+		if (can_sleep)
+			cmn_err(CE_WARN,
+			    "igfx: BO dma bind failed rc=%d size=0x%lx",
+			    rc, (ulong_t)size);
 		igfx_dma_map_free(map);
 		return (-1);
 	}
@@ -733,6 +762,14 @@ igfx_dma_bind_pages(igfx_state_t *st, caddr_t vaddr, size_t size,
 fail:
 	igfx_dma_map_free(map);
 	return (-1);
+}
+
+static int
+igfx_dma_bind_pages(igfx_state_t *st, caddr_t vaddr, size_t size,
+    igfx_dma_map_t *map, uint64_t *pages, uint32_t *page_count)
+{
+	return (igfx_dma_bind_pages_flags(st, vaddr, size, map, pages,
+	    page_count, B_TRUE));
 }
 
 static uint32_t
@@ -977,97 +1014,393 @@ igfx_ggtt_unmap(igfx_state_t *st, igfx_ggtt_map_t *map)
 	kmem_free(saved, count * sizeof (uint64_t));
 }
 
-typedef struct igfx_ppgtt {
-	igfx_dma_buf_t	ip_pd;
-	igfx_dma_buf_t	ip_pt[IGFX_PPGTT_MAX_PT_PAGES];
-	uint64_t	ip_pd_dma;
-	uint64_t	ip_pt_dma[IGFX_PPGTT_MAX_PT_PAGES];
-	uint32_t	ip_pt_pde[IGFX_PPGTT_MAX_PT_PAGES];
-	uint32_t	ip_pt_count;
-} igfx_ppgtt_t;
+typedef struct igfx_pt_page {
+	igfx_dma_buf_t	ipp_dma;
+	uint64_t	ipp_dma_addr;
+} igfx_pt_page_t;
+
+struct igfx_vm_mapping {
+	list_node_t	ivm_link;
+	uint64_t	ivm_id;
+	uint64_t	ivm_bo_id;
+	uint64_t	ivm_va;
+	uint64_t	ivm_length;
+	uint32_t	ivm_prot;
+	igfx_dma_map_t	ivm_dma;
+};
+
+struct igfx_vm {
+	list_node_t	iv_link;
+	uint64_t	iv_id;
+	uint64_t	iv_va_size;
+	uint32_t	iv_refcount;
+	uint32_t	iv_active_jobs;
+	boolean_t	iv_invalidate;
+	igfx_dma_buf_t	iv_pd;
+	uint64_t	iv_pd_dma;
+	igfx_pt_page_t	*iv_pt[IGFX_PPGTT_PDE_COUNT];
+	list_t		iv_mappings;
+};
 
 static void
-igfx_ppgtt_free(igfx_ppgtt_t *ppgtt)
+igfx_vm_free_locked(igfx_vm_t *vm)
 {
+	igfx_vm_mapping_t *m;
 	uint32_t i;
 
-	for (i = 0; i < ppgtt->ip_pt_count; i++)
-		igfx_dma_free(&ppgtt->ip_pt[i]);
-	igfx_dma_free(&ppgtt->ip_pd);
-	(void) memset(ppgtt, 0, sizeof (*ppgtt));
+	while ((m = list_head(&vm->iv_mappings)) != NULL) {
+		list_remove(&vm->iv_mappings, m);
+		igfx_dma_map_free(&m->ivm_dma);
+		kmem_free(m, sizeof (*m));
+	}
+	list_destroy(&vm->iv_mappings);
+	for (i = 0; i < IGFX_PPGTT_PDE_COUNT; i++) {
+		if (vm->iv_pt[i] != NULL) {
+			igfx_dma_free(&vm->iv_pt[i]->ipp_dma);
+			kmem_free(vm->iv_pt[i], sizeof (igfx_pt_page_t));
+			vm->iv_pt[i] = NULL;
+		}
+	}
+	igfx_dma_free(&vm->iv_pd);
+	kmem_free(vm, sizeof (*vm));
+}
+
+static void
+igfx_vm_release_locked(igfx_vm_t *vm)
+{
+	ASSERT(vm->iv_refcount > 0);
+	if (--vm->iv_refcount == 0)
+		igfx_vm_free_locked(vm);
+}
+
+static igfx_vm_t *
+igfx_vm_find_locked(igfx_state_t *st, uint64_t vm_id)
+{
+	igfx_vm_t *vm;
+
+	for (vm = list_head(&st->is_vms); vm != NULL;
+	    vm = list_next(&st->is_vms, vm)) {
+		if (vm->iv_id == vm_id)
+			return (vm);
+	}
+	return (NULL);
+}
+
+static igfx_vm_mapping_t *
+igfx_vm_mapping_find_locked(igfx_vm_t *vm, uint64_t mapping_id)
+{
+	igfx_vm_mapping_t *m;
+
+	for (m = list_head(&vm->iv_mappings); m != NULL;
+	    m = list_next(&vm->iv_mappings, m)) {
+		if (m->ivm_id == mapping_id)
+			return (m);
+	}
+	return (NULL);
 }
 
 static int
-igfx_ppgtt_build(igfx_state_t *st, igfx_ppgtt_t *ppgtt, uint64_t va,
-    uint64_t length, uint32_t prot, const uint64_t *pages,
-    uint32_t page_count)
+igfx_vm_ensure_pt_locked(igfx_state_t *st, igfx_vm_t *vm, uint32_t pde)
 {
-	uint64_t page_va;
+	igfx_pt_page_t *pt;
 	uint64_t *pd;
-	uint32_t npages;
-	uint32_t i;
 
-	if (va >= IGFX_PPGTT_MAX_VA || length == 0 ||
-	    (va & (PAGESIZE - 1)) != 0 ||
-	    (length & (PAGESIZE - 1)) != 0 ||
-	    length > IGFX_PPGTT_MAX_VA - va ||
-	    (prot & GFX_VM_PROT_WRITE) == 0)
+	if (vm->iv_pt[pde] != NULL)
+		return (0);
+	pt = kmem_zalloc(sizeof (*pt), KM_NOSLEEP);
+	if (pt == NULL)
 		return (-1);
-	npages = (uint32_t)(length / PAGESIZE);
-	if (npages == 0 || npages > page_count)
+	if (igfx_dma_alloc_flags(st, PAGESIZE, &pt->ipp_dma,
+	    B_FALSE) != 0) {
+		kmem_free(pt, sizeof (*pt));
 		return (-1);
+	}
+	(void) memset(pt->ipp_dma.idb_vaddr, 0, PAGESIZE);
+	pt->ipp_dma_addr = pt->ipp_dma.idb_cookie.dmac_laddress;
+	membar_producer();
+	(void) ddi_dma_sync(pt->ipp_dma.idb_handle, 0, 0,
+	    DDI_DMA_SYNC_FORDEV);
+	vm->iv_pt[pde] = pt;
+	pd = (uint64_t *)vm->iv_pd.idb_vaddr;
+	pd[pde] = pt->ipp_dma_addr | IGFX_PPGTT_PAGE_PRESENT |
+	    IGFX_PPGTT_PAGE_RW;
+	membar_producer();
+	(void) ddi_dma_sync(vm->iv_pd.idb_handle, 0, 0,
+	    DDI_DMA_SYNC_FORDEV);
+	return (0);
+}
 
-	(void) memset(ppgtt, 0, sizeof (*ppgtt));
-	if (igfx_dma_alloc(st, PAGESIZE, &ppgtt->ip_pd) != 0)
-		goto fail;
-	(void) memset(ppgtt->ip_pd.idb_vaddr, 0, PAGESIZE);
-	pd = (uint64_t *)ppgtt->ip_pd.idb_vaddr;
-	ppgtt->ip_pd_dma = ppgtt->ip_pd.idb_cookie.dmac_laddress;
+static void
+igfx_vm_clear_ptes_locked(igfx_vm_t *vm, uint64_t va, uint64_t length)
+{
+	uint64_t pva;
+	uint64_t end = va + length;
 
-	for (i = 0; i < npages; i++) {
-		uint32_t pde;
-		uint32_t pte;
-		uint32_t ptidx;
+	for (pva = va; pva < end; pva += PAGESIZE) {
+		uint32_t pde = (uint32_t)((pva >> 21) & 0x1ff);
+		uint32_t pte = (uint32_t)((pva >> 12) & 0x1ff);
 		uint64_t *pt;
 
-		page_va = va + (uint64_t)i * PAGESIZE;
-		pde = (uint32_t)((page_va >> 21) & 0x1ff);
-		pte = (uint32_t)((page_va >> 12) & 0x1ff);
-		for (ptidx = 0; ptidx < ppgtt->ip_pt_count; ptidx++) {
-			if (ppgtt->ip_pt_pde[ptidx] == pde)
-				break;
-		}
-		if (ptidx == ppgtt->ip_pt_count) {
-			if (ptidx >= IGFX_PPGTT_MAX_PT_PAGES)
-				goto fail;
-			if (igfx_dma_alloc(st, PAGESIZE,
-			    &ppgtt->ip_pt[ptidx]) != 0)
-				goto fail;
-			(void) memset(ppgtt->ip_pt[ptidx].idb_vaddr, 0,
-			    PAGESIZE);
-			ppgtt->ip_pt_dma[ptidx] =
-			    ppgtt->ip_pt[ptidx].idb_cookie.dmac_laddress;
-			ppgtt->ip_pt_pde[ptidx] = pde;
-			ppgtt->ip_pt_count++;
-			pd[pde] = ppgtt->ip_pt_dma[ptidx] |
-			    IGFX_PPGTT_PAGE_PRESENT | IGFX_PPGTT_PAGE_RW;
-		}
-		pt = (uint64_t *)ppgtt->ip_pt[ptidx].idb_vaddr;
-		pt[pte] = pages[i] | IGFX_PPGTT_PAGE_PRESENT |
-		    IGFX_PPGTT_PAGE_RW;
+		if (vm->iv_pt[pde] == NULL)
+			continue;
+		pt = (uint64_t *)vm->iv_pt[pde]->ipp_dma.idb_vaddr;
+		pt[pte] = 0;
+		(void) ddi_dma_sync(vm->iv_pt[pde]->ipp_dma.idb_handle,
+		    0, 0, DDI_DMA_SYNC_FORDEV);
 	}
-	membar_producer();
-	(void) ddi_dma_sync(ppgtt->ip_pd.idb_handle, 0, 0,
+	(void) ddi_dma_sync(vm->iv_pd.idb_handle, 0, 0,
 	    DDI_DMA_SYNC_FORDEV);
-	for (i = 0; i < ppgtt->ip_pt_count; i++) {
-		(void) ddi_dma_sync(ppgtt->ip_pt[i].idb_handle, 0, 0,
-		    DDI_DMA_SYNC_FORDEV);
-	}
-	return (0);
+	membar_producer();
+	vm->iv_invalidate = B_TRUE;
+}
 
-fail:
-	igfx_ppgtt_free(ppgtt);
-	return (-1);
+static void
+igfx_vm_write_ptes_locked(igfx_vm_t *vm, uint64_t va,
+    const uint64_t *pages, uint32_t page_count, uint32_t prot)
+{
+	uint64_t flags = IGFX_PPGTT_PAGE_PRESENT;
+	uint32_t i;
+
+	if ((prot & GFX_VM_PROT_WRITE) != 0)
+		flags |= IGFX_PPGTT_PAGE_RW;
+	for (i = 0; i < page_count; i++) {
+		uint64_t pva = va + (uint64_t)i * PAGESIZE;
+		uint32_t pde = (uint32_t)((pva >> 21) & 0x1ff);
+		uint32_t pte = (uint32_t)((pva >> 12) & 0x1ff);
+		uint64_t *pt;
+
+		pt = (uint64_t *)vm->iv_pt[pde]->ipp_dma.idb_vaddr;
+		pt[pte] = pages[i] | flags;
+		(void) ddi_dma_sync(vm->iv_pt[pde]->ipp_dma.idb_handle,
+		    0, 0, DDI_DMA_SYNC_FORDEV);
+	}
+	(void) ddi_dma_sync(vm->iv_pd.idb_handle, 0, 0,
+	    DDI_DMA_SYNC_FORDEV);
+	membar_producer();
+	vm->iv_invalidate = B_TRUE;
+}
+
+static int
+igfx_accel_vm_create(void *arg, uint64_t vm_id, uint64_t va_size)
+{
+	igfx_state_t *st = arg;
+	igfx_vm_t *vm;
+
+	if (st == NULL || va_size == 0 ||
+	    (va_size & (PAGESIZE - 1)) != 0 ||
+	    va_size > IGFX_PPGTT_MAX_VA)
+		return (EINVAL);
+	vm = kmem_zalloc(sizeof (*vm), KM_NOSLEEP);
+	if (vm == NULL)
+		return (ENOMEM);
+	list_link_init(&vm->iv_link);
+	list_create(&vm->iv_mappings, sizeof (igfx_vm_mapping_t),
+	    offsetof(igfx_vm_mapping_t, ivm_link));
+	if (igfx_dma_alloc_flags(st, PAGESIZE, &vm->iv_pd,
+	    B_FALSE) != 0) {
+		list_destroy(&vm->iv_mappings);
+		kmem_free(vm, sizeof (*vm));
+		return (ENOMEM);
+	}
+	(void) memset(vm->iv_pd.idb_vaddr, 0, PAGESIZE);
+	vm->iv_pd_dma = vm->iv_pd.idb_cookie.dmac_laddress;
+	membar_producer();
+	(void) ddi_dma_sync(vm->iv_pd.idb_handle, 0, 0,
+	    DDI_DMA_SYNC_FORDEV);
+	vm->iv_id = vm_id;
+	vm->iv_va_size = va_size;
+	vm->iv_refcount = 1;
+	vm->iv_active_jobs = 0;
+	vm->iv_invalidate = B_FALSE;
+
+	mutex_enter(&st->is_vm_lock);
+	if (igfx_vm_find_locked(st, vm_id) != NULL) {
+		mutex_exit(&st->is_vm_lock);
+		list_destroy(&vm->iv_mappings);
+		igfx_dma_free(&vm->iv_pd);
+		kmem_free(vm, sizeof (*vm));
+		return (EEXIST);
+	}
+	list_insert_tail(&st->is_vms, vm);
+	mutex_exit(&st->is_vm_lock);
+	cmn_err(CE_NOTE, "igfx: vm %llu created va=0x%llx pd=0x%llx",
+	    (u_longlong_t)vm_id, (u_longlong_t)va_size,
+	    (u_longlong_t)vm->iv_pd_dma);
+	return (0);
+}
+
+static void
+igfx_accel_vm_destroy(void *arg, uint64_t vm_id)
+{
+	igfx_state_t *st = arg;
+	igfx_vm_t *vm;
+
+	if (st == NULL)
+		return;
+	mutex_enter(&st->is_vm_lock);
+	vm = igfx_vm_find_locked(st, vm_id);
+	if (vm != NULL) {
+		list_remove(&st->is_vms, vm);
+		igfx_vm_release_locked(vm);
+		cmn_err(CE_NOTE, "igfx: vm %llu destroyed",
+		    (u_longlong_t)vm_id);
+	}
+	mutex_exit(&st->is_vm_lock);
+}
+
+static int
+igfx_accel_vm_bind(void *arg, uint64_t vm_id, uint64_t mapping_id,
+    uint64_t bo_id, uint64_t bo_size, void *bo_kvaddr, uint64_t va,
+    uint64_t length, uint32_t prot, uint32_t flags)
+{
+	igfx_state_t *st = arg;
+	igfx_vm_t *vm;
+	igfx_vm_mapping_t *m;
+	igfx_vm_mapping_t *next;
+	igfx_vm_mapping_t *map;
+	uint64_t pages[IGFX_VM_MAX_MAP_PAGES];
+	uint32_t page_count = 0;
+	uint64_t pva;
+	uint64_t end;
+
+	if (st == NULL || bo_kvaddr == NULL || bo_size == 0 ||
+	    ((uintptr_t)bo_kvaddr & (PAGESIZE - 1)) != 0 ||
+	    length == 0 || (length & (PAGESIZE - 1)) != 0 ||
+	    length > bo_size || length > IGFX_PPGTT_MAX_VA ||
+	    (va & (PAGESIZE - 1)) != 0 || va >= IGFX_PPGTT_MAX_VA ||
+	    length > IGFX_PPGTT_MAX_VA - va ||
+	    length > (uint64_t)IGFX_VM_MAX_MAP_PAGES * PAGESIZE ||
+	    prot == 0 || (prot & ~GFX_VM_PROT_MASK) != 0 ||
+	    (flags & ~GFX_VM_BIND_FLAGS_MASK) != 0)
+		return (EINVAL);
+	map = kmem_zalloc(sizeof (*map), KM_NOSLEEP);
+	if (map == NULL)
+		return (ENOMEM);
+	list_link_init(&map->ivm_link);
+	map->ivm_id = mapping_id;
+	map->ivm_bo_id = bo_id;
+	map->ivm_va = va;
+	map->ivm_length = length;
+	map->ivm_prot = prot;
+
+	mutex_enter(&st->is_vm_lock);
+	vm = igfx_vm_find_locked(st, vm_id);
+	if (vm == NULL) {
+		mutex_exit(&st->is_vm_lock);
+		kmem_free(map, sizeof (*map));
+		return (ENOENT);
+	}
+	if (vm->iv_active_jobs != 0) {
+		mutex_exit(&st->is_vm_lock);
+		kmem_free(map, sizeof (*map));
+		return (EBUSY);
+	}
+	if (va >= vm->iv_va_size || length > vm->iv_va_size - va) {
+		mutex_exit(&st->is_vm_lock);
+		kmem_free(map, sizeof (*map));
+		return (EINVAL);
+	}
+	for (m = list_head(&vm->iv_mappings); m != NULL; m = next) {
+		next = list_next(&vm->iv_mappings, m);
+		if (va >= m->ivm_va + m->ivm_length ||
+		    m->ivm_va >= va + length)
+			continue;
+		if ((flags & GFX_VM_BIND_REPLACE) == 0) {
+			mutex_exit(&st->is_vm_lock);
+			kmem_free(map, sizeof (*map));
+			return (EEXIST);
+		}
+	}
+	if (igfx_dma_bind_pages_flags(st, bo_kvaddr, length,
+	    &map->ivm_dma, pages, &page_count, B_FALSE) != 0) {
+		mutex_exit(&st->is_vm_lock);
+		kmem_free(map, sizeof (*map));
+		return (ENOMEM);
+	}
+	end = va + length;
+	for (pva = va; pva < end; pva += PAGESIZE) {
+		uint32_t pde = (uint32_t)((pva >> 21) & 0x1ff);
+
+		if (igfx_vm_ensure_pt_locked(st, vm, pde) != 0) {
+			igfx_dma_map_free(&map->ivm_dma);
+			mutex_exit(&st->is_vm_lock);
+			kmem_free(map, sizeof (*map));
+			return (ENOMEM);
+		}
+	}
+	for (m = list_head(&vm->iv_mappings); m != NULL; m = next) {
+		next = list_next(&vm->iv_mappings, m);
+		if (va >= m->ivm_va + m->ivm_length ||
+		    m->ivm_va >= va + length)
+			continue;
+		igfx_vm_clear_ptes_locked(vm, m->ivm_va, m->ivm_length);
+		list_remove(&vm->iv_mappings, m);
+		igfx_dma_map_free(&m->ivm_dma);
+		kmem_free(m, sizeof (*m));
+	}
+	igfx_vm_write_ptes_locked(vm, va, pages, page_count, prot);
+	list_insert_tail(&vm->iv_mappings, map);
+	mutex_exit(&st->is_vm_lock);
+	cmn_err(CE_NOTE,
+	    "igfx: vm %llu bind %llu bo=%llu va=0x%llx len=0x%llx "
+	    "prot=0x%x flags=0x%x",
+	    (u_longlong_t)vm_id, (u_longlong_t)mapping_id,
+	    (u_longlong_t)bo_id, (u_longlong_t)va,
+	    (u_longlong_t)length, prot, flags);
+	return (0);
+}
+
+static int
+igfx_accel_vm_unbind(void *arg, uint64_t vm_id, uint64_t va,
+    uint64_t length)
+{
+	igfx_state_t *st = arg;
+	igfx_vm_t *vm;
+	igfx_vm_mapping_t *m;
+	igfx_vm_mapping_t *next;
+	uint32_t removed = 0;
+
+	if (st == NULL || length == 0 ||
+	    (va & (PAGESIZE - 1)) != 0 ||
+	    (length & (PAGESIZE - 1)) != 0)
+		return (EINVAL);
+	mutex_enter(&st->is_vm_lock);
+	vm = igfx_vm_find_locked(st, vm_id);
+	if (vm == NULL) {
+		mutex_exit(&st->is_vm_lock);
+		return (ENOENT);
+	}
+	if (vm->iv_active_jobs != 0) {
+		mutex_exit(&st->is_vm_lock);
+		return (EBUSY);
+	}
+	for (m = list_head(&vm->iv_mappings); m != NULL; m = next) {
+		next = list_next(&vm->iv_mappings, m);
+		if (m->ivm_va < va ||
+		    m->ivm_va + m->ivm_length > va + length)
+			continue;
+		removed++;
+	}
+	if (removed == 0) {
+		mutex_exit(&st->is_vm_lock);
+		return (ENOENT);
+	}
+	for (m = list_head(&vm->iv_mappings); m != NULL; m = next) {
+		next = list_next(&vm->iv_mappings, m);
+		if (m->ivm_va < va ||
+		    m->ivm_va + m->ivm_length > va + length)
+			continue;
+		igfx_vm_clear_ptes_locked(vm, m->ivm_va, m->ivm_length);
+		list_remove(&vm->iv_mappings, m);
+		igfx_dma_map_free(&m->ivm_dma);
+		kmem_free(m, sizeof (*m));
+	}
+	mutex_exit(&st->is_vm_lock);
+	cmn_err(CE_NOTE,
+	    "igfx: vm %llu unbind va=0x%llx len=0x%llx removed=%u",
+	    (u_longlong_t)vm_id, (u_longlong_t)va,
+	    (u_longlong_t)length, removed);
+	return (0);
 }
 
 static int
@@ -1113,6 +1446,13 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 		if (use_ppgtt) {
 			*ring++ = IGFX_MI_ARB_ON_OFF | IGFX_MI_ARB_DISABLE;
 			*ring++ = IGFX_MI_NOOP;
+			*ring++ = IGFX_MI_FLUSH_DW |
+			    IGFX_MI_FLUSH_DW_STORE_INDEX |
+			    IGFX_MI_FLUSH_DW_OP_STOREDW |
+			    IGFX_MI_INVALIDATE_TLB;
+			*ring++ = IGFX_LRC_PPHWSP_SCRATCH_ADDR;
+			*ring++ = 0;
+			*ring++ = 0;
 			*ring++ = IGFX_MI_LOAD_REGISTER_IMM(8);
 			for (j = 0; j < 4; j++) {
 				*ring++ = IGFX_RING_PDP_LDW(base, j);
@@ -1359,9 +1699,10 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 	igfx_dma_map_t bo_map;
 	igfx_ggtt_map_t scratch_map;
 	igfx_ggtt_map_t bo_ggtt_map;
-	igfx_ppgtt_t ppgtt;
 	volatile uint32_t *dest;
 	uint64_t dest_addr;
+	uint64_t pd_dma = 0;
+	ddi_dma_handle_t dest_dma = NULL;
 	uint64_t scratch_pages[IGFX_SELFTEST_PAGES];
 	uint64_t bo_pages[IGFX_GGTT_JOB_MAX_PAGES];
 	uint32_t bo_page_count = 0;
@@ -1380,20 +1721,26 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 		    job->ij_bo_kvaddr, (u_longlong_t)job->ij_bo_size);
 		return (-1);
 	}
-	use_ppgtt = job->ij_vm_id != 0;
-	if (use_ppgtt &&
-	    (job->ij_vm_va >= IGFX_PPGTT_MAX_VA ||
-	    (job->ij_vm_va & (PAGESIZE - 1)) != 0 ||
-	    job->ij_vm_length == 0 ||
-	    (job->ij_vm_length & (PAGESIZE - 1)) != 0 ||
-	    job->ij_vm_length > job->ij_bo_size ||
-	    job->ij_vm_length > IGFX_PPGTT_MAX_VA - job->ij_vm_va ||
-	    (job->ij_vm_prot & GFX_VM_PROT_WRITE) == 0)) {
-		cmn_err(CE_WARN,
-		    "igfx: job invalid VM mapping va=0x%llx len=0x%llx "
-		    "prot=0x%x", (u_longlong_t)job->ij_vm_va,
-		    (u_longlong_t)job->ij_vm_length, job->ij_vm_prot);
-		return (-1);
+	use_ppgtt = job->ij_vm != NULL;
+	if (use_ppgtt) {
+		if (job->ij_mapping == NULL ||
+		    job->ij_vm_va >= IGFX_PPGTT_MAX_VA ||
+		    (job->ij_vm_va & (PAGESIZE - 1)) != 0 ||
+		    job->ij_vm_length == 0 ||
+		    (job->ij_vm_length & (PAGESIZE - 1)) != 0 ||
+		    job->ij_vm_length > job->ij_bo_size ||
+		    job->ij_vm_length > IGFX_PPGTT_MAX_VA - job->ij_vm_va ||
+		    (job->ij_vm_prot & GFX_VM_PROT_WRITE) == 0) {
+			cmn_err(CE_WARN,
+			    "igfx: job invalid VM mapping va=0x%llx "
+			    "len=0x%llx prot=0x%x",
+			    (u_longlong_t)job->ij_vm_va,
+			    (u_longlong_t)job->ij_vm_length,
+			    job->ij_vm_prot);
+			return (-1);
+		}
+		pd_dma = job->ij_vm->iv_pd_dma;
+		dest_dma = job->ij_mapping->ivm_dma.idm_handle;
 	}
 	pattern = *(volatile uint32_t *)(job->ij_bo_kvaddr);
 	dest = (volatile uint32_t *)(job->ij_bo_kvaddr +
@@ -1403,23 +1750,16 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 	(void) memset(&bo_map, 0, sizeof (bo_map));
 	(void) memset(&scratch_map, 0, sizeof (scratch_map));
 	(void) memset(&bo_ggtt_map, 0, sizeof (bo_ggtt_map));
-	(void) memset(&ppgtt, 0, sizeof (ppgtt));
 	if (igfx_dma_alloc(st, IGFX_SELFTEST_SIZE, &buf) != 0) {
 		cmn_err(CE_WARN, "igfx: job scratch DMA alloc failed");
 		return (-1);
 	}
-	if (igfx_dma_bind_pages(st, job->ij_bo_kvaddr, job->ij_bo_size,
+	if (!use_ppgtt &&
+	    igfx_dma_bind_pages(st, job->ij_bo_kvaddr, job->ij_bo_size,
 	    &bo_map, bo_pages, &bo_page_count) != 0) {
 		cmn_err(CE_WARN,
 		    "igfx: job BO DMA bind failed size=0x%llx",
 		    (u_longlong_t)job->ij_bo_size);
-		goto out;
-	}
-	if (use_ppgtt &&
-	    igfx_ppgtt_build(st, &ppgtt, job->ij_vm_va,
-	    job->ij_vm_length, job->ij_vm_prot, bo_pages,
-	    bo_page_count) != 0) {
-		cmn_err(CE_WARN, "igfx: job PPGTT build failed");
 		goto out;
 	}
 
@@ -1444,6 +1784,7 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 			goto out;
 		}
 		dest_addr = bo_ggtt_map.igm_base + sizeof (uint32_t);
+		dest_dma = bo_map.idm_handle;
 	} else {
 		dest_addr = job->ij_vm_va + sizeof (uint32_t);
 	}
@@ -1455,7 +1796,7 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 		    "igfx: job %llu ppgtt scratch=0x%x pd=0x%llx "
 		    "va=0x%llx pages=%u",
 		    (u_longlong_t)job->ij_job_id, scratch_map.igm_base,
-		    (u_longlong_t)ppgtt.ip_pd_dma,
+		    (u_longlong_t)pd_dma,
 		    (u_longlong_t)job->ij_vm_va,
 		    (uint32_t)(job->ij_vm_length / PAGESIZE));
 	} else {
@@ -1465,8 +1806,8 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 		    bo_ggtt_map.igm_base, bo_page_count);
 	}
 	if (igfx_blitter_exec(st, &buf, scratch_map.igm_base, dest_addr,
-	    !use_ppgtt, use_ppgtt, ppgtt.ip_pd_dma, ctx_tag, dest,
-	    pattern, "job", job, bo_map.idm_handle) != 0) {
+	    !use_ppgtt, use_ppgtt, pd_dma, ctx_tag, dest,
+	    pattern, "job", job, dest_dma) != 0) {
 		cmn_err(CE_WARN, "igfx: job blitter execution failed");
 		goto out;
 	}
@@ -1491,12 +1832,15 @@ out:
 		    "igfx: leaving job mappings pinned; engine stop failed");
 		return (-2);
 	}
-	if (bo_map.idm_bound) {
+	if (use_ppgtt && job->ij_mapping != NULL) {
+		(void) ddi_dma_sync(job->ij_mapping->ivm_dma.idm_handle,
+		    0, 0, DDI_DMA_SYNC_FORKERNEL);
+	} else if (bo_map.idm_bound) {
 		(void) ddi_dma_sync(bo_map.idm_handle, 0, 0,
 		    DDI_DMA_SYNC_FORKERNEL);
 	}
-	igfx_dma_map_free(&bo_map);
-	igfx_ppgtt_free(&ppgtt);
+	if (!use_ppgtt)
+		igfx_dma_map_free(&bo_map);
 	igfx_dma_free(&buf);
 	return (rc);
 }
@@ -1523,6 +1867,15 @@ igfx_job_worker(void *arg)
 	list_remove(&st->is_jobs, job);
 	mutex_exit(&st->is_job_lock);
 
+	if (job->ij_vm != NULL) {
+		mutex_enter(&st->is_vm_lock);
+		if (job->ij_vm->iv_active_jobs > 0)
+			job->ij_vm->iv_active_jobs--;
+		igfx_vm_release_locked(job->ij_vm);
+		job->ij_vm = NULL;
+		job->ij_mapping = NULL;
+		mutex_exit(&st->is_vm_lock);
+	}
 	if (!canceled && rc != -2) {
 		(void) gfx_accel_job_complete(&st->is_accel_provider,
 		    job->ij_job_id, rc == 0 ? GFX_ACCEL_COMPLETE_OK :
@@ -1536,6 +1889,8 @@ igfx_accel_submit_job(void *arg, const gfx_accel_job_desc_t *desc)
 {
 	igfx_state_t *st = arg;
 	igfx_job_t *job;
+	igfx_vm_t *vm = NULL;
+	igfx_vm_mapping_t *mapping = NULL;
 
 	if (desc == NULL || desc->gajd_size != sizeof (*desc) ||
 	    desc->gajd_version != GFX_ACCEL_JOB_DESC_VERSION ||
@@ -1563,13 +1918,15 @@ igfx_accel_submit_job(void *arg, const gfx_accel_job_desc_t *desc)
 		return (EINVAL);
 	}
 	if (desc->gajd_vm_id == 0) {
-		if (desc->gajd_vm_va != 0 || desc->gajd_vm_length != 0 ||
+		if (desc->gajd_vm_mapping_id != 0 ||
+		    desc->gajd_vm_va != 0 || desc->gajd_vm_length != 0 ||
 		    desc->gajd_vm_prot != 0) {
 			cmn_err(CE_WARN,
 			    "igfx: job submit VM fields without VM");
 			return (EINVAL);
 		}
-	} else if (desc->gajd_vm_va >= IGFX_PPGTT_MAX_VA ||
+	} else if (desc->gajd_vm_mapping_id == 0 ||
+	    desc->gajd_vm_va >= IGFX_PPGTT_MAX_VA ||
 	    (desc->gajd_vm_va & (PAGESIZE - 1)) != 0 ||
 	    desc->gajd_vm_length == 0 ||
 	    (desc->gajd_vm_length & (PAGESIZE - 1)) != 0 ||
@@ -1580,7 +1937,8 @@ igfx_accel_submit_job(void *arg, const gfx_accel_job_desc_t *desc)
 	    (desc->gajd_vm_prot & GFX_VM_PROT_WRITE) == 0) {
 		cmn_err(CE_WARN,
 		    "igfx: job submit invalid VM mapping va=0x%llx "
-		    "len=0x%llx prot=0x%x", (u_longlong_t)desc->gajd_vm_va,
+		    "len=0x%llx prot=0x%x",
+		    (u_longlong_t)desc->gajd_vm_va,
 		    (u_longlong_t)desc->gajd_vm_length,
 		    desc->gajd_vm_prot);
 		return (EINVAL);
@@ -1596,12 +1954,38 @@ igfx_accel_submit_job(void *arg, const gfx_accel_job_desc_t *desc)
 	job->ij_bo_id = desc->gajd_bo_id;
 	job->ij_bo_size = desc->gajd_bo_size;
 	job->ij_vm_id = desc->gajd_vm_id;
+	job->ij_vm_mapping_id = desc->gajd_vm_mapping_id;
 	job->ij_vm_va = desc->gajd_vm_va;
 	job->ij_vm_length = desc->gajd_vm_length;
 	job->ij_vm_prot = desc->gajd_vm_prot;
 	job->ij_bo_kvaddr = (caddr_t)desc->gajd_bo_kvaddr;
 	job->ij_engine = desc->gajd_engine;
 	job->ij_flags = desc->gajd_flags;
+
+	if (desc->gajd_vm_id != 0) {
+		mutex_enter(&st->is_vm_lock);
+		vm = igfx_vm_find_locked(st, desc->gajd_vm_id);
+		if (vm == NULL) {
+			mutex_exit(&st->is_vm_lock);
+			kmem_free(job, sizeof (*job));
+			return (ENOENT);
+		}
+		mapping = igfx_vm_mapping_find_locked(vm,
+		    desc->gajd_vm_mapping_id);
+		if (mapping == NULL || mapping->ivm_bo_id != desc->gajd_bo_id ||
+		    mapping->ivm_va != desc->gajd_vm_va ||
+		    mapping->ivm_length != desc->gajd_vm_length ||
+		    mapping->ivm_prot != desc->gajd_vm_prot) {
+			mutex_exit(&st->is_vm_lock);
+			kmem_free(job, sizeof (*job));
+			return (ENOENT);
+		}
+		vm->iv_active_jobs++;
+		vm->iv_refcount++;
+		job->ij_vm = vm;
+		job->ij_mapping = mapping;
+		mutex_exit(&st->is_vm_lock);
+	}
 
 	mutex_enter(&st->is_job_lock);
 	list_insert_tail(&st->is_jobs, job);
@@ -1611,6 +1995,13 @@ igfx_accel_submit_job(void *arg, const gfx_accel_job_desc_t *desc)
 		mutex_enter(&st->is_job_lock);
 		list_remove(&st->is_jobs, job);
 		mutex_exit(&st->is_job_lock);
+		if (job->ij_vm != NULL) {
+			mutex_enter(&st->is_vm_lock);
+			if (job->ij_vm->iv_active_jobs > 0)
+				job->ij_vm->iv_active_jobs--;
+			igfx_vm_release_locked(job->ij_vm);
+			mutex_exit(&st->is_vm_lock);
+		}
 		kmem_free(job, sizeof (*job));
 		return (ENOMEM);
 	}
@@ -1643,6 +2034,9 @@ igfx_init_jobs(igfx_state_t *st)
 	cv_init(&st->is_job_cv, NULL, CV_DEFAULT, NULL);
 	list_create(&st->is_jobs, sizeof (igfx_job_t),
 	    offsetof(igfx_job_t, ij_link));
+	mutex_init(&st->is_vm_lock, NULL, MUTEX_DRIVER, NULL);
+	list_create(&st->is_vms, sizeof (igfx_vm_t),
+	    offsetof(igfx_vm_t, iv_link));
 	st->is_taskq = NULL;
 	st->is_irq_taskq = NULL;
 	st->is_irq_seq = 0;
@@ -1661,6 +2055,7 @@ static void
 igfx_cleanup_jobs(igfx_state_t *st)
 {
 	igfx_job_t *job;
+	igfx_vm_t *vm;
 
 	mutex_enter(&st->is_job_lock);
 	while ((job = list_head(&st->is_jobs)) != NULL) {
@@ -1671,6 +2066,14 @@ igfx_cleanup_jobs(igfx_state_t *st)
 	list_destroy(&st->is_jobs);
 	cv_destroy(&st->is_job_cv);
 	mutex_destroy(&st->is_job_lock);
+	mutex_enter(&st->is_vm_lock);
+	while ((vm = list_head(&st->is_vms)) != NULL) {
+		list_remove(&st->is_vms, vm);
+		igfx_vm_free_locked(vm);
+	}
+	mutex_exit(&st->is_vm_lock);
+	list_destroy(&st->is_vms);
+	mutex_destroy(&st->is_vm_lock);
 	if (st->is_ggtt_used != NULL) {
 		kmem_free(st->is_ggtt_used, (st->is_ggtt_pages + 7) / 8);
 		st->is_ggtt_used = NULL;
@@ -1704,6 +2107,10 @@ igfx_init_provider(igfx_state_t *st, int instance)
 	st->is_accel_ops.gao_version = GFX_ACCEL_OPS_VERSION;
 	st->is_accel_ops.gao_submit_job = igfx_accel_submit_job;
 	st->is_accel_ops.gao_cancel = igfx_accel_cancel;
+	st->is_accel_ops.gao_vm_create = igfx_accel_vm_create;
+	st->is_accel_ops.gao_vm_destroy = igfx_accel_vm_destroy;
+	st->is_accel_ops.gao_vm_bind = igfx_accel_vm_bind;
+	st->is_accel_ops.gao_vm_unbind = igfx_accel_vm_unbind;
 
 	(void) memset(&st->is_accel_provider, 0,
 	    sizeof (st->is_accel_provider));

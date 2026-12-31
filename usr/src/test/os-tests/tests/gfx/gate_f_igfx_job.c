@@ -11,11 +11,13 @@
  * Gate F restricted igfx core BO job execution: map a core system-memory BO,
  * submit a job whose BO carries the CPU pattern, wait on the core completion
  * fence, and verify the GPU-written result by CPU readback.  Also verifies
- * that missing-BO and oversized-BO jobs fail closed.
+ * that missing-BO and oversized-BO jobs fail closed, and exercises persistent
+ * per-VM PPGTT mappings (multiple mappings, replace, unbind/reuse, read-only
+ * rejection and unmap while a job is pending).
  *
  * Requires the igfx driver attached with bringup_provider=1.  This is
  * restricted hardware-execution evidence, not unprivileged submission or
- * GPUVM isolation evidence.
+ * full GPUVM isolation/fault-containment evidence.
  */
 
 #define	_XOPEN_SOURCE	600
@@ -37,6 +39,8 @@
 #define	IGFX_TEST_MAX_BO_BYTES	(9ULL * 4096ULL)
 #define	IGFX_TEST_BIG_BO_BYTES	(10ULL * 4096ULL)
 #define	IGFX_TEST_VM_VA		0x001ff000ULL
+#define	IGFX_TEST_VM_VA2	0x00300000ULL
+#define	IGFX_TEST_VM_VA3	0x00100000ULL
 #define	IGFX_TEST_VM_BYTES	(4ULL * 1024ULL * 1024ULL)
 #define	IGFX_TEST_TIMEOUT_NS	(5ULL * 1000000000ULL)
 
@@ -122,6 +126,99 @@ out:
 }
 
 static int
+run_vm_job_error(int fd, uint32_t vm_handle, uint32_t bo_handle,
+    uint64_t token)
+{
+	gfx_ioc_job_submit_t js;
+	gfx_ioc_job_query_t jq;
+	int rc = -1;
+
+	(void) memset(&js, 0, sizeof (js));
+	js.gjs_vm_handle = vm_handle;
+	js.gjs_bo_handle = bo_handle;
+	js.gjs_token = token;
+	if (expect_ok(gfx_job_submit(fd, &js), "error vm job submit") != 0)
+		return (-1);
+	if (gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	    IGFX_TEST_TIMEOUT_NS) != -1 || errno != EIO) {
+		(void) fprintf(stderr, "error vm job fence did not fail EIO\n");
+		goto out;
+	}
+	if (expect_ok(gfx_job_query(fd, js.gjs_job_handle, &jq),
+	    "error vm job query") != 0)
+		goto out;
+	if (jq.gjq_state != GFX_JOB_STATE_ERROR) {
+		(void) fprintf(stderr,
+		    "error vm job state %u, expected ERROR\n",
+		    jq.gjq_state);
+		goto out;
+	}
+	rc = 0;
+out:
+	(void) gfx_job_destroy(fd, js.gjs_job_handle);
+	(void) gfx_sync_destroy(fd, js.gjs_fence_handle);
+	return (rc);
+}
+
+static int
+run_pending_unbind_job(int fd, uint32_t vm_handle, uint32_t bo_handle,
+    uint64_t token, uint64_t va, uint64_t length)
+{
+	gfx_ioc_sync_create_t sc;
+	gfx_ioc_job_submit_t js;
+	gfx_ioc_job_query_t jq;
+	uint32_t dep = 0;
+	int rc = -1;
+
+	(void) memset(&sc, 0, sizeof (sc));
+	(void) memset(&js, 0, sizeof (js));
+	if (expect_ok(gfx_sync_create(fd, GFX_SYNC_KIND_BINARY, 0, 0, 0,
+	    &sc), "create pending job dependency") != 0)
+		return (-1);
+	dep = sc.gsc_handle;
+	js.gjs_vm_handle = vm_handle;
+	js.gjs_bo_handle = bo_handle;
+	js.gjs_token = token;
+	js.gjs_dep_count = 1;
+	js.gjs_dep_handles[0] = dep;
+	if (expect_ok(gfx_job_submit(fd, &js), "pending vm job submit") != 0)
+		goto out;
+	if (js.gjs_state != GFX_JOB_STATE_PENDING) {
+		(void) fprintf(stderr, "pending vm job state %u\n",
+		    js.gjs_state);
+		goto out_job;
+	}
+	if (expect_ok(gfx_vm_unbind(fd, vm_handle, va, length),
+	    "unbind while job pending") != 0)
+		goto out_job;
+	if (expect_ok(gfx_sync_signal(fd, dep, 0), "signal pending dep") != 0)
+		goto out_job;
+	if (gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	    IGFX_TEST_TIMEOUT_NS) != -1 || errno != EIO) {
+		(void) fprintf(stderr,
+		    "pending vm job after unbind did not fail EIO\n");
+		goto out_job;
+	}
+	if (expect_ok(gfx_job_query(fd, js.gjs_job_handle, &jq),
+	    "pending vm job query") != 0)
+		goto out_job;
+	if (jq.gjq_state != GFX_JOB_STATE_ERROR) {
+		(void) fprintf(stderr,
+		    "pending vm job state %u, expected ERROR\n",
+		    jq.gjq_state);
+		goto out_job;
+	}
+	rc = 0;
+out_job:
+	(void) gfx_job_destroy(fd, js.gjs_job_handle);
+	(void) gfx_sync_destroy(fd, js.gjs_fence_handle);
+out:
+	if (dep != 0)
+		(void) gfx_sync_destroy(fd, dep);
+	return (rc);
+}
+
+static int
 run_rejected_job(int fd, uint32_t bo_handle, uint64_t token)
 {
 	gfx_ioc_job_submit_t js;
@@ -157,7 +254,9 @@ main(int argc, char *argv[])
 	gfx_ioc_bo_create_t minbo;
 	gfx_ioc_bo_create_t maxbo;
 	gfx_ioc_bo_create_t big;
+	gfx_ioc_bo_create_t robo;
 	gfx_ioc_vm_create_t vmc;
+	gfx_ioc_vm_query_t vmq;
 	uint32_t vm = 0;
 	uint32_t vmap = 0;
 	volatile uint32_t *words;
@@ -171,6 +270,7 @@ main(int argc, char *argv[])
 	(void) memset(&minbo, 0, sizeof (minbo));
 	(void) memset(&maxbo, 0, sizeof (maxbo));
 	(void) memset(&big, 0, sizeof (big));
+	(void) memset(&robo, 0, sizeof (robo));
 	(void) memset(&vmc, 0, sizeof (vmc));
 
 	render = open_node(render_path);
@@ -240,8 +340,9 @@ main(int argc, char *argv[])
 	}
 
 	/*
-	 * PPGTT job path: bind a 2-page BO across a 2 MiB boundary and
-	 * execute the batch using the GPU virtual address.
+	 * Persistent PPGTT VM path: multiple mappings, a 2-page mapping
+	 * crossing a 2 MiB boundary, replace, unbind/VA reuse, read-only
+	 * rejection and unmap while a job is pending.
 	 */
 	if (expect_ok(gfx_vm_create(render, IGFX_TEST_VM_BYTES, &vmc),
 	    "vm create") != 0)
@@ -252,6 +353,17 @@ main(int argc, char *argv[])
 	    GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0, &vmap),
 	    "vm bind") != 0)
 		goto out;
+	if (expect_ok(gfx_vm_bind(render, vm, minbo.gbc_handle,
+	    IGFX_TEST_VM_VA2, IGFX_TEST_MIN_BO_BYTES,
+	    GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0, &vmap),
+	    "second vm bind") != 0)
+		goto out;
+	if (expect_ok(gfx_vm_query(render, vm, &vmq), "query vm") != 0 ||
+	    vmq.gvq_mappings != 2) {
+		(void) fprintf(stderr,
+		    "persistent vm mapping count mismatch\n");
+		goto out;
+	}
 	words = (volatile uint32_t *)map;
 	words[0] = 0x2468ace0U;
 	words[1] = 0;
@@ -264,27 +376,125 @@ main(int argc, char *argv[])
 		    words[1]);
 		goto out;
 	}
+	words = (volatile uint32_t *)minmap;
+	words[0] = 0x11223344U;
+	words[1] = 0;
+	__sync_synchronize();
+	if (run_vm_job(render, vm, minbo.gbc_handle, 9) != 0)
+		goto out;
+	if (words[1] != 0x11223344U) {
+		(void) fprintf(stderr,
+		    "second vm job readback 0x%x, expected 0x11223344\n",
+		    words[1]);
+		goto out;
+	}
+	/*
+	 * Replace the 2-page bo mapping with a 1-page minbo mapping at the
+	 * same VA; the old mapping must be gone and the new one usable.
+	 */
+	if (expect_ok(gfx_vm_bind(render, vm, minbo.gbc_handle,
+	    IGFX_TEST_VM_VA, IGFX_TEST_MIN_BO_BYTES,
+	    GFX_VM_PROT_READ | GFX_VM_PROT_WRITE,
+	    GFX_VM_BIND_REPLACE, &vmap), "replace vm bind") != 0)
+		goto out;
+	if (expect_ok(gfx_vm_unbind(render, vm, IGFX_TEST_VM_VA2,
+	    IGFX_TEST_MIN_BO_BYTES), "unbind second vm") != 0 ||
+	    expect_ok(gfx_vm_query(render, vm, &vmq), "query replaced vm") !=
+	    0 || vmq.gvq_mappings != 1) {
+		(void) fprintf(stderr, "replace vm mapping count mismatch\n");
+		goto out;
+	}
+	words = (volatile uint32_t *)minmap;
+	words[0] = 0x55667788U;
+	words[1] = 0;
+	__sync_synchronize();
+	if (run_vm_job(render, vm, minbo.gbc_handle, 10) != 0)
+		goto out;
+	if (words[1] != 0x55667788U) {
+		(void) fprintf(stderr,
+		    "replaced vm job readback 0x%x, expected 0x55667788\n",
+		    words[1]);
+		goto out;
+	}
 	{
 		gfx_ioc_job_submit_t js;
 
 		(void) memset(&js, 0, sizeof (js));
 		js.gjs_vm_handle = vm;
-		js.gjs_bo_handle = minbo.gbc_handle;
-		js.gjs_token = 8;
+		js.gjs_bo_handle = bo.gbc_handle;
+		js.gjs_token = 11;
 		if (gfx_job_submit(render, &js) != -1 ||
 		    errno != ENOENT) {
 			(void) fprintf(stderr,
-			    "unbound vm job did not fail ENOENT\n");
+			    "replaced old vm mapping did not fail ENOENT\n");
 			goto out;
 		}
 	}
+	/* Unbind and reuse the VA for the original 2-page BO. */
 	if (expect_ok(gfx_vm_unbind(render, vm, IGFX_TEST_VM_VA,
-	    IGFX_TEST_BO_BYTES), "vm unbind") != 0)
+	    IGFX_TEST_MIN_BO_BYTES), "unbind replaced vm") != 0)
 		goto out;
+	if (expect_ok(gfx_vm_bind(render, vm, bo.gbc_handle,
+	    IGFX_TEST_VM_VA, IGFX_TEST_BO_BYTES,
+	    GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0, &vmap),
+	    "reuse vm va") != 0)
+		goto out;
+	words = (volatile uint32_t *)map;
+	words[0] = 0x99aabbccU;
+	words[1] = 0;
+	__sync_synchronize();
+	if (run_vm_job(render, vm, bo.gbc_handle, 12) != 0)
+		goto out;
+	if (words[1] != 0x99aabbccU) {
+		(void) fprintf(stderr,
+		    "reused vm job readback 0x%x, expected 0x99aabbcc\n",
+		    words[1]);
+		goto out;
+	}
+	/* Read-only VM mapping is accepted but a write job fails closed. */
+	if (expect_ok(gfx_bo_create(render, IGFX_TEST_MIN_BO_BYTES,
+	    NULL, GFX_EXPORT_RIGHT_READ, &robo), "ro bo create") != 0 ||
+	    expect_ok(gfx_vm_bind(render, vm, robo.gbc_handle,
+	    IGFX_TEST_VM_VA3, IGFX_TEST_MIN_BO_BYTES, GFX_VM_PROT_READ,
+	    0, &vmap), "read-only vm bind") != 0 ||
+	    run_vm_job_error(render, vm, robo.gbc_handle, 13) != 0 ||
+	    expect_ok(gfx_vm_unbind(render, vm, IGFX_TEST_VM_VA3,
+	    IGFX_TEST_MIN_BO_BYTES), "unbind ro vm") != 0 ||
+	    expect_ok(gfx_bo_destroy(render, robo.gbc_handle),
+	    "ro bo destroy") != 0) {
+		goto out;
+	}
+	robo.gbc_handle = 0;
+	/* Unmap while a dependent VM job is still pending. */
+	if (run_pending_unbind_job(render, vm, bo.gbc_handle, 14,
+	    IGFX_TEST_VM_VA, IGFX_TEST_BO_BYTES) != 0)
+		goto out;
+	if (expect_ok(gfx_vm_query(render, vm, &vmq), "query after unbind") !=
+	    0 || vmq.gvq_mappings != 0) {
+		(void) fprintf(stderr,
+		    "pending unbind mapping count mismatch\n");
+		goto out;
+	}
 	vmap = 0;
-	if (expect_ok(gfx_vm_destroy(render, vm), "vm destroy") != 0)
-		goto out;
-	vm = 0;
+	{
+		gfx_ioc_job_submit_t js;
+		uint32_t dead_vm = vm;
+
+		if (expect_ok(gfx_vm_destroy(render, vm),
+		    "vm destroy") != 0)
+			goto out;
+		vm = 0;
+		(void) memset(&js, 0, sizeof (js));
+		js.gjs_vm_handle = dead_vm;
+		js.gjs_bo_handle = minbo.gbc_handle;
+		js.gjs_token = 8;
+		if (gfx_job_submit(render, &js) != -1 ||
+		    errno != EBADF) {
+			(void) fprintf(stderr,
+			    "destroyed vm job did not fail EBADF\n");
+			goto out;
+		}
+	}
 
 	if (expect_ok(gfx_bo_create(render, IGFX_TEST_MAX_BO_BYTES, NULL, 0,
 	    &maxbo), "max bo create") != 0)
@@ -339,6 +549,8 @@ out:
 		(void) gfx_bo_destroy(render, bo.gbc_handle);
 	if (big.gbc_handle != 0)
 		(void) gfx_bo_destroy(render, big.gbc_handle);
+	if (robo.gbc_handle != 0)
+		(void) gfx_bo_destroy(render, robo.gbc_handle);
 	if (render >= 0)
 		(void) close(render);
 	return (rc);

@@ -142,11 +142,13 @@
  * offsets for PDP0 upper/lower base address.
  */
 #define	IGFX_PPGTT_MAX_VA		(1ULL << 30)
-#define	IGFX_PPGTT_MAX_PT_PAGES		2U
+#define	IGFX_PPGTT_PDE_COUNT		512U
+#define	IGFX_VM_MAX_MAP_PAGES		IGFX_GGTT_JOB_MAX_PAGES
 #define	IGFX_PPGTT_PAGE_PRESENT		1ULL
 #define	IGFX_PPGTT_PAGE_RW		2ULL
 #define	IGFX_CTX_PDP0_UDW		0x31U
 #define	IGFX_CTX_PDP0_LDW		0x33U
+#define	IGFX_LRC_PPHWSP_SCRATCH_ADDR	0x0d0U
 
 /*
  * Gen8+ MI command encodings used by the restricted blitter self-test.
@@ -165,6 +167,10 @@
 #define	IGFX_MI_USE_GGTT		(1U << 22)
 #define	IGFX_MI_LOAD_REGISTER_IMM(n)	\
 	(IGFX_MI_INSTR(0x22, 2 * (n) - 1) | (1U << 12))
+#define	IGFX_MI_FLUSH_DW		IGFX_MI_INSTR(0x26, 2)
+#define	IGFX_MI_FLUSH_DW_STORE_INDEX	(1U << 21)
+#define	IGFX_MI_INVALIDATE_TLB		(1U << 18)
+#define	IGFX_MI_FLUSH_DW_OP_STOREDW	(1U << 14)
 
 
 

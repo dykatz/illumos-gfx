@@ -267,6 +267,7 @@ typedef struct gfx_vm {
 	uint64_t gvm_va_size;
 	uint64_t gvm_bound_bytes;
 	gfx_provider_inst_t *gvm_provider;
+	boolean_t gvm_provider_destroyed;
 	list_t gvm_mappings;
 } gfx_vm_t;
 
@@ -324,6 +325,7 @@ typedef struct gfx_job {
 	gfx_sync_t *gjb_fence;
 	gfx_vm_t *gjb_vm;
 	gfx_bo_t *gjb_bo;
+	uint64_t gjb_vm_mapping_id;
 	uint64_t gjb_vm_va;
 	uint64_t gjb_vm_length;
 	uint32_t gjb_vm_prot;
@@ -487,6 +489,7 @@ static void gfx_sync_handle_remove_locked(gfx_sync_handle_t *);
 static gfx_sync_handle_t *gfx_sync_handle_find_locked(gfx_open_t *, uint32_t);
 static void gfx_vm_hold_locked(gfx_vm_t *);
 static void gfx_vm_release_locked(gfx_vm_t *);
+static void gfx_vm_provider_destroy_locked(gfx_vm_t *, boolean_t);
 static void gfx_vm_handle_remove_locked(gfx_vm_handle_t *);
 static gfx_vm_handle_t *gfx_vm_handle_find_locked(gfx_open_t *, uint32_t);
 static void gfx_job_hold_locked(gfx_job_t *);
@@ -935,11 +938,22 @@ gfx_accel_engines_validate(const gfx_engine_desc_t *engines, uint32_t count)
 static int
 gfx_accel_ops_validate(const gfx_accel_ops_t *ops, void *priv)
 {
+	boolean_t any_vm;
+	boolean_t all_vm;
+
 	if (ops == NULL)
 		return (EINVAL);
 	if (ops->gao_size != sizeof (*ops) ||
 	    ops->gao_version != GFX_ACCEL_OPS_VERSION ||
 	    (ops->gao_submit == NULL && ops->gao_submit_job == NULL))
+		return (EINVAL);
+	any_vm = (ops->gao_vm_create != NULL ||
+	    ops->gao_vm_destroy != NULL || ops->gao_vm_bind != NULL ||
+	    ops->gao_vm_unbind != NULL);
+	all_vm = (ops->gao_vm_create != NULL &&
+	    ops->gao_vm_destroy != NULL && ops->gao_vm_bind != NULL &&
+	    ops->gao_vm_unbind != NULL);
+	if (any_vm && !all_vm)
 		return (EINVAL);
 	return (0);
 }
@@ -1226,6 +1240,16 @@ gfx_provider_unregister_common(gfx_provider_role_t role, const void *desc)
 		    s = list_next(&gfx_syncs, s)) {
 			if (s->gsy_provider == p)
 				gfx_sync_error_locked(s);
+		}
+		if (role == GFX_PROVIDER_ROLE_ACCEL) {
+			gfx_vm_t *vm;
+
+			for (vm = list_head(&gfx_vms); vm != NULL;
+			    vm = list_next(&gfx_vms, vm)) {
+				if (vm->gvm_provider == p)
+					gfx_vm_provider_destroy_locked(vm,
+					    B_TRUE);
+			}
 		}
 		gfx_jobs_terminalize_provider_locked(p);
 		list_remove(list, p);
@@ -2921,11 +2945,29 @@ gfx_vm_hold_locked(gfx_vm_t *vm)
 }
 
 static void
+gfx_vm_provider_destroy_locked(gfx_vm_t *vm, boolean_t force)
+{
+	gfx_provider_inst_t *provider = vm->gvm_provider;
+
+	if (vm->gvm_provider_destroyed)
+		return;
+	vm->gvm_provider_destroyed = B_TRUE;
+	if (provider == NULL || !provider->gpi_has_ops ||
+	    provider->gpi_ops.gao_vm_destroy == NULL)
+		return;
+	if (!force && provider->gpi_withdrawn)
+		return;
+	provider->gpi_ops.gao_vm_destroy(provider->gpi_priv,
+	    (uint64_t)vm->gvm_id);
+}
+
+static void
 gfx_vm_free_locked(gfx_vm_t *vm)
 {
 	gfx_vm_mapping_t *m;
 	gfx_provider_inst_t *provider = vm->gvm_provider;
 
+	gfx_vm_provider_destroy_locked(vm, B_FALSE);
 	while ((m = list_head(&vm->gvm_mappings)) != NULL) {
 		list_remove(&vm->gvm_mappings, m);
 		if (vm->gvm_mapping_count > 0)
@@ -3062,6 +3104,18 @@ gfx_ioc_vm_create(dev_t dev, intptr_t arg, int mode)
 	vm->gvm_va_size = ent.gvc_va_size;
 	vm->gvm_provider = op->go_provider;
 	gfx_provider_hold_locked(vm->gvm_provider);
+	if (vm->gvm_provider->gpi_has_ops &&
+	    vm->gvm_provider->gpi_ops.gao_vm_create != NULL) {
+		error = vm->gvm_provider->gpi_ops.gao_vm_create(
+		    vm->gvm_provider->gpi_priv, (uint64_t)vm->gvm_id,
+		    vm->gvm_va_size);
+		if (error != 0) {
+			gfx_provider_release_locked(vm->gvm_provider);
+			vm->gvm_provider = NULL;
+			list_destroy(&vm->gvm_mappings);
+			goto fail;
+		}
+	}
 	vm->gvm_refcount = 1;
 	list_insert_tail(&gfx_vms, vm);
 	gfx_vm_count++;
@@ -3178,12 +3232,6 @@ gfx_ioc_vm_bind(dev_t dev, intptr_t arg, int mode)
 			error = EEXIST;
 			goto fail;
 		}
-		list_remove(&vm->gvm_mappings, m);
-		if (vm->gvm_mapping_count > 0)
-			vm->gvm_mapping_count--;
-		vm->gvm_bound_bytes -= m->gvmm_length;
-		gfx_bo_release_locked(m->gvmm_bo);
-		kmem_free(m, sizeof (*m));
 	}
 
 	map->gvmm_id = gfx_next_vm_mapping_id++;
@@ -3194,6 +3242,30 @@ gfx_ioc_vm_bind(dev_t dev, intptr_t arg, int mode)
 	map->gvmm_prot = ent.gvb_prot;
 	map->gvmm_va = ent.gvb_va;
 	map->gvmm_length = ent.gvb_length;
+	if (vm->gvm_provider->gpi_has_ops &&
+	    vm->gvm_provider->gpi_ops.gao_vm_bind != NULL &&
+	    !vm->gvm_provider_destroyed &&
+	    !vm->gvm_provider->gpi_withdrawn) {
+		error = vm->gvm_provider->gpi_ops.gao_vm_bind(
+		    vm->gvm_provider->gpi_priv, (uint64_t)vm->gvm_id,
+		    (uint64_t)map->gvmm_id, (uint64_t)bo->gbo_id,
+		    bo->gbo_size, bo->gbo_kvaddr, ent.gvb_va,
+		    ent.gvb_length, ent.gvb_prot, ent.gvb_flags);
+		if (error != 0)
+			goto fail;
+	}
+	for (m = list_head(&vm->gvm_mappings); m != NULL; m = next) {
+		next = list_next(&vm->gvm_mappings, m);
+		if (ent.gvb_va >= m->gvmm_va + m->gvmm_length ||
+		    m->gvmm_va >= ent.gvb_va + ent.gvb_length)
+			continue;
+		list_remove(&vm->gvm_mappings, m);
+		if (vm->gvm_mapping_count > 0)
+			vm->gvm_mapping_count--;
+		vm->gvm_bound_bytes -= m->gvmm_length;
+		gfx_bo_release_locked(m->gvmm_bo);
+		kmem_free(m, sizeof (*m));
+	}
 	list_insert_tail(&vm->gvm_mappings, map);
 	vm->gvm_mapping_count++;
 	vm->gvm_bound_bytes += ent.gvb_length;
@@ -3253,16 +3325,39 @@ gfx_ioc_vm_unbind(dev_t dev, intptr_t arg, int mode)
 		    m->gvmm_va + m->gvmm_length >
 		    ent.gvu_va + ent.gvu_length)
 			continue;
+		removed++;
+	}
+	if (removed == 0) {
+		mutex_exit(&gfx_lock);
+		return (ENOENT);
+	}
+	if (vm->gvm_provider->gpi_has_ops &&
+	    vm->gvm_provider->gpi_ops.gao_vm_unbind != NULL &&
+	    !vm->gvm_provider_destroyed &&
+	    !vm->gvm_provider->gpi_withdrawn) {
+		error = vm->gvm_provider->gpi_ops.gao_vm_unbind(
+		    vm->gvm_provider->gpi_priv, (uint64_t)vm->gvm_id,
+		    ent.gvu_va, ent.gvu_length);
+		if (error != 0) {
+			mutex_exit(&gfx_lock);
+			return (error);
+		}
+	}
+	for (m = list_head(&vm->gvm_mappings); m != NULL; m = next) {
+		next = list_next(&vm->gvm_mappings, m);
+		if (m->gvmm_va < ent.gvu_va ||
+		    m->gvmm_va + m->gvmm_length >
+		    ent.gvu_va + ent.gvu_length)
+			continue;
 		list_remove(&vm->gvm_mappings, m);
 		if (vm->gvm_mapping_count > 0)
 			vm->gvm_mapping_count--;
 		vm->gvm_bound_bytes -= m->gvmm_length;
 		gfx_bo_release_locked(m->gvmm_bo);
 		kmem_free(m, sizeof (*m));
-		removed++;
 	}
 	mutex_exit(&gfx_lock);
-	return (removed != 0 ? 0 : ENOENT);
+	return (0);
 }
 
 static int
@@ -3808,6 +3903,8 @@ gfx_job_activate_locked(gfx_job_t *job)
 			}
 			if (job->gjb_vm != NULL) {
 				desc.gajd_vm_id = job->gjb_vm->gvm_id;
+				desc.gajd_vm_mapping_id =
+				    job->gjb_vm_mapping_id;
 				desc.gajd_vm_va = job->gjb_vm_va;
 				desc.gajd_vm_length = job->gjb_vm_length;
 				desc.gajd_vm_prot = job->gjb_vm_prot;
@@ -4357,6 +4454,7 @@ gfx_ioc_job_submit(dev_t dev, intptr_t arg, int mode)
 		gfx_bo_hold_locked(job->gjb_bo);
 	}
 	if (jmap != NULL) {
+		job->gjb_vm_mapping_id = jmap->gvmm_id;
 		job->gjb_vm_va = jmap->gvmm_va;
 		job->gjb_vm_length = jmap->gvmm_length;
 		job->gjb_vm_prot = jmap->gvmm_prot;
