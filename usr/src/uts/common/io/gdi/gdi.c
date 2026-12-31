@@ -523,6 +523,7 @@ static void gdi_display_event_pollwake_locked(gdi_provider_inst_t *);
 static int gdi_display_scanout_release_locked(gdi_provider_inst_t *,
     boolean_t);
 static int gdi_ioc_display_topology(dev_t, intptr_t, int);
+static int gdi_ioc_display_modes(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_acquire(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_release(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_query(dev_t, intptr_t, int);
@@ -5749,6 +5750,102 @@ gdi_ioc_display_topology(dev_t dev, intptr_t arg, int mode)
 }
 
 static int
+gdi_display_mode_validate(const gdi_display_mode_desc_t *m,
+    uint32_t connector_id, uint32_t index)
+{
+	if (m->gdmd_id != index ||
+	    m->gdmd_connector_id != connector_id ||
+	    (m->gdmd_flags & ~GDI_DISPLAY_MODE_FLAGS_MASK) != 0 ||
+	    m->gdmd_width == 0 || m->gdmd_height == 0 ||
+	    m->gdmd_htotal <= m->gdmd_width ||
+	    m->gdmd_vtotal <= m->gdmd_height ||
+	    m->gdmd_hblank != m->gdmd_htotal - m->gdmd_width ||
+	    m->gdmd_vblank != m->gdmd_vtotal - m->gdmd_height ||
+	    m->gdmd_hsync_start < m->gdmd_width ||
+	    m->gdmd_hsync_end <= m->gdmd_hsync_start ||
+	    m->gdmd_hsync_end > m->gdmd_htotal ||
+	    m->gdmd_vsync_start < m->gdmd_height ||
+	    m->gdmd_vsync_end <= m->gdmd_vsync_start ||
+	    m->gdmd_vsync_end > m->gdmd_vtotal ||
+	    m->gdmd_pixel_clock_khz == 0 || m->gdmd_refresh_hz == 0 ||
+	    m->gdmd_reserved0 != 0 || m->gdmd_reserved1 != 0)
+		return (EIO);
+	return (0);
+}
+
+static int
+gdi_ioc_display_modes(dev_t dev, intptr_t arg, int mode)
+{
+	gdi_ioc_display_modes_t ent;
+	gdi_open_t *op;
+	gdi_provider_inst_t *p;
+	uint32_t i;
+	uint32_t count = 0;
+	int error = 0;
+	boolean_t found = B_FALSE;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gdm_size != sizeof (ent) ||
+	    ent.gdm_version != GDI_DISPLAY_MODES_VERSION ||
+	    ent.gdm_reserved0[0] != 0 || ent.gdm_reserved0[1] != 0 ||
+	    ent.gdm_reserved0[2] != 0 || ent.gdm_reserved0[3] != 0)
+		return (EINVAL);
+
+	mutex_enter(&gdi_lock);
+	op = gdi_open_find_locked(getminor(dev));
+	error = gdi_open_display_role_locked(op);
+	if (error == 0 && op->go_provider->gpi_withdrawn)
+		error = ENXIO;
+	if (error != 0) {
+		mutex_exit(&gdi_lock);
+		return (error);
+	}
+	p = op->go_provider;
+	for (i = 0; i < p->gpi_connector_count; i++) {
+		if (p->gpi_connectors[i].gdcd_id == ent.gdm_connector_id) {
+			found = B_TRUE;
+			break;
+		}
+	}
+	if (!found) {
+		mutex_exit(&gdi_lock);
+		return (ENOENT);
+	}
+	if (!p->gpi_has_display_ops ||
+	    p->gpi_display_ops.gdo_get_modes == NULL) {
+		mutex_exit(&gdi_lock);
+		return (ENOTSUP);
+	}
+	(void) memset(ent.gdm_modes, 0, sizeof (ent.gdm_modes));
+	error = p->gpi_display_ops.gdo_get_modes(
+	    p->gpi_display_priv, ent.gdm_connector_id, ent.gdm_modes,
+	    GDI_DISPLAY_MAX_MODES, &count);
+	if (error != 0) {
+		mutex_exit(&gdi_lock);
+		return (error);
+	}
+	if (count > GDI_DISPLAY_MAX_MODES) {
+		mutex_exit(&gdi_lock);
+		return (EIO);
+	}
+	for (i = 0; i < count; i++) {
+		error = gdi_display_mode_validate(&ent.gdm_modes[i],
+		    ent.gdm_connector_id, i);
+		if (error != 0) {
+			mutex_exit(&gdi_lock);
+			return (error);
+		}
+	}
+	ent.gdm_count = count;
+	mutex_exit(&gdi_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+static int
 gdi_ioc_display_owner_acquire(dev_t dev, intptr_t arg, int mode)
 {
 	gdi_ioc_display_owner_t ent;
@@ -8000,6 +8097,8 @@ gdi_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gdi_ioc_display_lease_revoke(dev, arg, mode));
 	if (cmd == GDI_IOC_DISPLAY_LEASE_DESTROY)
 		return (gdi_ioc_display_lease_destroy(dev, arg, mode));
+	if (cmd == GDI_IOC_DISPLAY_MODES)
+		return (gdi_ioc_display_modes(dev, arg, mode));
 	if (cmd == GDI_IOC_ACCEL_DELEGATE_CREATE)
 		return (gdi_ioc_accel_delegation_create(dev, arg, mode));
 	if (cmd == GDI_IOC_ACCEL_DELEGATE_QUERY)

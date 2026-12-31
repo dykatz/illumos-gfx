@@ -48,6 +48,7 @@
 
 #include "igfx_reg.h"
 #include "igfx_vbt.h"
+#include "igfx_edid.h"
 
 #define	IGFX_VENDOR_ID		0x8086
 #define	IGFX_DEVICE_ID		0x5912
@@ -138,6 +139,10 @@ struct igfx_state {
 	    is_connectors[GDI_DISPLAY_MAX_CONNECTORS];
 	gdi_display_head_desc_t is_heads[GDI_DISPLAY_MAX_HEADS];
 	gdi_display_plane_desc_t is_planes[GDI_DISPLAY_MAX_PLANES];
+	gdi_display_mode_desc_t
+	    is_connector_modes[GDI_DISPLAY_MAX_CONNECTORS]
+	    [GDI_DISPLAY_MAX_MODES];
+	uint32_t	is_connector_mode_counts[GDI_DISPLAY_MAX_CONNECTORS];
 	uint32_t	is_connector_count;
 	uint32_t	is_head_count;
 	uint32_t	is_plane_count;
@@ -2912,6 +2917,28 @@ out:
 }
 
 static int
+igfx_display_get_modes(void *priv, uint32_t connector_id,
+    gdi_display_mode_desc_t *modes, uint32_t max_modes, uint32_t *countp)
+{
+	igfx_state_t *st = priv;
+	uint32_t count;
+
+	if (st == NULL || modes == NULL || countp == NULL)
+		return (EINVAL);
+	if (connector_id >= st->is_connector_count)
+		return (ENOENT);
+	count = st->is_connector_mode_counts[connector_id];
+	if (count > max_modes)
+		count = max_modes;
+	if (count != 0) {
+		(void) memcpy(modes, st->is_connector_modes[connector_id],
+		    count * sizeof (*modes));
+	}
+	*countp = count;
+	return (0);
+}
+
+static int
 igfx_display_validate_plane(igfx_state_t *st,
     const gdi_display_state_plane_t *plane)
 {
@@ -3097,6 +3124,61 @@ igfx_display_ddi_index(uint8_t port)
 	}
 }
 
+static uint32_t
+igfx_display_mode_flags(uint32_t edid_flags)
+{
+	uint32_t flags = 0;
+
+	if ((edid_flags & IGFX_EDID_MODE_INTERLACED) != 0)
+		flags |= GDI_DISPLAY_MODE_FLAG_INTERLACED;
+	if ((edid_flags & IGFX_EDID_MODE_HSYNC_POSITIVE) != 0)
+		flags |= GDI_DISPLAY_MODE_FLAG_HSYNC_POSITIVE;
+	if ((edid_flags & IGFX_EDID_MODE_VSYNC_POSITIVE) != 0)
+		flags |= GDI_DISPLAY_MODE_FLAG_VSYNC_POSITIVE;
+	if ((edid_flags & IGFX_EDID_MODE_PREFERRED) != 0)
+		flags |= GDI_DISPLAY_MODE_FLAG_PREFERRED;
+	return (flags);
+}
+
+static void
+igfx_display_store_edid_modes(igfx_state_t *st, uint32_t connector_id,
+    const uint8_t *edid)
+{
+	igfx_edid_info_t info;
+	uint32_t i;
+
+	st->is_connector_mode_counts[connector_id] = 0;
+	if (igfx_edid_parse(edid, IGFX_EDID_BLOCK_SIZE,
+	    &info) != 0)
+		return;
+	for (i = 0; i < info.iei_mode_count &&
+	    i < GDI_DISPLAY_MAX_MODES; i++) {
+		const igfx_edid_mode_t *em = &info.iei_modes[i];
+		gdi_display_mode_desc_t *dm =
+		    &st->is_connector_modes[connector_id]
+		    [st->is_connector_mode_counts[connector_id]];
+
+		dm->gdmd_id = st->is_connector_mode_counts[connector_id];
+		dm->gdmd_connector_id = connector_id;
+		dm->gdmd_flags = igfx_display_mode_flags(em->iem_flags);
+		dm->gdmd_width = em->iem_width;
+		dm->gdmd_height = em->iem_height;
+		dm->gdmd_refresh_hz = em->iem_refresh_hz;
+		dm->gdmd_pixel_clock_khz = em->iem_pixel_clock_khz;
+		dm->gdmd_htotal = em->iem_htotal;
+		dm->gdmd_hblank = em->iem_hblank;
+		dm->gdmd_hsync_start = em->iem_hsync_start;
+		dm->gdmd_hsync_end = em->iem_hsync_end;
+		dm->gdmd_vtotal = em->iem_vtotal;
+		dm->gdmd_vblank = em->iem_vblank;
+		dm->gdmd_vsync_start = em->iem_vsync_start;
+		dm->gdmd_vsync_end = em->iem_vsync_end;
+		dm->gdmd_reserved0 = 0;
+		dm->gdmd_reserved1 = 0;
+		st->is_connector_mode_counts[connector_id]++;
+	}
+}
+
 static int
 igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 {
@@ -3110,6 +3192,10 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	(void) memset(st->is_connectors, 0, sizeof (st->is_connectors));
 	(void) memset(st->is_heads, 0, sizeof (st->is_heads));
 	(void) memset(st->is_planes, 0, sizeof (st->is_planes));
+	(void) memset(st->is_connector_modes, 0,
+	    sizeof (st->is_connector_modes));
+	(void) memset(st->is_connector_mode_counts, 0,
+	    sizeof (st->is_connector_mode_counts));
 	if (vbt == NULL || !vbt->ivi_found || !vbt->ivi_bdb_found)
 		return (-1);
 	for (i = 0; i < vbt->ivi_child_count; i++) {
@@ -3121,6 +3207,7 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		uint32_t ddi_buf;
 		uint32_t ddi_tp;
 		uint32_t type;
+		uint32_t mode_i;
 		int ddi;
 		int edid_rc;
 
@@ -3145,11 +3232,27 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		    edid);
 		if (edid_rc == 0 && igfx_edid_valid(edid)) {
 			conn->gdcd_status = GDI_DISPLAY_CONNECTOR_CONNECTED;
+			igfx_display_store_edid_modes(st, count, edid);
 			cmn_err(CE_NOTE,
-			    "igfx: connector %s port=%s ddc=%u edid=present",
-			    conn->gdcd_name,
+			    "igfx: connector %s port=%s ddc=%u edid=present "
+			    "modes=%u", conn->gdcd_name,
 			    igfx_vbt_port_name(child->ivc_dvo_port),
-			    child->ivc_ddc_pin);
+			    child->ivc_ddc_pin,
+			    st->is_connector_mode_counts[count]);
+			for (mode_i = 0; mode_i <
+			    st->is_connector_mode_counts[count]; mode_i++) {
+				const gdi_display_mode_desc_t *dm =
+				    &st->is_connector_modes[count][mode_i];
+
+				cmn_err(CE_NOTE,
+				    "igfx: connector %s mode %u: %ux%u@%u "
+				    "clock=%ukHz htotal=%u vtotal=%u "
+				    "flags=0x%x", conn->gdcd_name, dm->gdmd_id,
+				    dm->gdmd_width, dm->gdmd_height,
+				    dm->gdmd_refresh_hz,
+				    dm->gdmd_pixel_clock_khz, dm->gdmd_htotal,
+				    dm->gdmd_vtotal, dm->gdmd_flags);
+			}
 		} else {
 			cmn_err(CE_NOTE,
 			    "igfx: connector %s port=%s ddc=%u edid=absent "
@@ -3381,6 +3484,7 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	st->is_display_ops.gdo_disable_scanout = igfx_display_disable_scanout;
 	st->is_display_ops.gdo_set_power = igfx_display_set_power;
 	st->is_display_ops.gdo_reset = igfx_display_reset;
+	st->is_display_ops.gdo_get_modes = igfx_display_get_modes;
 	(void) memset(&st->is_display_provider, 0,
 	    sizeof (st->is_display_provider));
 	st->is_display_provider.gdp_size = sizeof (gdi_display_provider_t);

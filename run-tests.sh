@@ -163,7 +163,10 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_scanout.d" \
 		    "$TESTDIR/gate_f_igfx_recovery" \
 		    "$TESTDIR/gate_f_igfx_recovery.o" \
-		    "$TESTDIR/gate_f_igfx_recovery.d"
+		    "$TESTDIR/gate_f_igfx_recovery.d" \
+		    "$TESTDIR/gate_f_igfx_modes" \
+		    "$TESTDIR/gate_f_igfx_modes.o" \
+		    "$TESTDIR/gate_f_igfx_modes.d"
 	fi
 	if [ -n "$IGFX_TMPDIR" ]; then
 		rm -rf "$IGFX_TMPDIR"
@@ -675,6 +678,7 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_provider" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
 	igfx_recovery_withdrawal

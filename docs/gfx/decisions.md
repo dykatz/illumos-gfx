@@ -406,7 +406,15 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `dspcntr=0x0`/`surf=0x0` matching) and no mismatch/failure; the harness
   checks restore-ok/failure counts rather than dmesg line slicing because the
   kernel log ring can wrap. Visual console/panel observation remains a
-  separate manual check and was not performed on the SSH-only host.
+  separate manual check and was not performed on the SSH-only host. P0.2 mode
+  discovery adds `GDI_IOC_DISPLAY_MODES` with a fixed-width
+  `gdi_display_mode_desc_t` (explicit timing fields, flags, reserved fields)
+  and an optional `gdo_get_modes` display-provider callback (display ops
+  version 2). The igfx provider parses EDID base-block progressive detailed
+  timings into a bounded per-connector list and rejects malformed/out-of-range
+  descriptors; standard/inferred timings and extension blocks are not
+  fabricated. Mode query is role-checked and validates provider output before
+  copyout; PLL/HDMI modesetting is not yet enabled.
 - An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):
   it validates `8086:5912`, maps BAR0/BAR2/BAR4 through DDI, exercises Gen9
   forcewake and status reads, and has a property-gated restricted blitter

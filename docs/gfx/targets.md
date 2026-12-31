@@ -10,7 +10,7 @@ hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
-| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion, dynamic GGTT allocation, provider-specific default memory-domain selection, restricted persistent per-VM PPGTT execution, provider reset/wedged-role handling and read-only VBT/OpRegion child enumeration verified; restricted display-provider registration/topology and restricted scanout/recovery programming hardware-validated; visual console observation, full GPUVM isolation and real modesetting pending |
+| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion, dynamic GGTT allocation, provider-specific default memory-domain selection, restricted persistent per-VM PPGTT execution, provider reset/wedged-role handling and read-only VBT/OpRegion child enumeration verified; restricted display-provider registration/topology and restricted scanout/recovery programming hardware-validated; EDID detailed-timing mode query implemented pending hardware validation; visual console observation, full GPUVM isolation and real modesetting pending |
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
 | `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED (no hardware) |
@@ -108,7 +108,11 @@ matching, with no mismatch/failure. Visual console/panel observation was not
 performed (SSH-only host) and is a manual check, not proven by SSH testing.
 The console is on the legacy VGA text path via `vgatext`; manual console
 recovery confirmation must be recorded before claiming display/console
-acceptance. The accelerator role is independent of display output selection.
+acceptance. EDID base-block detailed-timing parsing and the
+`GDI_IOC_DISPLAY_MODES` query/provider callback are implemented for P0.2 mode
+discovery, with `gate_f_igfx_modes` and synthetic negative checks added;
+hardware validation is pending, and PLL/HDMI modeset programming is not yet
+enabled. The accelerator role is independent of display output selection.
 
 ### Documentation sources and provenance
 

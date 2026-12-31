@@ -23,8 +23,9 @@ temporarily binds the Intel `igfx` driver with `bringup_selftest=1`,
 `bringup_provider=1` and `bringup_display=1` (VBT/OpRegion discovery,
 restricted display-provider topology and restricted HDMIB scanout commit
 path), runs `gate_f_igfx_provider`, `gate_f_igfx_job`,
-`gate_f_igfx_display`, `gate_f_igfx_scanout` and `gate_f_igfx_recovery` on
-the newly attached render/display nodes, removes the temporary PCI alias
+`gate_f_igfx_display`, `gate_f_igfx_modes`, `gate_f_igfx_scanout` and
+`gate_f_igfx_recovery` on the newly attached render/display nodes, removes
+the temporary PCI alias
 immediately after attach, and cleans up the `igfx` module, config, alias,
 `path_to_inst` entry and test binaries on exit. The recovery run also leaves
 a scanout active while the harness detaches and unloads `igfx`, then checks
@@ -64,15 +65,16 @@ make
 
 `gate_f_igfx_provider` and `gate_f_igfx_job` require an attached igfx device
 with `bringup_provider=1`; `gate_f_igfx_display`,
-`gate_f_igfx_scanout` and `gate_f_igfx_recovery` require `bringup_display=1`,
-and the scanout and recovery tests require an active HDMIB/DDI B/transcoder A
-path. They are run by `./run-tests.sh --igfx`, or
+`gate_f_igfx_modes`, `gate_f_igfx_scanout` and `gate_f_igfx_recovery` require
+`bringup_display=1`, and the scanout and recovery tests require an active
+HDMIB/DDI B/transcoder A path. They are run by `./run-tests.sh --igfx`, or
 individually by passing their render or display node explicitly:
 
 ```sh
 ./gate_f_igfx_provider /dev/gfx/render0
 ./gate_f_igfx_job /dev/gfx/render0
 ./gate_f_igfx_display /dev/gfx/display0
+./gate_f_igfx_modes /dev/gfx/display0
 ./gate_f_igfx_scanout /dev/gfx/display0
 ./gate_f_igfx_recovery /dev/gfx/display0
 ```
@@ -212,6 +214,17 @@ completion is ignored), concurrent job submission and reset from multiple
 processes (including a shared queue), concurrent VM bind/unbind and reset, and
 queue destruction racing with submission; it verifies all accepted work
 reaches a terminal state and accounting returns to baseline.
+
+### Gate F igfx EDID mode discovery
+
+`gate_f_igfx_modes` queries the display-provider mode list through
+`GDI_IOC_DISPLAY_MODES` for every connector, validates the explicit timing
+fields and flags, requires at least one connected connector to expose a
+preferred EDID detailed timing, and checks invalid-connector, malformed-header
+and wrong-node rejection. The igfx provider parses EDID base-block detailed
+timings (progressive digital-separate-sync descriptors) into a bounded mode
+list; standard/inferred timings and extension blocks are not synthesized.
+Mode discovery is the first P0.2 step; PLL/HDMI modesetting is still pending.
 
 ### Gate F igfx scanout recovery
 

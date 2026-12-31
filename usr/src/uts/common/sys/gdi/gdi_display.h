@@ -23,6 +23,7 @@
 #define	GDI_DISPLAY_MAX_CONNECTORS	4
 #define	GDI_DISPLAY_MAX_HEADS		4
 #define	GDI_DISPLAY_MAX_PLANES		4
+#define	GDI_DISPLAY_MAX_MODES		16U
 #define	GDI_DISPLAY_NAME_MAX		16
 #define	GDI_DISPLAY_MAX_DEPS		4
 #define	GDI_DISPLAY_MAX_COMMITS_PER_CLIENT	16U
@@ -44,6 +45,52 @@
 #define	GDI_FORMAT_XBGR8888	0x00000004U
 #define	GDI_FORMAT_MASK		\
 	(GDI_FORMAT_XRGB8888 | GDI_FORMAT_ARGB8888 | GDI_FORMAT_XBGR8888)
+
+/*
+ * Display mode descriptors reported by a provider for a connector.  Timing
+ * fields are explicit (not an opaque mode index) so userspace and the core
+ * can validate a commit against the provider's actual timing model.  The
+ * pixel clock is in kHz; refresh is the nominal progressive frame rate in Hz.
+ */
+#define	GDI_DISPLAY_MODES_VERSION	1
+#define	GDI_DISPLAY_MODE_FLAG_INTERLACED	0x00000001U
+#define	GDI_DISPLAY_MODE_FLAG_HSYNC_POSITIVE	0x00000002U
+#define	GDI_DISPLAY_MODE_FLAG_VSYNC_POSITIVE	0x00000004U
+#define	GDI_DISPLAY_MODE_FLAG_PREFERRED		0x00000008U
+#define	GDI_DISPLAY_MODE_FLAGS_MASK		\
+	(GDI_DISPLAY_MODE_FLAG_INTERLACED | \
+	GDI_DISPLAY_MODE_FLAG_HSYNC_POSITIVE | \
+	GDI_DISPLAY_MODE_FLAG_VSYNC_POSITIVE | \
+	GDI_DISPLAY_MODE_FLAG_PREFERRED)
+
+typedef struct gdi_display_mode_desc {
+	uint32_t gdmd_id;
+	uint32_t gdmd_connector_id;
+	uint32_t gdmd_flags;
+	uint32_t gdmd_width;
+	uint32_t gdmd_height;
+	uint32_t gdmd_refresh_hz;
+	uint32_t gdmd_pixel_clock_khz;
+	uint32_t gdmd_htotal;
+	uint32_t gdmd_hblank;
+	uint32_t gdmd_hsync_start;
+	uint32_t gdmd_hsync_end;
+	uint32_t gdmd_vtotal;
+	uint32_t gdmd_vblank;
+	uint32_t gdmd_vsync_start;
+	uint32_t gdmd_vsync_end;
+	uint32_t gdmd_reserved0;
+	uint32_t gdmd_reserved1;
+} gdi_display_mode_desc_t;
+
+typedef struct gdi_ioc_display_modes {
+	uint32_t gdm_size;
+	uint32_t gdm_version;
+	uint32_t gdm_connector_id;
+	uint32_t gdm_count;
+	uint32_t gdm_reserved0[4];
+	gdi_display_mode_desc_t gdm_modes[GDI_DISPLAY_MAX_MODES];
+} gdi_ioc_display_modes_t;
 
 typedef struct gdi_display_connector_desc {
 	uint32_t gdcd_id;
@@ -339,5 +386,7 @@ typedef struct gdi_ioc_display_event_read {
 	    gdi_ioc_display_lease_t)
 #define	GDI_IOC_DISPLAY_LEASE_DESTROY	_IOW('G', 0x5e, \
 	    gdi_ioc_display_lease_t)
+#define	GDI_IOC_DISPLAY_MODES		_IOWR('G', 0x5f, \
+	    gdi_ioc_display_modes_t)
 
 #endif /* _SYS_GDI_GDI_DISPLAY_H */

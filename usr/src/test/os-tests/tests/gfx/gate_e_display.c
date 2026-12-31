@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/types.h>
 #include <unistd.h>
 #include <libgfx.h>
@@ -234,6 +235,34 @@ main(int argc, char *argv[])
 	if (expect_errno(gdi_display_commit(r, &c), ENOTTY,
 	    "render commit") != 0)
 		goto out;
+	{
+		gdi_ioc_display_modes_t dm;
+
+		(void) memset(&dm, 0, sizeof (dm));
+		if (expect_errno(gdi_display_modes(r, 0, &dm), ENOTTY,
+		    "render modes") != 0)
+			goto out;
+		dm.gdm_size = sizeof (dm);
+		dm.gdm_version = GDI_DISPLAY_MODES_VERSION;
+		dm.gdm_connector_id = 0;
+		dm.gdm_reserved0[0] = 1;
+		if (expect_errno(ioctl(d, GDI_IOC_DISPLAY_MODES, &dm),
+		    EINVAL, "modes reserved") != 0)
+			goto out;
+		dm.gdm_reserved0[0] = 0;
+		dm.gdm_version = 0;
+		if (expect_errno(ioctl(d, GDI_IOC_DISPLAY_MODES, &dm),
+		    EINVAL, "modes version") != 0)
+			goto out;
+		dm.gdm_version = GDI_DISPLAY_MODES_VERSION;
+		dm.gdm_size = 0;
+		if (expect_errno(ioctl(d, GDI_IOC_DISPLAY_MODES, &dm),
+		    EINVAL, "modes size") != 0)
+			goto out;
+		if (expect_errno(gdi_display_modes(d, 1000, &dm), ENOENT,
+		    "modes invalid connector") != 0)
+			goto out;
+	}
 
 	/* Ownership acquisition, exclusion, handoff and release. */
 	if (gdi_display_owner_query(d, &owner) != 0 ||

@@ -15,7 +15,7 @@
 #include <sys/gdi/gdi_memory_provider.h>
 
 #define	GDI_DISPLAY_PROVIDER_VERSION	3
-#define	GDI_DISPLAY_OPS_VERSION		1
+#define	GDI_DISPLAY_OPS_VERSION		2
 
 #define	GDI_DISPLAY_COMPLETE_OK		0U
 #define	GDI_DISPLAY_COMPLETE_ERROR	1U
@@ -71,6 +71,13 @@ struct gdi_display_ops {
 	int (*gdo_disable_scanout)(void *priv);
 	int (*gdo_set_power)(void *priv, uint32_t on);
 	int (*gdo_reset)(void *priv);
+	/*
+	 * Optional connector mode query; invoked with the core lock held and
+	 * must not sleep, allocate blocking memory or call core entry points.
+	 */
+	int (*gdo_get_modes)(void *priv, uint32_t connector_id,
+	    gdi_display_mode_desc_t *modes, uint32_t max_modes,
+	    uint32_t *countp);
 };
 
 struct gdi_display_provider {
