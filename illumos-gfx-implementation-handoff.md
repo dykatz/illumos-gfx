@@ -577,8 +577,13 @@ disconnect logged `reason=nak` with 2025 PTEs restored, reconnect restored
 display + accelerator lifecycle coverage is implemented in
 `gate_f_igfx_combined` (cross-role BO use, concurrent scanout/jobs, both
 cross-role fence chains, independent resets, display owner close, accounting
-and live combined withdrawal); hardware validation is pending explicit runtime
-approval. HDMI audio is explicitly outside the restricted display-only path
+and live combined withdrawal). An approved `./run-tests.sh --igfx` run passed
+(`rc=0`) with `gate-f-igfx-combined: ok scanout jobs fences reset close` in the
+full and repeated full cycles and `gate-f-igfx-combined: ok withdrawal` during
+live combined unload; 43 display restores succeeded with zero
+failures/mismatches and two accelerator resets succeeded (`faults=0`). The
+first attempt exposed a test provider-name expectation bug fixed in
+`7a7a2fd`. HDMI audio is explicitly outside the restricted display-only path
 (no HDA integration); visual console/panel observation remains a manual check.
 P0.3 display-lifecycle hardening is hardware-validated: an approved
 `./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only

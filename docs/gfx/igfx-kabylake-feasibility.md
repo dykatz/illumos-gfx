@@ -835,11 +835,16 @@ accelerator lifecycle validation is implemented in `gate_f_igfx_combined`:
 cross-role BO consumption, concurrent scanout/jobs, both cross-role fence
 chains, independent role resets, display owner close with pending render work,
 accounting cleanup, repeated full attach/lifecycle cycles and live combined
-withdrawal; hardware validation is pending explicit runtime approval. HDMI
-audio is explicitly outside this restricted display-only path because no HDA
-audio stack is integrated; visual console/panel observation remains a manual
-open item (the modeset test accepts a hold-seconds argument for local
-observation).
+withdrawal. An approved `./run-tests.sh --igfx` run passed (`rc=0`):
+`gate-f-igfx-combined: ok scanout jobs fences reset close` passed in the full
+and repeated full cycles, `gate-f-igfx-combined: ok withdrawal` passed during
+live combined unload, 43 display restores succeeded with zero
+failures/mismatches, and two accelerator resets succeeded (`faults=0`). The
+first attempt exposed a test provider-name expectation bug fixed in
+`7a7a2fd`. HDMI audio is explicitly outside this restricted display-only path
+because no HDA audio stack is integrated; visual console/panel observation
+remains a manual open item (the modeset test accepts a hold-seconds argument
+for local observation).
 
 P0.3 display lifecycle hardening is implemented and hardware-validated:
 `run-tests.sh --igfx` runs a second display-only attach (`bringup_display=1`

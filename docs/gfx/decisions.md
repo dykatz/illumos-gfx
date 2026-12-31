@@ -455,9 +455,14 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   scanout-release -> accelerator-job fence chains, display reset with pending
   accelerator work, accelerator reset preserving active scanout, display
   owner close releasing scanout to a pending render job, BO accounting
-  baseline, and live unload of both roles in `--withdraw` mode); hardware
-  validation is pending explicit runtime approval. HDMI audio is
-  explicitly unsupported in this restricted display-only path (no HDA
+  baseline, and live unload of both roles in `--withdraw` mode). An approved
+  `./run-tests.sh --igfx` run passed (`rc=0`) with
+  `gate-f-igfx-combined: ok scanout jobs fences reset close` in the full and
+  repeated full cycles and `gate-f-igfx-combined: ok withdrawal` during live
+  combined unload; the run logged 43 successful display restores with zero
+  failures/mismatches and two successful accelerator resets. The first attempt
+  exposed a test provider-name expectation bug fixed in `7a7a2fd`. HDMI audio
+  is explicitly unsupported in this restricted display-only path (no HDA
   integration), and visual console/panel observation remains a manual check.
   An approved
   `./run-tests.sh --igfx` run passed (`rc=0`) with
