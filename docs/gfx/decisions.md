@@ -432,12 +432,15 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   (`rc=0`) with the same modeset transitions and restore counts. Hotplug
   polling (`bringup_hotplug=1`) and core
   `gdi_display_provider_connector_changed()`/`GDI_DISPLAY_EVENT_CONNECTOR_CHANGED`
-  notifications are implemented pending hardware validation; disconnecting an
-  active connector quiesces scanout and releases core scanout/fence references
-  only after provider restore succeeds. `gate_f_igfx_hotplug` covers topology,
-  event framing and an operator `--wait` disconnect/reconnect mode. HDMI audio
-  is explicitly unsupported in this restricted display-only path (no HDA
-  integration), and visual console/panel observation remains a manual check. An approved
+  notifications are hardware-validated for the non-disruptive path: an
+  approved `./run-tests.sh --igfx` run passed (`rc=0`) with
+  `gate-f-igfx-hotplug: ok connectors=4 connected=1 modes=2` in both the full
+  and display-only cycles. Disconnecting an active connector quiesces scanout
+  and releases core scanout/fence references only after provider restore
+  succeeds; `gate_f_igfx_hotplug --wait` remains the manual operator
+  disconnect/reconnect check. HDMI audio is explicitly unsupported in this
+  restricted display-only path (no HDA integration), and visual console/panel
+  observation remains a manual check. An approved
   `./run-tests.sh --igfx` run passed (`rc=0`) with
   `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB
   EDID detailed timings are 1920x1080@60 (148.5 MHz, htotal 2200, vtotal

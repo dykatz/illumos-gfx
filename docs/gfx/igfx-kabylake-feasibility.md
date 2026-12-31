@@ -815,14 +815,18 @@ restore delta failed because the kernel ring wrapped between snapshots; the
 harness now compares the latest restore counters. A second approved run also
 passed (`rc=0`) with the same preferred/alternate transitions and 17
 successful restores per cycle. Hotplug polling and core connector-status
-notifications are implemented pending hardware validation: `bringup_hotplug=1`
-polls the selected connector's EDID, emits `GDI_DISPLAY_EVENT_CONNECTOR_CHANGED`
-with topology-generation updates, and quiesces/release-fences an active scanout
-on disconnect; `gate_f_igfx_hotplug` covers topology/event framing and has a
-`--wait` operator disconnect/reconnect mode. HDMI audio is explicitly outside
-this restricted display-only path because no HDA audio stack is integrated;
-visual console/panel observation remains a manual open item (the modeset test
-now accepts a hold-seconds argument for local observation).
+notifications are implemented and hardware-validated for the non-disruptive
+path: an approved `./run-tests.sh --igfx` run passed (`rc=0`) with
+`gate-f-igfx-hotplug: ok connectors=4 connected=1 modes=2` in both the full
+and display-only cycles, and all existing modeset/scanout/recovery tests still
+passed with 17 restores per cycle. `bringup_hotplug=1` polls the selected
+connector's EDID, emits `GDI_DISPLAY_EVENT_CONNECTOR_CHANGED` with
+topology-generation updates, and quiesces/release-fences an active scanout on
+disconnect; `gate_f_igfx_hotplug --wait` remains the manual operator
+disconnect/reconnect check. HDMI audio is explicitly outside this restricted
+display-only path because no HDA audio stack is integrated; visual
+console/panel observation remains a manual open item (the modeset test accepts
+a hold-seconds argument for local observation).
 
 P0.3 display lifecycle hardening is implemented and hardware-validated:
 `run-tests.sh --igfx` runs a second display-only attach (`bringup_display=1`
