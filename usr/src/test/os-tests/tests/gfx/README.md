@@ -24,7 +24,8 @@ temporarily binds the Intel `igfx` driver with `bringup_selftest=1`,
 restricted display-provider topology and restricted HDMIB scanout commit
 path), runs `gate_f_igfx_provider`, `gate_f_igfx_job`,
 `gate_f_igfx_display`, `gate_f_igfx_modes`, `gate_f_igfx_modeset`,
-`gate_f_igfx_hotplug`, `gate_f_igfx_scanout` and `gate_f_igfx_recovery` on the
+`gate_f_igfx_hotplug`, `gate_f_igfx_scanout`, `gate_f_igfx_recovery` and
+`gate_f_igfx_combined` on the
 newly attached render/display nodes, removes
 the temporary PCI alias
 immediately after attach, and cleans up the `igfx` module, config, alias,
@@ -33,9 +34,11 @@ immediately after attach, and cleans up the `igfx` module, config, alias,
 disconnect/reconnect test instead of the synthetic/non-disruptive suite. The recovery run also leaves
 a scanout active while the harness detaches and unloads `igfx`, then checks
 the kernel restore log for a successful display-state restore. `--igfx` then
-runs a second display-only attach (`bringup_display=1` only, plus
-`bringup_hotplug=1`) with the display, mode, modeset, hotplug, scanout and
-recovery tests and verifies no render node is published.
+repeats a full combined attach/lifecycle cycle and unloads igfx while active
+scanout and a pending accelerator job are held, then runs a display-only
+attach (`bringup_display=1` only, plus `bringup_hotplug=1`) with the display,
+mode, modeset, hotplug, scanout and recovery tests and verifies no render node
+is published.
 It requires root or `pfexec` authority and loads kernel modules/runs hardware
 tests:
 
@@ -76,10 +79,11 @@ make
 `gate_f_igfx_provider` and `gate_f_igfx_job` require an attached igfx device
 with `bringup_provider=1`; `gate_f_igfx_display`,
 `gate_f_igfx_modes`, `gate_f_igfx_modeset`, `gate_f_igfx_hotplug`,
-`gate_f_igfx_scanout` and `gate_f_igfx_recovery` require
-`bringup_display=1`, and the modeset, hotplug, scanout and recovery tests
-require an active HDMIB/DDI B/transcoder A path. Hotplug polling additionally
-requires `bringup_hotplug=1` (enabled by `run-tests.sh --igfx`). They are run by `./run-tests.sh --igfx`, or
+`gate_f_igfx_scanout`, `gate_f_igfx_recovery` and `gate_f_igfx_combined`
+require `bringup_display=1` (combined also requires `bringup_provider=1`), and
+the modeset, hotplug, scanout, recovery and combined tests require an active
+HDMIB/DDI B/transcoder A path. Hotplug polling additionally requires
+`bringup_hotplug=1` (enabled by `run-tests.sh --igfx`). They are run by `./run-tests.sh --igfx`, or
 individually by passing their render or display node explicitly:
 
 ```sh
@@ -91,6 +95,7 @@ individually by passing their render or display node explicitly:
 ./gate_f_igfx_hotplug /dev/gfx/display0
 ./gate_f_igfx_scanout /dev/gfx/display0
 ./gate_f_igfx_recovery /dev/gfx/display0
+./gate_f_igfx_combined /dev/gfx/display0 /dev/gfx/render0
 ```
 
 The modeset test selects two explicit EDID modes through `gdps_mode_id`,
@@ -268,6 +273,23 @@ scanout pinned and returns `EIO` for disable/reset/power-off. The controlled
 `TEST_FAIL` injection is a rollback-path test hook, not hardware fault
 evidence. Visual console and panel output remain a manual observation and are
 not proven by SSH-only testing.
+
+### Gate F igfx combined display + accelerator lifecycle
+
+`gate_f_igfx_combined` exercises the combined igfx provider through separate
+display and render opens. It verifies role identity and wrong-node rejection,
+creates a render-owned BO used for display scanout and a display-owned BO used
+for an accelerator job, runs concurrent scanout and GPU work, chains a render
+completion fence into a display commit dependency, chains a scanout release
+fence into an accelerator job dependency, resets display with a pending
+accelerator job, resets the accelerator with active scanout preserved
+(including a failed reset that leaves both roles intact), closes the display
+owner while active scanout and a pending render job are held so release-fence
+signaling lets renderer-owned storage complete the job, and checks final BO
+accounting returns to baseline. `--withdraw <ready-file>` holds active scanout
+and a pending job while the harness unloads igfx and verifies release-fence
+signaling and `EIO` job terminalization. It requires hardware with
+`bringup_provider=1` and `bringup_display=1`.
 
 ### Gate D jobs and reset
 

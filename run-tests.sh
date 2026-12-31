@@ -183,7 +183,10 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_modeset.d" \
 		    "$TESTDIR/gate_f_igfx_hotplug" \
 		    "$TESTDIR/gate_f_igfx_hotplug.o" \
-		    "$TESTDIR/gate_f_igfx_hotplug.d"
+		    "$TESTDIR/gate_f_igfx_hotplug.d" \
+		    "$TESTDIR/gate_f_igfx_combined" \
+		    "$TESTDIR/gate_f_igfx_combined.o" \
+		    "$TESTDIR/gate_f_igfx_combined.d"
 	fi
 	if [ -n "$IGFX_TMPDIR" ]; then
 		rm -rf "$IGFX_TMPDIR"
@@ -725,6 +728,83 @@ igfx_recovery_withdrawal()
 	return 0
 }
 
+igfx_combined_withdrawal()
+{
+	ready="$IGFX_TMPDIR/combined.ready"
+	pid=
+	ok_before=0
+	ok_after=0
+	fail_before=0
+	fail_after=0
+	i=0
+
+	rm -f "$ready"
+	ok_before=$(dmesg 2>/dev/null | awk '
+	    /igfx: display restore ok/ {
+	        c = $0
+	        sub(/.*display restore ok count=/, "", c)
+	        split(c, a, " ")
+	        last = a[1]
+	    }
+	    END { print last + 0 }')
+	fail_before=$(dmesg 2>/dev/null | awk '
+	    /igfx: display restore failed/ ||
+	    /igfx: display restore mismatch/ { n++ }
+	    END { print n + 0 }')
+	"$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
+	    "$IGFX_RENDER_NODE" --withdraw "$ready" &
+	pid=$!
+	i=1
+	while [ ! -e "$ready" ] && [ "$i" -le 10 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	if [ ! -e "$ready" ]; then
+		print -u2 "igfx combined withdrawal did not become ready."
+		kill "$pid" 2>/dev/null || true
+		wait "$pid" 2>/dev/null || true
+		return 1
+	fi
+	$PRIV "$IGFX_TMPDIR/devctl" offline "$IGFX_DEV_PATH" \
+	    >/dev/null 2>&1 || true
+	id=$(/usr/sbin/modinfo 2>/dev/null |
+	    awk '$6 == "igfx" {print $1; exit}')
+	if [ -n "$id" ]; then
+		$PRIV /usr/sbin/modunload -i "$id" >/dev/null 2>&1 || {
+			print -u2 "Could not unload igfx during combined test."
+			kill "$pid" 2>/dev/null || true
+			wait "$pid" 2>/dev/null || true
+			return 1
+		}
+	fi
+	if ! wait "$pid"; then
+		print -u2 "igfx combined withdrawal test failed."
+		return 1
+	fi
+	ok_after=$(dmesg 2>/dev/null | awk '
+	    /igfx: display restore ok/ {
+	        c = $0
+	        sub(/.*display restore ok count=/, "", c)
+	        split(c, a, " ")
+	        last = a[1]
+	    }
+	    END { print last + 0 }')
+	fail_after=$(dmesg 2>/dev/null | awk '
+	    /igfx: display restore failed/ ||
+	    /igfx: display restore mismatch/ { n++ }
+	    END { print n + 0 }')
+	if [ "$fail_after" -gt "$fail_before" ]; then
+		print -u2 "igfx display restore failure logged during combined withdrawal."
+		return 1
+	fi
+	if [ "$ok_after" -eq 0 ] || \
+	    ([ "$ok_before" -ne 0 ] && [ "$ok_after" -le "$ok_before" ]); then
+		print -u2 "igfx display restore success not logged during combined withdrawal."
+		return 1
+	fi
+	return 0
+}
+
 run_igfx_tests()
 {
 	igfx_setup
@@ -736,7 +816,21 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
+	    "$IGFX_RENDER_NODE"
 	igfx_recovery_withdrawal
+	igfx_cleanup
+
+	#
+	# Repeat the combined attach/lifecycle in a second full cycle and unload
+	# igfx while active scanout and a pending accelerator job are held.
+	#
+	IGFX_RENDER_NODE=
+	IGFX_DISPLAY_NODE=
+	igfx_setup
+	"$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
+	    "$IGFX_RENDER_NODE"
+	igfx_combined_withdrawal
 	igfx_cleanup
 
 	#

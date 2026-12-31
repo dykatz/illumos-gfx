@@ -94,9 +94,9 @@ hardware-validated (`gate_f_igfx_scanout: ok mode=1920x1080`; commit,
 replacement/disable/reset release fences and owner scanout state passed).
 This is restricted scanout programming evidence without visual output
 verification; real DPLL/DDI/pipe modesetting is hardware-validated; hotplug
-polling/notifications are implemented pending hardware validation, HDMI audio
-is unsupported in the restricted path and console recovery remains a manual
-check.
+polling/notifications are hardware-validated (including physical
+disconnect/reconnect), HDMI audio is unsupported in the restricted path and
+console recovery remains a manual check.
 After the `gdi` rename and test-only `vgfx*` changes, an approved
 `./run-tests.sh --igfx` revalidation passed (`rc=0`) with synthetic tests,
 `gate-f-igfx-display` and `gate-f-igfx-scanout` passing and no `vgfx*`/`igfx`
@@ -123,9 +123,11 @@ preferred and alternate EDID modes; hotplug polling/status notifications and
 (`gate-f-igfx-hotplug: ok connectors=4 connected=1 modes=2` in both cycles);
 the operator physical disconnect/reconnect path is hardware-validated with
 `gate_f_igfx_hotplug --wait`/`run-tests.sh --igfx-hotplug-wait`
-(`gate-f-igfx-hotplug: ok disconnect reconnect scanout modes=2`); visual
-console observation remains a manual check, and HDMI audio is explicitly
-unsupported in this restricted display-only path. P0.3 display-lifecycle
+(`gate-f-igfx-hotplug: ok disconnect reconnect scanout modes=2`); combined
+display + accelerator lifecycle coverage is implemented in
+`gate_f_igfx_combined` pending explicit hardware validation; visual console
+observation remains a manual check, and HDMI audio is explicitly unsupported
+in this restricted display-only path. P0.3 display-lifecycle
 hardening is hardware-validated: a display-only attach cycle without
 accelerator setup (no render node or accelerator setup in dmesg), repeated
 enable/disable recovery cycles, controlled replacement-failure rollback

@@ -448,7 +448,15 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   (`gate-f-igfx-hotplug: ok disconnect reconnect scanout modes=2`): HDMIB
   disconnect logged `reason=nak` with 2025 PTEs restored, reconnect logged
   `modes=2`, and a fresh 1920x1080 scanout commit/restore passed; the first
-  attempt exposed a test mode-snapshot bug fixed in `4d6108c`. HDMI audio is
+  attempt exposed a test mode-snapshot bug fixed in `4d6108c`. Combined
+  display + accelerator lifecycle coverage is implemented in
+  `gate_f_igfx_combined` (cross-role BO consumption in both directions,
+  concurrent scanout/jobs, render-completion -> display-commit and
+  scanout-release -> accelerator-job fence chains, display reset with pending
+  accelerator work, accelerator reset preserving active scanout, display
+  owner close releasing scanout to a pending render job, BO accounting
+  baseline, and live unload of both roles in `--withdraw` mode); hardware
+  validation is pending explicit runtime approval. HDMI audio is
   explicitly unsupported in this restricted display-only path (no HDA
   integration), and visual console/panel observation remains a manual check.
   An approved

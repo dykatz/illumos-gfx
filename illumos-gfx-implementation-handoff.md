@@ -573,9 +573,14 @@ rejection followed by reconnect event/restored modes/fresh scanout commit.
 Physical hardware validation passed
 (`gate-f-igfx-hotplug: ok disconnect reconnect scanout modes=2`): HDMIB
 disconnect logged `reason=nak` with 2025 PTEs restored, reconnect restored
-`modes=2`, and a fresh 1920x1080 scanout commit/restore passed. HDMI audio is
-explicitly outside the restricted display-only path (no HDA integration);
-visual console/panel observation remains a manual check. P0.3 display-lifecycle hardening is hardware-validated: an approved
+`modes=2`, and a fresh 1920x1080 scanout commit/restore passed. Combined
+display + accelerator lifecycle coverage is implemented in
+`gate_f_igfx_combined` (cross-role BO use, concurrent scanout/jobs, both
+cross-role fence chains, independent resets, display owner close, accounting
+and live combined withdrawal); hardware validation is pending explicit runtime
+approval. HDMI audio is explicitly outside the restricted display-only path
+(no HDA integration); visual console/panel observation remains a manual check.
+P0.3 display-lifecycle hardening is hardware-validated: an approved
 `./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only
 cycles, with no render node or accelerator setup in display-only mode,
 repeated enable/disable cycles, controlled replacement-failure rollback

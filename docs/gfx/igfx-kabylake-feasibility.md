@@ -830,11 +830,16 @@ then reconnect event, restored modes and fresh scanout commit. Physical
 unplug/reconnect hardware validation passed
 (`gate-f-igfx-hotplug: ok disconnect reconnect scanout modes=2`): disconnect
 logged `reason=nak` with 2025 PTEs restored, reconnect restored `modes=2`,
-and a fresh 1920x1080 scanout commit/restore passed. HDMI audio is explicitly
-outside this restricted
-display-only path because no HDA audio stack is integrated; visual
-console/panel observation remains a manual open item (the modeset test accepts
-a hold-seconds argument for local observation).
+and a fresh 1920x1080 scanout commit/restore passed. Combined display +
+accelerator lifecycle validation is implemented in `gate_f_igfx_combined`:
+cross-role BO consumption, concurrent scanout/jobs, both cross-role fence
+chains, independent role resets, display owner close with pending render work,
+accounting cleanup, repeated full attach/lifecycle cycles and live combined
+withdrawal; hardware validation is pending explicit runtime approval. HDMI
+audio is explicitly outside this restricted display-only path because no HDA
+audio stack is integrated; visual console/panel observation remains a manual
+open item (the modeset test accepts a hold-seconds argument for local
+observation).
 
 P0.3 display lifecycle hardening is implemented and hardware-validated:
 `run-tests.sh --igfx` runs a second display-only attach (`bringup_display=1`
