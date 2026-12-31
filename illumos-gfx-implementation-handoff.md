@@ -354,11 +354,12 @@ This synthetic split-provider gate is mandatory before stabilizing discovery, sh
 ### Gate F — Physical and virtual target evidence
 
 Preliminary target-selection status: the Intel `igfx` target is selected
-(`8086:5912`, Kaby Lake HD Graphics 630) and its feasibility/bring-up plan is
-recorded in `docs/gfx/igfx-kabylake-feasibility.md`; no hardware runtime or
-display validation has been performed yet. NVIDIA, VirtualBox and ARM remain
-blocked on hardware/configuration selection. The full Gate F pass criteria
-below still apply.
+(`8086:5912`, Kaby Lake HD Graphics 630), its feasibility/bring-up plan is
+recorded in `docs/gfx/igfx-kabylake-feasibility.md`, and a compile-only `igfx`
+probe skeleton is built and statically validated; it has not been loaded and no
+hardware runtime or display validation has been performed yet. NVIDIA,
+VirtualBox and ARM remain blocked on hardware/configuration selection. The
+full Gate F pass criteria below still apply.
 
 Run the common conformance suite and target-specific tests in Section 9. Implement only the exact allowlisted devices. Retain hardware quirks behind providers, and revise common contracts when more than one provider demonstrates a genuine missing abstraction. Report display-controller and accelerator evidence separately for each target; a display-only milestone may pass independently of accelerator bring-up.
 

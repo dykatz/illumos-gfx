@@ -11,6 +11,7 @@ dir path=usr/include/sys/gfx
 dir path=usr/lib
 dir path=usr/share/man/man1
 file path=kernel/drv/$(ARCH64)/gfx
+file path=kernel/drv/$(ARCH64)/igfx
 file path=kernel/drv/$(ARCH64)/vgfx
 file path=kernel/drv/$(ARCH64)/vgfxa
 file path=kernel/drv/$(ARCH64)/vgfxd
@@ -34,6 +35,7 @@ file path=usr/include/sys/gfx/gfx_sync.h
 file path=usr/lib/$(ARCH64)/libgfx.so.1
 file path=usr/lib/libgfx.so.1
 file path=usr/share/man/man1/gfxinfo.1
+driver name=igfx perms="* 0644 root sys" alias=pci8086,5912
 license usr/src/pkg/license_files/lic_CDDL license=CDDL
 link path=usr/lib/$(ARCH64)/libgfx.so target=libgfx.so.1
 link path=usr/lib/libgfx.so target=libgfx.so.1

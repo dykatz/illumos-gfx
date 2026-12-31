@@ -1,10 +1,10 @@
 # Intel `igfx` Kaby Lake (HD Graphics 630, `8086:5912`) feasibility and bring-up plan
 
 Status: **preliminary Gate F planning**. Target identity was validated by
-read-only host inspection (`docs/gfx/targets.md`). No `igfx` kernel module has
-been loaded, no GPU command has executed, and no display mode has been
-programmed. Hardware runtime results are pending explicit approval and a
-recovery plan.
+read-only host inspection (`docs/gfx/targets.md`). A compile-only `igfx` probe
+driver skeleton is now built and statically validated; it has **not** been
+loaded. No GPU command has executed and no display mode has been programmed.
+Hardware runtime results are pending explicit approval and a recovery plan.
 
 ## Scope and target
 
@@ -86,10 +86,15 @@ separate milestone and is currently blocked on recording the exact output path.
 
 1. **Target profile and feasibility (this document):** select exact PCI ID,
    record host/firmware/provenance, identify blockers. No runtime claim.
-2. **Probe/attach skeleton:** add `igfx` build integration, PCI ID allowlist
-   `8086:5912`, DDI BAR/interrupt resource acquisition and safe detach. Test
-   only after approval with a console recovery path; do not reprogram display
-   or publish roles yet.
+2. **Probe/attach skeleton (implemented, compile-only):** `igfx` build
+   integration, PCI ID allowlist `8086:5912`, PCI config identity validation,
+   DDI BAR sizing/mapping for BAR0/BAR2/BAR4 (bounded probe windows) and
+   rollback-safe detach are implemented in
+   `usr/src/uts/common/io/igfx/igfx.c` with build/package integration. It
+   publishes no nodes, registers no roles, does not request interrupts yet and
+   does not write hardware registers. The module builds cleanly; it has not
+   been loaded or runtime-tested. Loading still requires approval and a
+   console recovery path.
 3. **Restricted accelerator execution (`I01`):** implement forcewake, GGTT
    mapping of a core system-memory BO, engine ring/command submission,
    interrupt/fence completion and CPU readback of a deterministic GPU result.
@@ -111,7 +116,11 @@ separate milestone and is currently blocked on recording the exact output path.
 
 - **Hardware runtime approval:** loading any kernel module and running hardware
   tests requires explicit approval; `vgatext` console contention makes the
-  first load/recovery procedure especially important.
+  first load/recovery procedure especially important. The current `igfx`
+  probe skeleton is compile-only and has no runtime evidence.
+- **Probe module scope:** the probe maps bounded windows of BAR0/BAR2/BAR4 and
+  validates the exact vendor/device ID plus BAR sizes; interrupt allocation,
+  MMIO register access and role publication remain for later stages.
 - **Display output path:** VBT/DDI enumeration and connected connector are not
   yet recorded, so display bring-up is BLOCKED until that is resolved.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are

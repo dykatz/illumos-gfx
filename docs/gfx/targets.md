@@ -7,7 +7,7 @@ targets remain BLOCKED on unavailable hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
-| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; hardware validation pending |
+| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; compile-only probe skeleton built; hardware validation pending |
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
 | `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED (no hardware) |
@@ -102,6 +102,12 @@ git -C ../gfx-drm rev-parse HEAD
 grep -n '0x5912' ../gfx-drm/usr/src/uts/intel/io/i915/i915_drv.c
 ```
 
-Hardware execution test commands will be recorded with the Gate F test
-implementation; the existing synthetic suite is `./run-tests.sh` and is not
-hardware evidence.
+Build validation for the current probe skeleton uses the normal kernel build:
+
+```sh
+cd usr/src/uts ; make install
+```
+
+This builds `kernel/drv/amd64/igfx` without loading it. Hardware execution test
+commands will be recorded with the Gate F test implementation; the existing
+synthetic suite is `./run-tests.sh` and is not hardware evidence.

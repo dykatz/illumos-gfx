@@ -337,6 +337,11 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - The display role is BLOCKED on recording the physical output path/VBT
   enumeration. The current console is `vgatext` on the legacy VGA path; a
   console recovery procedure is required before hardware modesetting tests.
+- A compile-only `igfx` probe skeleton is built (`usr/src/uts/common/io/igfx`):
+  it validates `8086:5912`, maps bounded BAR0/BAR2/BAR4 windows through DDI and
+  rolls back cleanly on detach/failure, but publishes no nodes, registers no
+  roles, requests no interrupts and performs no hardware writes. It has not
+  been loaded or runtime-validated.
 - The local `../gfx-drm` `i915` tree (commit `1948268`) supports only up to
   generation 7 and lacks `0x5912`; it is not a base for `igfx` and Linux DRM
   remains semantic reference only.
