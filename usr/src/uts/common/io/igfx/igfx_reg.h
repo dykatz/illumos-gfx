@@ -92,6 +92,7 @@
 #define	IGFX_RING_INSTDONE(base)	((base) + 0x6c)
 #define	IGFX_RING_IPEIR(base)		((base) + 0x64)
 #define	IGFX_RING_IPEHR(base)		((base) + 0x68)
+#define	IGFX_RING_ESR_ERROR_MASK	0x0000ffffU
 
 /*
  * Gen8+ GT interrupt controller registers and the BCS user-interrupt bit

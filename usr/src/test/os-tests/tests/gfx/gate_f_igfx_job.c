@@ -13,7 +13,8 @@
  * fence, and verify the GPU-written result by CPU readback.  Also verifies
  * that missing-BO and oversized-BO jobs fail closed, and exercises persistent
  * per-VM PPGTT mappings (multiple mappings, replace, unbind/reuse, read-only
- * rejection and unmap while a job is pending).
+ * rejection, unmap while a job is pending, and role-scoped reset failure,
+ * wedged-role rejection and reset recovery.
  *
  * Requires the igfx driver attached with bringup_provider=1.  This is
  * restricted hardware-execution evidence, not unprivileged submission or
@@ -215,6 +216,105 @@ out_job:
 out:
 	if (dep != 0)
 		(void) gfx_sync_destroy(fd, dep);
+	return (rc);
+}
+
+static int run_rejected_job(int, uint32_t, uint64_t);
+
+static int
+run_reset_test(int fd, uint32_t bo_handle, volatile uint32_t *words)
+{
+	gfx_ioc_delegation_t dlg;
+	gfx_ioc_sync_create_t sc;
+	gfx_ioc_job_submit_t pj;
+	gfx_ioc_job_query_t jq;
+	uint32_t dep = 0;
+	int rc = -1;
+
+	(void) memset(&dlg, 0, sizeof (dlg));
+	(void) memset(&sc, 0, sizeof (sc));
+	(void) memset(&pj, 0, sizeof (pj));
+
+	if (gfx_accel_reset(fd, GFX_RESET_FLAG_NONE) != -1 ||
+	    errno != EACCES) {
+		(void) fprintf(stderr,
+		    "reset without delegation did not fail EACCES\n");
+		return (-1);
+	}
+	if (expect_ok(gfx_accel_delegation_create(fd,
+	    GFX_DELEGATION_CAP_RESET, &dlg), "reset delegation") != 0)
+		return (-1);
+	if (expect_ok(gfx_sync_create(fd, GFX_SYNC_KIND_BINARY, 0, 0, 0,
+	    &sc), "create reset dependency") != 0)
+		goto out;
+	dep = sc.gsc_handle;
+	pj.gjs_bo_handle = bo_handle;
+	pj.gjs_token = 20;
+	pj.gjs_dep_count = 1;
+	pj.gjs_dep_handles[0] = dep;
+	if (expect_ok(gfx_job_submit(fd, &pj), "pending reset job") != 0)
+		goto out;
+	if (pj.gjs_state != GFX_JOB_STATE_PENDING) {
+		(void) fprintf(stderr, "reset pending job state %u\n",
+		    pj.gjs_state);
+		goto out_job;
+	}
+	if (gfx_accel_reset(fd, GFX_RESET_FLAG_TEST_FAIL) != -1 ||
+	    errno != EIO) {
+		(void) fprintf(stderr,
+		    "simulated failed reset did not fail EIO\n");
+		goto out_job;
+	}
+	if (expect_ok(gfx_job_query(fd, pj.gjs_job_handle, &jq),
+	    "query pending job after failed reset") != 0 ||
+	    jq.gjq_state != GFX_JOB_STATE_PENDING) {
+		(void) fprintf(stderr,
+		    "failed reset did not preserve pending job\n");
+		goto out_job;
+	}
+	if (run_rejected_job(fd, bo_handle, 21) != 0) {
+		(void) fprintf(stderr,
+		    "wedged provider accepted a new job\n");
+		goto out_job;
+	}
+	if (expect_ok(gfx_accel_reset(fd, GFX_RESET_FLAG_NONE),
+	    "reset recovery") != 0)
+		goto out_job;
+	if (gfx_sync_wait_one(fd, pj.gjs_fence_handle, 0,
+	    IGFX_TEST_TIMEOUT_NS) != -1 || errno != EIO) {
+		(void) fprintf(stderr,
+		    "successful reset did not terminalize job\n");
+		goto out_job;
+	}
+	if (expect_ok(gfx_job_query(fd, pj.gjs_job_handle, &jq),
+	    "query reset job") != 0 ||
+	    jq.gjq_state != GFX_JOB_STATE_ERROR) {
+		(void) fprintf(stderr,
+		    "reset job state %u, expected ERROR\n", jq.gjq_state);
+		goto out_job;
+	}
+	words[0] = 0x0f1e2d3cU;
+	words[1] = 0;
+	__sync_synchronize();
+	if (run_job(fd, bo_handle, 22) != 0)
+		goto out_job;
+	if (words[1] != 0x0f1e2d3cU) {
+		(void) fprintf(stderr,
+		    "post-reset readback 0x%x, expected 0x0f1e2d3c\n",
+		    words[1]);
+		goto out_job;
+	}
+	rc = 0;
+out_job:
+	if (pj.gjs_job_handle != 0)
+		(void) gfx_job_destroy(fd, pj.gjs_job_handle);
+	if (pj.gjs_fence_handle != 0)
+		(void) gfx_sync_destroy(fd, pj.gjs_fence_handle);
+out:
+	if (dep != 0)
+		(void) gfx_sync_destroy(fd, dep);
+	if (dlg.gdlg_handle != 0)
+		(void) gfx_accel_delegation_destroy(fd, dlg.gdlg_handle);
 	return (rc);
 }
 
@@ -526,6 +626,11 @@ main(int argc, char *argv[])
 		goto out;
 	(void) gfx_bo_destroy(render, big.gbc_handle);
 	big.gbc_handle = 0;
+
+	/* Role-scoped reset failure, wedged rejection and recovery. */
+	if (run_reset_test(render, bo.gbc_handle,
+	    (volatile uint32_t *)map) != 0)
+		goto out;
 
 	rc = EXIT_SUCCESS;
 out:

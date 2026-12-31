@@ -4617,8 +4617,18 @@ gfx_ioc_accel_reset(dev_t dev, intptr_t arg, int mode)
 	/*
 	 * A failed reset must not report quiescence: jobs and their storage
 	 * stay active so userspace cannot mistake failure for reclamation.
+	 * Providers with a reset callback own hardware quiescence and must
+	 * return nonzero without claiming success when reset fails.
 	 */
-	if ((ent.gar_flags & GFX_RESET_FLAG_TEST_FAIL) != 0) {
+	if (op->go_provider->gpi_has_ops &&
+	    op->go_provider->gpi_ops.gao_reset != NULL) {
+		error = op->go_provider->gpi_ops.gao_reset(
+		    op->go_provider->gpi_priv, ent.gar_flags);
+		if (error != 0) {
+			mutex_exit(&gfx_lock);
+			return (error);
+		}
+	} else if ((ent.gar_flags & GFX_RESET_FLAG_TEST_FAIL) != 0) {
 		mutex_exit(&gfx_lock);
 		return (EIO);
 	}

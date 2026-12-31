@@ -16,7 +16,7 @@
 #define	GFX_ACCEL_PROVIDER_VERSION	4
 #define	GFX_ACCEL_MAX_ENGINES		4
 #define	GFX_ENGINE_DESC_VERSION		1
-#define	GFX_ACCEL_OPS_VERSION		3
+#define	GFX_ACCEL_OPS_VERSION		4
 
 #define	GFX_ACCEL_COMPLETE_OK		0U
 #define	GFX_ACCEL_COMPLETE_ERROR	1U
@@ -81,6 +81,12 @@ typedef struct gfx_accel_job_desc {
  * the core VM and mapping BO references until these callbacks return.  On
  * provider withdrawal gao_vm_destroy is called for every remaining VM; later
  * core VM teardown must not call the withdrawn provider again.
+ *
+ * Optional gao_reset is invoked with the core lock held for role-scoped
+ * accelerator reset and must not sleep or call core entry points.  It returns
+ * 0 only after the provider has quiesced/reset its engine; nonzero keeps core
+ * jobs and storage active so failed reset is never reported as quiescence.
+ * Providers without gao_reset keep the core's controlled reset behavior.
  */
 typedef struct gfx_accel_ops {
 	uint32_t gao_size;
@@ -99,6 +105,7 @@ typedef struct gfx_accel_ops {
 	    uint32_t flags);
 	int (*gao_vm_unbind)(void *gao_priv, uint64_t vm_id,
 	    uint64_t va, uint64_t length);
+	int (*gao_reset)(void *gao_priv, uint32_t flags);
 } gfx_accel_ops_t;
 
 typedef struct gfx_accel_provider {
