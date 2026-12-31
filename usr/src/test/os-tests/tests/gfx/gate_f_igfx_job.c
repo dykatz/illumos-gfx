@@ -70,61 +70,61 @@ open_node(const char *path)
 static int
 run_job(int fd, uint32_t bo_handle, uint64_t token)
 {
-	gfx_ioc_job_submit_t js;
-	gfx_ioc_job_query_t jq;
+	gdi_ioc_job_submit_t js;
+	gdi_ioc_job_query_t jq;
 	int rc = -1;
 
 	(void) memset(&js, 0, sizeof (js));
 	js.gjs_bo_handle = bo_handle;
 	js.gjs_token = token;
-	if (expect_ok(gfx_job_submit(fd, &js), "job submit") != 0)
+	if (expect_ok(gdi_job_submit(fd, &js), "job submit") != 0)
 		return (-1);
-	if (expect_ok(gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	if (expect_ok(gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
 	    IGFX_TEST_TIMEOUT_NS), "job fence wait") != 0)
 		goto out;
-	if (expect_ok(gfx_job_query(fd, js.gjs_job_handle, &jq),
+	if (expect_ok(gdi_job_query(fd, js.gjs_job_handle, &jq),
 	    "job query") != 0)
 		goto out;
-	if (jq.gjq_state != GFX_JOB_STATE_COMPLETED) {
+	if (jq.gjq_state != GDI_JOB_STATE_COMPLETED) {
 		(void) fprintf(stderr, "job state %u, expected COMPLETED\n",
 		    jq.gjq_state);
 		goto out;
 	}
 	rc = 0;
 out:
-	(void) gfx_job_destroy(fd, js.gjs_job_handle);
-	(void) gfx_sync_destroy(fd, js.gjs_fence_handle);
+	(void) gdi_job_destroy(fd, js.gjs_job_handle);
+	(void) gdi_sync_destroy(fd, js.gjs_fence_handle);
 	return (rc);
 }
 
 static int
 run_vm_job(int fd, uint32_t vm_handle, uint32_t bo_handle, uint64_t token)
 {
-	gfx_ioc_job_submit_t js;
-	gfx_ioc_job_query_t jq;
+	gdi_ioc_job_submit_t js;
+	gdi_ioc_job_query_t jq;
 	int rc = -1;
 
 	(void) memset(&js, 0, sizeof (js));
 	js.gjs_vm_handle = vm_handle;
 	js.gjs_bo_handle = bo_handle;
 	js.gjs_token = token;
-	if (expect_ok(gfx_job_submit(fd, &js), "vm job submit") != 0)
+	if (expect_ok(gdi_job_submit(fd, &js), "vm job submit") != 0)
 		return (-1);
-	if (expect_ok(gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	if (expect_ok(gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
 	    IGFX_TEST_TIMEOUT_NS), "vm job fence wait") != 0)
 		goto out;
-	if (expect_ok(gfx_job_query(fd, js.gjs_job_handle, &jq),
+	if (expect_ok(gdi_job_query(fd, js.gjs_job_handle, &jq),
 	    "vm job query") != 0)
 		goto out;
-	if (jq.gjq_state != GFX_JOB_STATE_COMPLETED) {
+	if (jq.gjq_state != GDI_JOB_STATE_COMPLETED) {
 		(void) fprintf(stderr, "vm job state %u, expected COMPLETED\n",
 		    jq.gjq_state);
 		goto out;
 	}
 	rc = 0;
 out:
-	(void) gfx_job_destroy(fd, js.gjs_job_handle);
-	(void) gfx_sync_destroy(fd, js.gjs_fence_handle);
+	(void) gdi_job_destroy(fd, js.gjs_job_handle);
+	(void) gdi_sync_destroy(fd, js.gjs_fence_handle);
 	return (rc);
 }
 
@@ -132,25 +132,25 @@ static int
 run_vm_job_error(int fd, uint32_t vm_handle, uint32_t bo_handle,
     uint64_t token)
 {
-	gfx_ioc_job_submit_t js;
-	gfx_ioc_job_query_t jq;
+	gdi_ioc_job_submit_t js;
+	gdi_ioc_job_query_t jq;
 	int rc = -1;
 
 	(void) memset(&js, 0, sizeof (js));
 	js.gjs_vm_handle = vm_handle;
 	js.gjs_bo_handle = bo_handle;
 	js.gjs_token = token;
-	if (expect_ok(gfx_job_submit(fd, &js), "error vm job submit") != 0)
+	if (expect_ok(gdi_job_submit(fd, &js), "error vm job submit") != 0)
 		return (-1);
-	if (gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	if (gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
 	    IGFX_TEST_TIMEOUT_NS) != -1 || errno != EIO) {
 		(void) fprintf(stderr, "error vm job fence did not fail EIO\n");
 		goto out;
 	}
-	if (expect_ok(gfx_job_query(fd, js.gjs_job_handle, &jq),
+	if (expect_ok(gdi_job_query(fd, js.gjs_job_handle, &jq),
 	    "error vm job query") != 0)
 		goto out;
-	if (jq.gjq_state != GFX_JOB_STATE_ERROR) {
+	if (jq.gjq_state != GDI_JOB_STATE_ERROR) {
 		(void) fprintf(stderr,
 		    "error vm job state %u, expected ERROR\n",
 		    jq.gjq_state);
@@ -158,8 +158,8 @@ run_vm_job_error(int fd, uint32_t vm_handle, uint32_t bo_handle,
 	}
 	rc = 0;
 out:
-	(void) gfx_job_destroy(fd, js.gjs_job_handle);
-	(void) gfx_sync_destroy(fd, js.gjs_fence_handle);
+	(void) gdi_job_destroy(fd, js.gjs_job_handle);
+	(void) gdi_sync_destroy(fd, js.gjs_fence_handle);
 	return (rc);
 }
 
@@ -167,15 +167,15 @@ static int
 run_pending_unbind_job(int fd, uint32_t vm_handle, uint32_t bo_handle,
     uint64_t token, uint64_t va, uint64_t length)
 {
-	gfx_ioc_sync_create_t sc;
-	gfx_ioc_job_submit_t js;
-	gfx_ioc_job_query_t jq;
+	gdi_ioc_sync_create_t sc;
+	gdi_ioc_job_submit_t js;
+	gdi_ioc_job_query_t jq;
 	uint32_t dep = 0;
 	int rc = -1;
 
 	(void) memset(&sc, 0, sizeof (sc));
 	(void) memset(&js, 0, sizeof (js));
-	if (expect_ok(gfx_sync_create(fd, GFX_SYNC_KIND_BINARY, 0, 0, 0,
+	if (expect_ok(gdi_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &sc), "create pending job dependency") != 0)
 		return (-1);
 	dep = sc.gsc_handle;
@@ -184,28 +184,28 @@ run_pending_unbind_job(int fd, uint32_t vm_handle, uint32_t bo_handle,
 	js.gjs_token = token;
 	js.gjs_dep_count = 1;
 	js.gjs_dep_handles[0] = dep;
-	if (expect_ok(gfx_job_submit(fd, &js), "pending vm job submit") != 0)
+	if (expect_ok(gdi_job_submit(fd, &js), "pending vm job submit") != 0)
 		goto out;
-	if (js.gjs_state != GFX_JOB_STATE_PENDING) {
+	if (js.gjs_state != GDI_JOB_STATE_PENDING) {
 		(void) fprintf(stderr, "pending vm job state %u\n",
 		    js.gjs_state);
 		goto out_job;
 	}
-	if (expect_ok(gfx_vm_unbind(fd, vm_handle, va, length),
+	if (expect_ok(gdi_vm_unbind(fd, vm_handle, va, length),
 	    "unbind while job pending") != 0)
 		goto out_job;
-	if (expect_ok(gfx_sync_signal(fd, dep, 0), "signal pending dep") != 0)
+	if (expect_ok(gdi_sync_signal(fd, dep, 0), "signal pending dep") != 0)
 		goto out_job;
-	if (gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	if (gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
 	    IGFX_TEST_TIMEOUT_NS) != -1 || errno != EIO) {
 		(void) fprintf(stderr,
 		    "pending vm job after unbind did not fail EIO\n");
 		goto out_job;
 	}
-	if (expect_ok(gfx_job_query(fd, js.gjs_job_handle, &jq),
+	if (expect_ok(gdi_job_query(fd, js.gjs_job_handle, &jq),
 	    "pending vm job query") != 0)
 		goto out_job;
-	if (jq.gjq_state != GFX_JOB_STATE_ERROR) {
+	if (jq.gjq_state != GDI_JOB_STATE_ERROR) {
 		(void) fprintf(stderr,
 		    "pending vm job state %u, expected ERROR\n",
 		    jq.gjq_state);
@@ -213,11 +213,11 @@ run_pending_unbind_job(int fd, uint32_t vm_handle, uint32_t bo_handle,
 	}
 	rc = 0;
 out_job:
-	(void) gfx_job_destroy(fd, js.gjs_job_handle);
-	(void) gfx_sync_destroy(fd, js.gjs_fence_handle);
+	(void) gdi_job_destroy(fd, js.gjs_job_handle);
+	(void) gdi_sync_destroy(fd, js.gjs_fence_handle);
 out:
 	if (dep != 0)
-		(void) gfx_sync_destroy(fd, dep);
+		(void) gdi_sync_destroy(fd, dep);
 	return (rc);
 }
 
@@ -227,12 +227,12 @@ static int
 run_vm_hardening_test(int fd, uint32_t bo_handle, uint32_t minbo_handle,
     volatile uint32_t *bomap, volatile uint32_t *minmap)
 {
-	gfx_ioc_vm_create_t vmc;
-	gfx_ioc_vm_query_t vmq;
-	gfx_ioc_sync_create_t sc;
-	gfx_ioc_job_submit_t pj;
-	gfx_ioc_job_query_t jq;
-	gfx_ioc_bo_create_t rejectbo;
+	gdi_ioc_vm_create_t vmc;
+	gdi_ioc_vm_query_t vmq;
+	gdi_ioc_sync_create_t sc;
+	gdi_ioc_job_submit_t pj;
+	gdi_ioc_job_query_t jq;
+	gdi_ioc_bo_create_t rejectbo;
 	uint32_t vma = 0;
 	uint32_t vmb = 0;
 	uint32_t vmap = 0;
@@ -246,23 +246,23 @@ run_vm_hardening_test(int fd, uint32_t bo_handle, uint32_t minbo_handle,
 	(void) memset(&jq, 0, sizeof (jq));
 	(void) memset(&rejectbo, 0, sizeof (rejectbo));
 
-	if (expect_ok(gfx_vm_create(fd, IGFX_TEST_VM_BYTES, &vmc),
+	if (expect_ok(gdi_vm_create(fd, IGFX_TEST_VM_BYTES, &vmc),
 	    "hardening vm A create") != 0)
 		return (-1);
 	vma = vmc.gvc_handle;
-	if (expect_ok(gfx_vm_create(fd, IGFX_TEST_VM_BYTES, &vmc),
+	if (expect_ok(gdi_vm_create(fd, IGFX_TEST_VM_BYTES, &vmc),
 	    "hardening vm B create") != 0)
 		goto out;
 	vmb = vmc.gvc_handle;
 
 	/* Alias one BO at two VAs; unbind one and use the other. */
-	if (expect_ok(gfx_vm_bind(fd, vma, bo_handle, IGFX_TEST_VM_VA,
-	    IGFX_TEST_BO_BYTES, GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0,
+	if (expect_ok(gdi_vm_bind(fd, vma, bo_handle, IGFX_TEST_VM_VA,
+	    IGFX_TEST_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0,
 	    &vmap), "alias bind 1") != 0 ||
-	    expect_ok(gfx_vm_bind(fd, vma, bo_handle, IGFX_TEST_VM_VA3,
-	    IGFX_TEST_BO_BYTES, GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0,
+	    expect_ok(gdi_vm_bind(fd, vma, bo_handle, IGFX_TEST_VM_VA3,
+	    IGFX_TEST_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0,
 	    &vmap), "alias bind 2") != 0 ||
-	    expect_ok(gfx_vm_query(fd, vma, &vmq), "alias query") != 0 ||
+	    expect_ok(gdi_vm_query(fd, vma, &vmq), "alias query") != 0 ||
 	    vmq.gvq_mappings != 2) {
 		(void) fprintf(stderr, "alias mapping count mismatch\n");
 		goto out;
@@ -278,9 +278,9 @@ run_vm_hardening_test(int fd, uint32_t bo_handle, uint32_t minbo_handle,
 		    bomap[1]);
 		goto out;
 	}
-	if (expect_ok(gfx_vm_unbind(fd, vma, IGFX_TEST_VM_VA,
+	if (expect_ok(gdi_vm_unbind(fd, vma, IGFX_TEST_VM_VA,
 	    IGFX_TEST_BO_BYTES), "alias unbind 1") != 0 ||
-	    expect_ok(gfx_vm_query(fd, vma, &vmq), "alias query 2") != 0 ||
+	    expect_ok(gdi_vm_query(fd, vma, &vmq), "alias query 2") != 0 ||
 	    vmq.gvq_mappings != 1) {
 		(void) fprintf(stderr, "alias unbind count mismatch\n");
 		goto out;
@@ -300,28 +300,28 @@ run_vm_hardening_test(int fd, uint32_t bo_handle, uint32_t minbo_handle,
 	/*
 	 * Oversized provider mapping must fail and leave core mapping intact.
 	 */
-	if (expect_ok(gfx_bo_create(fd, IGFX_TEST_BIG_BO_BYTES, NULL, 0,
+	if (expect_ok(gdi_bo_create(fd, IGFX_TEST_BIG_BO_BYTES, NULL, 0,
 	    &rejectbo), "reject bo create") != 0)
 		goto out;
-	if (gfx_vm_bind(fd, vma, rejectbo.gbc_handle, IGFX_TEST_VM_VA2,
-	    IGFX_TEST_BIG_BO_BYTES, GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0,
+	if (gdi_vm_bind(fd, vma, rejectbo.gbc_handle, IGFX_TEST_VM_VA2,
+	    IGFX_TEST_BIG_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0,
 	    &vmap) != -1 || errno != EINVAL) {
 		(void) fprintf(stderr,
 		    "oversized vm bind did not fail EINVAL\n");
 		goto out;
 	}
-	if (expect_ok(gfx_vm_query(fd, vma, &vmq),
+	if (expect_ok(gdi_vm_query(fd, vma, &vmq),
 	    "query after reject") != 0 || vmq.gvq_mappings != 1) {
 		(void) fprintf(stderr,
 		    "rejected vm bind altered core mappings\n");
 		goto out;
 	}
-	(void) gfx_bo_destroy(fd, rejectbo.gbc_handle);
+	(void) gdi_bo_destroy(fd, rejectbo.gbc_handle);
 	rejectbo.gbc_handle = 0;
 
 	/* Independent VM B works and can be destroyed while VM A remains. */
-	if (expect_ok(gfx_vm_bind(fd, vmb, minbo_handle, IGFX_TEST_VM_VA2,
-	    IGFX_TEST_MIN_BO_BYTES, GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0,
+	if (expect_ok(gdi_vm_bind(fd, vmb, minbo_handle, IGFX_TEST_VM_VA2,
+	    IGFX_TEST_MIN_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0,
 	    &vmap), "vm B bind") != 0)
 		goto out;
 	minmap[0] = 0x24681357U;
@@ -335,10 +335,10 @@ run_vm_hardening_test(int fd, uint32_t bo_handle, uint32_t minbo_handle,
 		    minmap[1]);
 		goto out;
 	}
-	if (expect_ok(gfx_vm_destroy(fd, vmb), "vm B destroy") != 0)
+	if (expect_ok(gdi_vm_destroy(fd, vmb), "vm B destroy") != 0)
 		goto out;
 	vmb = 0;
-	if (expect_ok(gfx_vm_query(fd, vma, &vmq),
+	if (expect_ok(gdi_vm_query(fd, vma, &vmq),
 	    "query vm A after vm B destroy") != 0 ||
 	    vmq.gvq_mappings != 1) {
 		(void) fprintf(stderr, "vm B destroy affected vm A\n");
@@ -350,10 +350,10 @@ run_vm_hardening_test(int fd, uint32_t bo_handle, uint32_t minbo_handle,
 	 * job retains the VM/mapping, so the job must still execute after the
 	 * dependency is signaled and only then release the provider VM.
 	 */
-	if (expect_ok(gfx_vm_bind(fd, vma, minbo_handle, IGFX_TEST_VM_VA2,
-	    IGFX_TEST_MIN_BO_BYTES, GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0,
+	if (expect_ok(gdi_vm_bind(fd, vma, minbo_handle, IGFX_TEST_VM_VA2,
+	    IGFX_TEST_MIN_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0,
 	    &vmap), "pending lifetime bind") != 0 ||
-	    expect_ok(gfx_sync_create(fd, GFX_SYNC_KIND_BINARY, 0, 0, 0,
+	    expect_ok(gdi_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &sc), "pending lifetime dep") != 0)
 		goto out;
 	dep = sc.gsc_handle;
@@ -362,27 +362,27 @@ run_vm_hardening_test(int fd, uint32_t bo_handle, uint32_t minbo_handle,
 	pj.gjs_token = 33;
 	pj.gjs_dep_count = 1;
 	pj.gjs_dep_handles[0] = dep;
-	if (expect_ok(gfx_job_submit(fd, &pj), "pending lifetime job") != 0)
+	if (expect_ok(gdi_job_submit(fd, &pj), "pending lifetime job") != 0)
 		goto out;
-	if (pj.gjs_state != GFX_JOB_STATE_PENDING) {
+	if (pj.gjs_state != GDI_JOB_STATE_PENDING) {
 		(void) fprintf(stderr,
 		    "pending lifetime job state %u\n", pj.gjs_state);
 		goto out;
 	}
-	if (expect_ok(gfx_vm_destroy(fd, vma),
+	if (expect_ok(gdi_vm_destroy(fd, vma),
 	    "destroy vm while job pending") != 0)
 		goto out;
 	vma = 0;
 	minmap[0] = 0x7f7f6e6eU;
 	minmap[1] = 0;
 	__sync_synchronize();
-	if (expect_ok(gfx_sync_signal(fd, dep, 0),
+	if (expect_ok(gdi_sync_signal(fd, dep, 0),
 	    "signal pending lifetime dep") != 0 ||
-	    expect_ok(gfx_sync_wait_one(fd, pj.gjs_fence_handle, 0,
+	    expect_ok(gdi_sync_wait_one(fd, pj.gjs_fence_handle, 0,
 	    IGFX_TEST_TIMEOUT_NS), "pending lifetime fence") != 0 ||
-	    expect_ok(gfx_job_query(fd, pj.gjs_job_handle, &jq),
+	    expect_ok(gdi_job_query(fd, pj.gjs_job_handle, &jq),
 	    "pending lifetime query") != 0 ||
-	    jq.gjq_state != GFX_JOB_STATE_COMPLETED) {
+	    jq.gjq_state != GDI_JOB_STATE_COMPLETED) {
 		(void) fprintf(stderr,
 		    "pending lifetime job did not complete\n");
 		goto out;
@@ -393,36 +393,36 @@ run_vm_hardening_test(int fd, uint32_t bo_handle, uint32_t minbo_handle,
 		    minmap[1]);
 		goto out;
 	}
-	(void) gfx_job_destroy(fd, pj.gjs_job_handle);
-	(void) gfx_sync_destroy(fd, pj.gjs_fence_handle);
+	(void) gdi_job_destroy(fd, pj.gjs_job_handle);
+	(void) gdi_sync_destroy(fd, pj.gjs_fence_handle);
 	pj.gjs_job_handle = 0;
 	pj.gjs_fence_handle = 0;
-	(void) gfx_sync_destroy(fd, dep);
+	(void) gdi_sync_destroy(fd, dep);
 	dep = 0;
 	rc = 0;
 out:
 	if (pj.gjs_job_handle != 0)
-		(void) gfx_job_destroy(fd, pj.gjs_job_handle);
+		(void) gdi_job_destroy(fd, pj.gjs_job_handle);
 	if (pj.gjs_fence_handle != 0)
-		(void) gfx_sync_destroy(fd, pj.gjs_fence_handle);
+		(void) gdi_sync_destroy(fd, pj.gjs_fence_handle);
 	if (dep != 0)
-		(void) gfx_sync_destroy(fd, dep);
+		(void) gdi_sync_destroy(fd, dep);
 	if (rejectbo.gbc_handle != 0)
-		(void) gfx_bo_destroy(fd, rejectbo.gbc_handle);
+		(void) gdi_bo_destroy(fd, rejectbo.gbc_handle);
 	if (vmb != 0)
-		(void) gfx_vm_destroy(fd, vmb);
+		(void) gdi_vm_destroy(fd, vmb);
 	if (vma != 0)
-		(void) gfx_vm_destroy(fd, vma);
+		(void) gdi_vm_destroy(fd, vma);
 	return (rc);
 }
 
 static int
 run_reset_test(int fd, uint32_t bo_handle, volatile uint32_t *words)
 {
-	gfx_ioc_delegation_t dlg;
-	gfx_ioc_sync_create_t sc;
-	gfx_ioc_job_submit_t pj;
-	gfx_ioc_job_query_t jq;
+	gdi_ioc_delegation_t dlg;
+	gdi_ioc_sync_create_t sc;
+	gdi_ioc_job_submit_t pj;
+	gdi_ioc_job_query_t jq;
 	uint32_t dep = 0;
 	int rc = -1;
 
@@ -430,16 +430,16 @@ run_reset_test(int fd, uint32_t bo_handle, volatile uint32_t *words)
 	(void) memset(&sc, 0, sizeof (sc));
 	(void) memset(&pj, 0, sizeof (pj));
 
-	if (gfx_accel_reset(fd, GFX_RESET_FLAG_NONE) != -1 ||
+	if (gdi_accel_reset(fd, GDI_RESET_FLAG_NONE) != -1 ||
 	    errno != EACCES) {
 		(void) fprintf(stderr,
 		    "reset without delegation did not fail EACCES\n");
 		return (-1);
 	}
-	if (expect_ok(gfx_accel_delegation_create(fd,
-	    GFX_DELEGATION_CAP_RESET, &dlg), "reset delegation") != 0)
+	if (expect_ok(gdi_accel_delegation_create(fd,
+	    GDI_DELEGATION_CAP_RESET, &dlg), "reset delegation") != 0)
 		return (-1);
-	if (expect_ok(gfx_sync_create(fd, GFX_SYNC_KIND_BINARY, 0, 0, 0,
+	if (expect_ok(gdi_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &sc), "create reset dependency") != 0)
 		goto out;
 	dep = sc.gsc_handle;
@@ -447,22 +447,22 @@ run_reset_test(int fd, uint32_t bo_handle, volatile uint32_t *words)
 	pj.gjs_token = 20;
 	pj.gjs_dep_count = 1;
 	pj.gjs_dep_handles[0] = dep;
-	if (expect_ok(gfx_job_submit(fd, &pj), "pending reset job") != 0)
+	if (expect_ok(gdi_job_submit(fd, &pj), "pending reset job") != 0)
 		goto out;
-	if (pj.gjs_state != GFX_JOB_STATE_PENDING) {
+	if (pj.gjs_state != GDI_JOB_STATE_PENDING) {
 		(void) fprintf(stderr, "reset pending job state %u\n",
 		    pj.gjs_state);
 		goto out_job;
 	}
-	if (gfx_accel_reset(fd, GFX_RESET_FLAG_TEST_FAIL) != -1 ||
+	if (gdi_accel_reset(fd, GDI_RESET_FLAG_TEST_FAIL) != -1 ||
 	    errno != EIO) {
 		(void) fprintf(stderr,
 		    "simulated failed reset did not fail EIO\n");
 		goto out_job;
 	}
-	if (expect_ok(gfx_job_query(fd, pj.gjs_job_handle, &jq),
+	if (expect_ok(gdi_job_query(fd, pj.gjs_job_handle, &jq),
 	    "query pending job after failed reset") != 0 ||
-	    jq.gjq_state != GFX_JOB_STATE_PENDING) {
+	    jq.gjq_state != GDI_JOB_STATE_PENDING) {
 		(void) fprintf(stderr,
 		    "failed reset did not preserve pending job\n");
 		goto out_job;
@@ -472,18 +472,18 @@ run_reset_test(int fd, uint32_t bo_handle, volatile uint32_t *words)
 		    "wedged provider accepted a new job\n");
 		goto out_job;
 	}
-	if (expect_ok(gfx_accel_reset(fd, GFX_RESET_FLAG_NONE),
+	if (expect_ok(gdi_accel_reset(fd, GDI_RESET_FLAG_NONE),
 	    "reset recovery") != 0)
 		goto out_job;
-	if (gfx_sync_wait_one(fd, pj.gjs_fence_handle, 0,
+	if (gdi_sync_wait_one(fd, pj.gjs_fence_handle, 0,
 	    IGFX_TEST_TIMEOUT_NS) != -1 || errno != EIO) {
 		(void) fprintf(stderr,
 		    "successful reset did not terminalize job\n");
 		goto out_job;
 	}
-	if (expect_ok(gfx_job_query(fd, pj.gjs_job_handle, &jq),
+	if (expect_ok(gdi_job_query(fd, pj.gjs_job_handle, &jq),
 	    "query reset job") != 0 ||
-	    jq.gjq_state != GFX_JOB_STATE_ERROR) {
+	    jq.gjq_state != GDI_JOB_STATE_ERROR) {
 		(void) fprintf(stderr,
 		    "reset job state %u, expected ERROR\n", jq.gjq_state);
 		goto out_job;
@@ -502,33 +502,33 @@ run_reset_test(int fd, uint32_t bo_handle, volatile uint32_t *words)
 	rc = 0;
 out_job:
 	if (pj.gjs_job_handle != 0)
-		(void) gfx_job_destroy(fd, pj.gjs_job_handle);
+		(void) gdi_job_destroy(fd, pj.gjs_job_handle);
 	if (pj.gjs_fence_handle != 0)
-		(void) gfx_sync_destroy(fd, pj.gjs_fence_handle);
+		(void) gdi_sync_destroy(fd, pj.gjs_fence_handle);
 out:
 	if (dep != 0)
-		(void) gfx_sync_destroy(fd, dep);
+		(void) gdi_sync_destroy(fd, dep);
 	if (dlg.gdlg_handle != 0)
-		(void) gfx_accel_delegation_destroy(fd, dlg.gdlg_handle);
+		(void) gdi_accel_delegation_destroy(fd, dlg.gdlg_handle);
 	return (rc);
 }
 
 static int
 run_rejected_job(int fd, uint32_t bo_handle, uint64_t token)
 {
-	gfx_ioc_job_submit_t js;
-	gfx_ioc_job_query_t jq;
+	gdi_ioc_job_submit_t js;
+	gdi_ioc_job_query_t jq;
 	int rc = -1;
 
 	(void) memset(&js, 0, sizeof (js));
 	js.gjs_bo_handle = bo_handle;
 	js.gjs_token = token;
-	if (expect_ok(gfx_job_submit(fd, &js), "rejected job submit") != 0)
+	if (expect_ok(gdi_job_submit(fd, &js), "rejected job submit") != 0)
 		return (-1);
-	if (expect_ok(gfx_job_query(fd, js.gjs_job_handle, &jq),
+	if (expect_ok(gdi_job_query(fd, js.gjs_job_handle, &jq),
 	    "rejected job query") != 0)
 		goto out;
-	if (jq.gjq_state != GFX_JOB_STATE_ERROR) {
+	if (jq.gjq_state != GDI_JOB_STATE_ERROR) {
 		(void) fprintf(stderr,
 		    "rejected job state %u, expected ERROR\n",
 		    jq.gjq_state);
@@ -536,8 +536,8 @@ run_rejected_job(int fd, uint32_t bo_handle, uint64_t token)
 	}
 	rc = 0;
 out:
-	(void) gfx_job_destroy(fd, js.gjs_job_handle);
-	(void) gfx_sync_destroy(fd, js.gjs_fence_handle);
+	(void) gdi_job_destroy(fd, js.gjs_job_handle);
+	(void) gdi_sync_destroy(fd, js.gjs_fence_handle);
 	return (rc);
 }
 
@@ -545,13 +545,13 @@ int
 main(int argc, char *argv[])
 {
 	const char *render_path = argc > 1 ? argv[1] : "/dev/gfx/render0";
-	gfx_ioc_bo_create_t bo;
-	gfx_ioc_bo_create_t minbo;
-	gfx_ioc_bo_create_t maxbo;
-	gfx_ioc_bo_create_t big;
-	gfx_ioc_bo_create_t robo;
-	gfx_ioc_vm_create_t vmc;
-	gfx_ioc_vm_query_t vmq;
+	gdi_ioc_bo_create_t bo;
+	gdi_ioc_bo_create_t minbo;
+	gdi_ioc_bo_create_t maxbo;
+	gdi_ioc_bo_create_t big;
+	gdi_ioc_bo_create_t robo;
+	gdi_ioc_vm_create_t vmc;
+	gdi_ioc_vm_query_t vmq;
 	uint32_t vm = 0;
 	uint32_t vmap = 0;
 	volatile uint32_t *words;
@@ -572,7 +572,7 @@ main(int argc, char *argv[])
 	if (render < 0)
 		goto out;
 
-	if (expect_ok(gfx_bo_create(render, IGFX_TEST_BO_BYTES, NULL, 0,
+	if (expect_ok(gdi_bo_create(render, IGFX_TEST_BO_BYTES, NULL, 0,
 	    &bo), "bo create") != 0)
 		goto out;
 	map = mmap(NULL, (size_t)bo.gbc_alloc_size,
@@ -611,7 +611,7 @@ main(int argc, char *argv[])
 	if (run_rejected_job(render, 0, 3) != 0)
 		goto out;
 
-	if (expect_ok(gfx_bo_create(render, IGFX_TEST_MIN_BO_BYTES, NULL, 0,
+	if (expect_ok(gdi_bo_create(render, IGFX_TEST_MIN_BO_BYTES, NULL, 0,
 	    &minbo), "min bo create") != 0)
 		goto out;
 	minmap = mmap(NULL, (size_t)minbo.gbc_alloc_size,
@@ -639,21 +639,21 @@ main(int argc, char *argv[])
 	 * crossing a 2 MiB boundary, replace, unbind/VA reuse, read-only
 	 * rejection and unmap while a job is pending.
 	 */
-	if (expect_ok(gfx_vm_create(render, IGFX_TEST_VM_BYTES, &vmc),
+	if (expect_ok(gdi_vm_create(render, IGFX_TEST_VM_BYTES, &vmc),
 	    "vm create") != 0)
 		goto out;
 	vm = vmc.gvc_handle;
-	if (expect_ok(gfx_vm_bind(render, vm, bo.gbc_handle,
+	if (expect_ok(gdi_vm_bind(render, vm, bo.gbc_handle,
 	    IGFX_TEST_VM_VA, IGFX_TEST_BO_BYTES,
-	    GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0, &vmap),
+	    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &vmap),
 	    "vm bind") != 0)
 		goto out;
-	if (expect_ok(gfx_vm_bind(render, vm, minbo.gbc_handle,
+	if (expect_ok(gdi_vm_bind(render, vm, minbo.gbc_handle,
 	    IGFX_TEST_VM_VA2, IGFX_TEST_MIN_BO_BYTES,
-	    GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0, &vmap),
+	    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &vmap),
 	    "second vm bind") != 0)
 		goto out;
-	if (expect_ok(gfx_vm_query(render, vm, &vmq), "query vm") != 0 ||
+	if (expect_ok(gdi_vm_query(render, vm, &vmq), "query vm") != 0 ||
 	    vmq.gvq_mappings != 2) {
 		(void) fprintf(stderr,
 		    "persistent vm mapping count mismatch\n");
@@ -687,14 +687,14 @@ main(int argc, char *argv[])
 	 * Replace the 2-page bo mapping with a 1-page minbo mapping at the
 	 * same VA; the old mapping must be gone and the new one usable.
 	 */
-	if (expect_ok(gfx_vm_bind(render, vm, minbo.gbc_handle,
+	if (expect_ok(gdi_vm_bind(render, vm, minbo.gbc_handle,
 	    IGFX_TEST_VM_VA, IGFX_TEST_MIN_BO_BYTES,
-	    GFX_VM_PROT_READ | GFX_VM_PROT_WRITE,
-	    GFX_VM_BIND_REPLACE, &vmap), "replace vm bind") != 0)
+	    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE,
+	    GDI_VM_BIND_REPLACE, &vmap), "replace vm bind") != 0)
 		goto out;
-	if (expect_ok(gfx_vm_unbind(render, vm, IGFX_TEST_VM_VA2,
+	if (expect_ok(gdi_vm_unbind(render, vm, IGFX_TEST_VM_VA2,
 	    IGFX_TEST_MIN_BO_BYTES), "unbind second vm") != 0 ||
-	    expect_ok(gfx_vm_query(render, vm, &vmq), "query replaced vm") !=
+	    expect_ok(gdi_vm_query(render, vm, &vmq), "query replaced vm") !=
 	    0 || vmq.gvq_mappings != 1) {
 		(void) fprintf(stderr, "replace vm mapping count mismatch\n");
 		goto out;
@@ -712,13 +712,13 @@ main(int argc, char *argv[])
 		goto out;
 	}
 	{
-		gfx_ioc_job_submit_t js;
+		gdi_ioc_job_submit_t js;
 
 		(void) memset(&js, 0, sizeof (js));
 		js.gjs_vm_handle = vm;
 		js.gjs_bo_handle = bo.gbc_handle;
 		js.gjs_token = 11;
-		if (gfx_job_submit(render, &js) != -1 ||
+		if (gdi_job_submit(render, &js) != -1 ||
 		    errno != ENOENT) {
 			(void) fprintf(stderr,
 			    "replaced old vm mapping did not fail ENOENT\n");
@@ -726,12 +726,12 @@ main(int argc, char *argv[])
 		}
 	}
 	/* Unbind and reuse the VA for the original 2-page BO. */
-	if (expect_ok(gfx_vm_unbind(render, vm, IGFX_TEST_VM_VA,
+	if (expect_ok(gdi_vm_unbind(render, vm, IGFX_TEST_VM_VA,
 	    IGFX_TEST_MIN_BO_BYTES), "unbind replaced vm") != 0)
 		goto out;
-	if (expect_ok(gfx_vm_bind(render, vm, bo.gbc_handle,
+	if (expect_ok(gdi_vm_bind(render, vm, bo.gbc_handle,
 	    IGFX_TEST_VM_VA, IGFX_TEST_BO_BYTES,
-	    GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0, &vmap),
+	    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &vmap),
 	    "reuse vm va") != 0)
 		goto out;
 	words = (volatile uint32_t *)map;
@@ -747,15 +747,15 @@ main(int argc, char *argv[])
 		goto out;
 	}
 	/* Read-only VM mapping is accepted but a write job fails closed. */
-	if (expect_ok(gfx_bo_create(render, IGFX_TEST_MIN_BO_BYTES,
-	    NULL, GFX_EXPORT_RIGHT_READ, &robo), "ro bo create") != 0 ||
-	    expect_ok(gfx_vm_bind(render, vm, robo.gbc_handle,
-	    IGFX_TEST_VM_VA3, IGFX_TEST_MIN_BO_BYTES, GFX_VM_PROT_READ,
+	if (expect_ok(gdi_bo_create(render, IGFX_TEST_MIN_BO_BYTES,
+	    NULL, GDI_EXPORT_RIGHT_READ, &robo), "ro bo create") != 0 ||
+	    expect_ok(gdi_vm_bind(render, vm, robo.gbc_handle,
+	    IGFX_TEST_VM_VA3, IGFX_TEST_MIN_BO_BYTES, GDI_VM_PROT_READ,
 	    0, &vmap), "read-only vm bind") != 0 ||
 	    run_vm_job_error(render, vm, robo.gbc_handle, 13) != 0 ||
-	    expect_ok(gfx_vm_unbind(render, vm, IGFX_TEST_VM_VA3,
+	    expect_ok(gdi_vm_unbind(render, vm, IGFX_TEST_VM_VA3,
 	    IGFX_TEST_MIN_BO_BYTES), "unbind ro vm") != 0 ||
-	    expect_ok(gfx_bo_destroy(render, robo.gbc_handle),
+	    expect_ok(gdi_bo_destroy(render, robo.gbc_handle),
 	    "ro bo destroy") != 0) {
 		goto out;
 	}
@@ -764,7 +764,7 @@ main(int argc, char *argv[])
 	if (run_pending_unbind_job(render, vm, bo.gbc_handle, 14,
 	    IGFX_TEST_VM_VA, IGFX_TEST_BO_BYTES) != 0)
 		goto out;
-	if (expect_ok(gfx_vm_query(render, vm, &vmq), "query after unbind") !=
+	if (expect_ok(gdi_vm_query(render, vm, &vmq), "query after unbind") !=
 	    0 || vmq.gvq_mappings != 0) {
 		(void) fprintf(stderr,
 		    "pending unbind mapping count mismatch\n");
@@ -772,10 +772,10 @@ main(int argc, char *argv[])
 	}
 	vmap = 0;
 	{
-		gfx_ioc_job_submit_t js;
+		gdi_ioc_job_submit_t js;
 		uint32_t dead_vm = vm;
 
-		if (expect_ok(gfx_vm_destroy(render, vm),
+		if (expect_ok(gdi_vm_destroy(render, vm),
 		    "vm destroy") != 0)
 			goto out;
 		vm = 0;
@@ -783,7 +783,7 @@ main(int argc, char *argv[])
 		js.gjs_vm_handle = dead_vm;
 		js.gjs_bo_handle = minbo.gbc_handle;
 		js.gjs_token = 8;
-		if (gfx_job_submit(render, &js) != -1 ||
+		if (gdi_job_submit(render, &js) != -1 ||
 		    errno != EBADF) {
 			(void) fprintf(stderr,
 			    "destroyed vm job did not fail EBADF\n");
@@ -791,7 +791,7 @@ main(int argc, char *argv[])
 		}
 	}
 
-	if (expect_ok(gfx_bo_create(render, IGFX_TEST_MAX_BO_BYTES, NULL, 0,
+	if (expect_ok(gdi_bo_create(render, IGFX_TEST_MAX_BO_BYTES, NULL, 0,
 	    &maxbo), "max bo create") != 0)
 		goto out;
 	maxmap = mmap(NULL, (size_t)maxbo.gbc_alloc_size,
@@ -814,12 +814,12 @@ main(int argc, char *argv[])
 		goto out;
 	}
 
-	if (expect_ok(gfx_bo_create(render, IGFX_TEST_BIG_BO_BYTES, NULL, 0,
+	if (expect_ok(gdi_bo_create(render, IGFX_TEST_BIG_BO_BYTES, NULL, 0,
 	    &big), "big bo create") != 0)
 		goto out;
 	if (run_rejected_job(render, big.gbc_handle, 4) != 0)
 		goto out;
-	(void) gfx_bo_destroy(render, big.gbc_handle);
+	(void) gdi_bo_destroy(render, big.gbc_handle);
 	big.gbc_handle = 0;
 
 	/* Role-scoped reset failure, wedged rejection and recovery. */
@@ -836,9 +836,9 @@ main(int argc, char *argv[])
 out:
 	if (vm != 0 && render >= 0) {
 		if (vmap != 0)
-			(void) gfx_vm_unbind(render, vm, IGFX_TEST_VM_VA,
+			(void) gdi_vm_unbind(render, vm, IGFX_TEST_VM_VA,
 			    IGFX_TEST_BO_BYTES);
-		(void) gfx_vm_destroy(render, vm);
+		(void) gdi_vm_destroy(render, vm);
 	}
 	if (maxmap != MAP_FAILED)
 		(void) munmap(maxmap, (size_t)maxbo.gbc_alloc_size);
@@ -847,15 +847,15 @@ out:
 	if (map != MAP_FAILED)
 		(void) munmap(map, (size_t)bo.gbc_alloc_size);
 	if (maxbo.gbc_handle != 0)
-		(void) gfx_bo_destroy(render, maxbo.gbc_handle);
+		(void) gdi_bo_destroy(render, maxbo.gbc_handle);
 	if (minbo.gbc_handle != 0)
-		(void) gfx_bo_destroy(render, minbo.gbc_handle);
+		(void) gdi_bo_destroy(render, minbo.gbc_handle);
 	if (bo.gbc_handle != 0)
-		(void) gfx_bo_destroy(render, bo.gbc_handle);
+		(void) gdi_bo_destroy(render, bo.gbc_handle);
 	if (big.gbc_handle != 0)
-		(void) gfx_bo_destroy(render, big.gbc_handle);
+		(void) gdi_bo_destroy(render, big.gbc_handle);
 	if (robo.gbc_handle != 0)
-		(void) gfx_bo_destroy(render, robo.gbc_handle);
+		(void) gdi_bo_destroy(render, robo.gbc_handle);
 	if (render >= 0)
 		(void) close(render);
 	return (rc);

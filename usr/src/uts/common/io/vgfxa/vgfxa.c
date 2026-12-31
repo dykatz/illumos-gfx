@@ -12,6 +12,6 @@
  * implementation.
  */
 #define	VGFX_PROVIDER_PREFIX	"vgfxa"
-#define	VGFX_ROLE_MASK		GFX_CAP_RENDER
+#define	VGFX_ROLE_MASK		GDI_CAP_RENDER
 #define	VGFX_DESCRIPTION	"synthetic gfx accelerator provider"
 #include "../vgfx/vgfx.c"

@@ -42,16 +42,16 @@ GENHDRS=
 
 # Normal headers
 CHKHDRS= \
-	gdi/gfx.h \
-	gdi/gfx_bo.h \
-	gdi/gfx_provider.h \
-	gdi/gfx_display.h \
-	gdi/gfx_display_provider.h \
-	gdi/gfx_accel_provider.h \
-	gdi/gfx_memory_provider.h \
-	gdi/gfx_export.h \
-	gdi/gfx_sync.h \
-	gdi/gfx_accel.h
+	gdi/gdi.h \
+	gdi/gdi_bo.h \
+	gdi/gdi_provider.h \
+	gdi/gdi_display.h \
+	gdi/gdi_display_provider.h \
+	gdi/gdi_accel_provider.h \
+	gdi/gdi_memory_provider.h \
+	gdi/gdi_export.h \
+	gdi/gdi_sync.h \
+	gdi/gdi_accel.h
 
 HDRS=	$(GENHDRS) $(CHKHDRS)
 

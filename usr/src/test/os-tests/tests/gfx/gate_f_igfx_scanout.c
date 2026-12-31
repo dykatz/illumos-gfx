@@ -85,13 +85,13 @@ mode_stride(uint32_t width)
 }
 
 static void
-set_plane(gfx_ioc_display_commit_t *c, uint32_t plane_id,
+set_plane(gdi_ioc_display_commit_t *c, uint32_t plane_id,
     uint32_t head_id, uint32_t bo_handle, uint32_t width, uint32_t height,
     uint64_t stride, uint64_t offset, uint32_t format)
 {
 	(void) memset(c, 0, sizeof (*c));
 	c->gdc_size = sizeof (*c);
-	c->gdc_version = GFX_DISPLAY_COMMIT_VERSION;
+	c->gdc_version = GDI_DISPLAY_COMMIT_VERSION;
 	c->gdc_plane_count = 1;
 	c->gdc_planes[0].gdps_plane_id = plane_id;
 	c->gdc_planes[0].gdps_head_id = head_id;
@@ -107,10 +107,10 @@ static int
 query_fence(int fd, uint32_t fence_handle, uint32_t expect,
     const char *what)
 {
-	gfx_ioc_sync_query_t sq;
+	gdi_ioc_sync_query_t sq;
 
 	(void) memset(&sq, 0, sizeof (sq));
-	if (expect_ok(gfx_sync_query(fd, fence_handle, &sq), what) != 0)
+	if (expect_ok(gdi_sync_query(fd, fence_handle, &sq), what) != 0)
 		return (-1);
 	if (sq.gsq_status != expect) {
 		(void) fprintf(stderr, "%s: status %u, expected %u\n",
@@ -125,11 +125,11 @@ main(int argc, char *argv[])
 {
 	const char *display_path = argc > 1 ? argv[1] :
 	    "/dev/gfx/display0";
-	gfx_ioc_display_topology_t topo;
-	gfx_ioc_display_owner_t owner;
-	gfx_ioc_display_commit_t c;
-	gfx_ioc_display_commit_query_t cq;
-	gfx_ioc_bo_create_t bo;
+	gdi_ioc_display_topology_t topo;
+	gdi_ioc_display_owner_t owner;
+	gdi_ioc_display_commit_t c;
+	gdi_ioc_display_commit_query_t cq;
+	gdi_ioc_bo_create_t bo;
 	volatile uint32_t *map = NULL;
 	uint32_t selected = 0;
 	uint32_t width = 0;
@@ -152,12 +152,12 @@ main(int argc, char *argv[])
 	display = open_node(display_path);
 	if (display < 0)
 		goto out;
-	if (expect_ok(gfx_display_topology(display, &topo),
+	if (expect_ok(gdi_display_topology(display, &topo),
 	    "display topology") != 0)
 		goto out;
 	for (i = 0; i < topo.gdt_connector_count; i++) {
 		if (topo.gdt_connectors[i].gdcd_status ==
-		    GFX_DISPLAY_CONNECTOR_CONNECTED) {
+		    GDI_DISPLAY_CONNECTOR_CONNECTED) {
 			selected = topo.gdt_connectors[i].gdcd_id;
 			have_selected = 1;
 			break;
@@ -167,8 +167,8 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "no connected display connector\n");
 		goto out;
 	}
-	if (expect_ok(gfx_display_owner_acquire(display,
-	    GFX_DISPLAY_OWNER_FLAG_NONE, &owner), "owner acquire") != 0)
+	if (expect_ok(gdi_display_owner_acquire(display,
+	    GDI_DISPLAY_OWNER_FLAG_NONE, &owner), "owner acquire") != 0)
 		goto out;
 
 	for (i = 0; i < sizeof (igfx_modes) / sizeof (igfx_modes[0]); i++) {
@@ -179,8 +179,8 @@ main(int argc, char *argv[])
 			max_bytes = bytes;
 	}
 	max_bytes = ((max_bytes + 4095ULL) & ~4095ULL) + 4096ULL;
-	if (expect_ok(gfx_bo_create(display, max_bytes, "",
-	    GFX_EXPORT_BO_RIGHTS, &bo), "display BO create") != 0)
+	if (expect_ok(gdi_bo_create(display, max_bytes, "",
+	    GDI_EXPORT_BO_RIGHTS, &bo), "display BO create") != 0)
 		goto out;
 	map = mmap(NULL, (size_t)bo.gbc_alloc_size,
 	    PROT_READ | PROT_WRITE, MAP_SHARED, display,
@@ -200,9 +200,9 @@ main(int argc, char *argv[])
 		uint64_t s = mode_stride(w);
 
 		set_plane(&c, selected, selected, bo.gbc_handle, w, h, s,
-		    0, GFX_FORMAT_XRGB8888);
-		c.gdc_flags = GFX_DISPLAY_COMMIT_FLAG_VALIDATE;
-		if (gfx_display_commit(display, &c) == 0) {
+		    0, GDI_FORMAT_XRGB8888);
+		c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
+		if (gdi_display_commit(display, &c) == 0) {
 			width = w;
 			height = h;
 			stride = s;
@@ -217,112 +217,112 @@ main(int argc, char *argv[])
 
 	set_plane(&c, selected, selected, bo.gbc_handle, width, height,
 	    stride, 0, 0x8);
-	c.gdc_flags = GFX_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gfx_display_commit(display, &c), ENOTSUP,
+	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
+	if (expect_errno(gdi_display_commit(display, &c), ENOTSUP,
 	    "unsupported format") != 0)
 		goto out;
 	set_plane(&c, selected, selected, bo.gbc_handle, width, height,
-	    stride + 4, 0, GFX_FORMAT_XRGB8888);
-	c.gdc_flags = GFX_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gfx_display_commit(display, &c), ENOSPC,
+	    stride + 4, 0, GDI_FORMAT_XRGB8888);
+	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
+	if (expect_errno(gdi_display_commit(display, &c), ENOSPC,
 	    "unaligned stride") != 0)
 		goto out;
 	set_plane(&c, selected, selected, bo.gbc_handle, width - 1, height,
-	    stride, 0, GFX_FORMAT_XRGB8888);
-	c.gdc_flags = GFX_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gfx_display_commit(display, &c), ENOSPC,
+	    stride, 0, GDI_FORMAT_XRGB8888);
+	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
+	if (expect_errno(gdi_display_commit(display, &c), ENOSPC,
 	    "mode mismatch") != 0)
 		goto out;
 	set_plane(&c, selected, selected, bo.gbc_handle, width, height,
-	    stride, 4, GFX_FORMAT_XRGB8888);
-	c.gdc_flags = GFX_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gfx_display_commit(display, &c), EINVAL,
+	    stride, 4, GDI_FORMAT_XRGB8888);
+	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
+	if (expect_errno(gdi_display_commit(display, &c), EINVAL,
 	    "unaligned offset") != 0)
 		goto out;
 	if (topo.gdt_connector_count > 1) {
 		uint32_t other = (selected + 1) % topo.gdt_connector_count;
 
 		set_plane(&c, other, other, bo.gbc_handle, width, height,
-		    stride, 0, GFX_FORMAT_XRGB8888);
-		c.gdc_flags = GFX_DISPLAY_COMMIT_FLAG_VALIDATE;
-		if (expect_errno(gfx_display_commit(display, &c), ENOTSUP,
+		    stride, 0, GDI_FORMAT_XRGB8888);
+		c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
+		if (expect_errno(gdi_display_commit(display, &c), ENOTSUP,
 		    "unsupported plane") != 0)
 			goto out;
 	}
 	set_plane(&c, selected, selected, bo.gbc_handle, width, height,
-	    stride, 0, GFX_FORMAT_XRGB8888);
-	if (expect_ok(gfx_display_commit(display, &c), "scanout commit") != 0)
+	    stride, 0, GDI_FORMAT_XRGB8888);
+	if (expect_ok(gdi_display_commit(display, &c), "scanout commit") != 0)
 		goto out;
 	commit1 = c.gdc_handle;
 	cfence1 = c.gdc_completion_fence_handle;
 	rfence1 = c.gdc_release_fence_handle;
-	if (expect_ok(gfx_sync_wait_one(display, cfence1, 0,
+	if (expect_ok(gdi_sync_wait_one(display, cfence1, 0,
 	    IGFX_SCANOUT_TIMEOUT_NS), "scanout completion") != 0)
 		goto out;
 	(void) memset(&cq, 0, sizeof (cq));
-	if (expect_ok(gfx_display_commit_query(display, commit1, &cq),
+	if (expect_ok(gdi_display_commit_query(display, commit1, &cq),
 	    "commit query") != 0 || cq.gdcq_state !=
-	    GFX_DISPLAY_STATE_COMPLETED ||
-	    expect_ok(gfx_display_owner_query(display, &owner),
+	    GDI_DISPLAY_STATE_COMPLETED ||
+	    expect_ok(gdi_display_owner_query(display, &owner),
 	    "owner query") != 0 || owner.gdo_active_scanouts != 1 ||
-	    query_fence(display, rfence1, GFX_SYNC_STATUS_UNSIGNALED,
+	    query_fence(display, rfence1, GDI_SYNC_STATUS_UNSIGNALED,
 	    "first release fence") != 0) {
 		(void) fprintf(stderr, "first scanout state mismatch\n");
 		goto out;
 	}
 
 	set_plane(&c, selected, selected, bo.gbc_handle, width, height,
-	    stride, 0, GFX_FORMAT_XRGB8888);
-	if (expect_ok(gfx_display_commit(display, &c),
+	    stride, 0, GDI_FORMAT_XRGB8888);
+	if (expect_ok(gdi_display_commit(display, &c),
 	    "replacement scanout commit") != 0)
 		goto out;
 	commit2 = c.gdc_handle;
 	cfence2 = c.gdc_completion_fence_handle;
 	rfence2 = c.gdc_release_fence_handle;
-	if (expect_ok(gfx_sync_wait_one(display, cfence2, 0,
+	if (expect_ok(gdi_sync_wait_one(display, cfence2, 0,
 	    IGFX_SCANOUT_TIMEOUT_NS), "replacement completion") != 0 ||
-	    expect_ok(gfx_display_owner_query(display, &owner),
+	    expect_ok(gdi_display_owner_query(display, &owner),
 	    "owner query") != 0 || owner.gdo_active_scanouts != 1 ||
-	    query_fence(display, rfence1, GFX_SYNC_STATUS_SIGNALED,
+	    query_fence(display, rfence1, GDI_SYNC_STATUS_SIGNALED,
 	    "replaced release fence") != 0 ||
-	    query_fence(display, rfence2, GFX_SYNC_STATUS_UNSIGNALED,
+	    query_fence(display, rfence2, GDI_SYNC_STATUS_UNSIGNALED,
 	    "replacement release fence") != 0) {
 		(void) fprintf(stderr, "replacement scanout mismatch\n");
 		goto out;
 	}
 
-	if (expect_ok(gfx_display_disable(display), "display disable") != 0 ||
-	    expect_ok(gfx_display_owner_query(display, &owner),
+	if (expect_ok(gdi_display_disable(display), "display disable") != 0 ||
+	    expect_ok(gdi_display_owner_query(display, &owner),
 	    "owner query") != 0 || owner.gdo_active_scanouts != 0 ||
-	    query_fence(display, rfence2, GFX_SYNC_STATUS_SIGNALED,
+	    query_fence(display, rfence2, GDI_SYNC_STATUS_SIGNALED,
 	    "disabled release fence") != 0) {
 		(void) fprintf(stderr, "disable scanout mismatch\n");
 		goto out;
 	}
 
 	set_plane(&c, selected, selected, bo.gbc_handle, width, height,
-	    stride, 0, GFX_FORMAT_XRGB8888);
-	if (expect_ok(gfx_display_commit(display, &c),
+	    stride, 0, GDI_FORMAT_XRGB8888);
+	if (expect_ok(gdi_display_commit(display, &c),
 	    "reset base commit") != 0)
 		goto out;
 	commit3 = c.gdc_handle;
 	cfence3 = c.gdc_completion_fence_handle;
 	rfence3 = c.gdc_release_fence_handle;
-	if (expect_ok(gfx_sync_wait_one(display, cfence3, 0,
+	if (expect_ok(gdi_sync_wait_one(display, cfence3, 0,
 	    IGFX_SCANOUT_TIMEOUT_NS), "reset base completion") != 0 ||
-	    expect_ok(gfx_display_owner_query(display, &owner),
+	    expect_ok(gdi_display_owner_query(display, &owner),
 	    "owner query") != 0) {
 		(void) fprintf(stderr, "reset base query mismatch\n");
 		goto out;
 	}
 	reset_before = owner.gdo_reset_count;
-	if (expect_ok(gfx_display_reset(display,
-	    GFX_DISPLAY_RESET_FLAG_NONE), "display reset") != 0 ||
-	    expect_ok(gfx_display_owner_query(display, &owner),
+	if (expect_ok(gdi_display_reset(display,
+	    GDI_DISPLAY_RESET_FLAG_NONE), "display reset") != 0 ||
+	    expect_ok(gdi_display_owner_query(display, &owner),
 	    "owner query") != 0 ||
 	    owner.gdo_reset_count != reset_before + 1 ||
 	    owner.gdo_active_scanouts != 0 ||
-	    query_fence(display, rfence3, GFX_SYNC_STATUS_SIGNALED,
+	    query_fence(display, rfence3, GDI_SYNC_STATUS_SIGNALED,
 	    "reset release fence") != 0) {
 		(void) fprintf(stderr, "reset scanout mismatch\n");
 		goto out;
@@ -332,29 +332,29 @@ main(int argc, char *argv[])
 	rc = EXIT_SUCCESS;
 out:
 	if (commit1 != 0)
-		(void) gfx_display_commit_destroy(display, commit1);
+		(void) gdi_display_commit_destroy(display, commit1);
 	if (commit2 != 0)
-		(void) gfx_display_commit_destroy(display, commit2);
+		(void) gdi_display_commit_destroy(display, commit2);
 	if (commit3 != 0)
-		(void) gfx_display_commit_destroy(display, commit3);
+		(void) gdi_display_commit_destroy(display, commit3);
 	if (cfence1 != 0)
-		(void) gfx_sync_destroy(display, cfence1);
+		(void) gdi_sync_destroy(display, cfence1);
 	if (rfence1 != 0)
-		(void) gfx_sync_destroy(display, rfence1);
+		(void) gdi_sync_destroy(display, rfence1);
 	if (cfence2 != 0)
-		(void) gfx_sync_destroy(display, cfence2);
+		(void) gdi_sync_destroy(display, cfence2);
 	if (rfence2 != 0)
-		(void) gfx_sync_destroy(display, rfence2);
+		(void) gdi_sync_destroy(display, rfence2);
 	if (cfence3 != 0)
-		(void) gfx_sync_destroy(display, cfence3);
+		(void) gdi_sync_destroy(display, cfence3);
 	if (rfence3 != 0)
-		(void) gfx_sync_destroy(display, rfence3);
+		(void) gdi_sync_destroy(display, rfence3);
 	if (map != NULL)
 		(void) munmap((void *)map, (size_t)bo.gbc_alloc_size);
 	if (bo.gbc_handle != 0)
-		(void) gfx_bo_destroy(display, bo.gbc_handle);
+		(void) gdi_bo_destroy(display, bo.gbc_handle);
 	if (display >= 0) {
-		(void) gfx_display_owner_release(display, &owner);
+		(void) gdi_display_owner_release(display, &owner);
 		(void) close(display);
 	}
 	return (rc);

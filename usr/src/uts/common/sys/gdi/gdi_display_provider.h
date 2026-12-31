@@ -7,18 +7,18 @@
 
 /* Copyright 2026 Dylan Katz */
 
-#ifndef _SYS_GFX_GFX_DISPLAY_PROVIDER_H
-#define	_SYS_GFX_GFX_DISPLAY_PROVIDER_H
+#ifndef _SYS_GDI_GDI_DISPLAY_PROVIDER_H
+#define	_SYS_GDI_GDI_DISPLAY_PROVIDER_H
 
-#include <sys/gdi/gfx_provider.h>
-#include <sys/gdi/gfx_display.h>
-#include <sys/gdi/gfx_memory_provider.h>
+#include <sys/gdi/gdi_provider.h>
+#include <sys/gdi/gdi_display.h>
+#include <sys/gdi/gdi_memory_provider.h>
 
-#define	GFX_DISPLAY_PROVIDER_VERSION	3
-#define	GFX_DISPLAY_OPS_VERSION		1
+#define	GDI_DISPLAY_PROVIDER_VERSION	3
+#define	GDI_DISPLAY_OPS_VERSION		1
 
-#define	GFX_DISPLAY_COMPLETE_OK		0U
-#define	GFX_DISPLAY_COMPLETE_ERROR	1U
+#define	GDI_DISPLAY_COMPLETE_OK		0U
+#define	GDI_DISPLAY_COMPLETE_ERROR	1U
 
 /*
  * Validated plane state handed to display provider callbacks.  It contains
@@ -28,7 +28,7 @@
  * core holds the commit or scanout reference and must not be retained after
  * completion or scanout release.
  */
-typedef struct gfx_display_state_plane {
+typedef struct gdi_display_state_plane {
 	uint32_t gdsp_plane_id;
 	uint32_t gdsp_head_id;
 	uint32_t gdsp_format;
@@ -41,31 +41,31 @@ typedef struct gfx_display_state_plane {
 	uint64_t gdsp_offset;
 	uint64_t gdsp_bo_size;
 	void *gdsp_bo_kvaddr;
-	char gdsp_domain[GFX_MEMORY_DOMAIN_NAME_MAX];
-} gfx_display_state_plane_t;
+	char gdsp_domain[GDI_MEMORY_DOMAIN_NAME_MAX];
+} gdi_display_state_plane_t;
 
-typedef struct gfx_display_state {
+typedef struct gdi_display_state {
 	uint32_t gds_plane_count;
 	uint32_t gds_reserved0;
-	gfx_display_state_plane_t gds_planes[GFX_DISPLAY_MAX_PLANES];
-} gfx_display_state_t;
+	gdi_display_state_plane_t gds_planes[GDI_DISPLAY_MAX_PLANES];
+} gdi_display_state_t;
 
-typedef struct gfx_display_ops gfx_display_ops_t;
-typedef struct gfx_display_provider gfx_display_provider_t;
+typedef struct gdi_display_ops gdi_display_ops_t;
+typedef struct gdi_display_provider gdi_display_provider_t;
 
 /*
  * Display provider callbacks are invoked with the core lock held.  They must
  * not sleep, allocate blocking memory or call any gfx core entry point.
  * Commit completion is reported asynchronously through
- * gfx_display_commit_complete(), which is safe from thread or high-level
+ * gdi_display_commit_complete(), which is safe from thread or high-level
  * interrupt context; late, duplicate or post-reset completions are ignored.
  */
-struct gfx_display_ops {
+struct gdi_display_ops {
 	uint32_t gdo_size;
 	uint32_t gdo_version;
-	int (*gdo_validate)(void *priv, const gfx_display_state_t *state);
+	int (*gdo_validate)(void *priv, const gdi_display_state_t *state);
 	int (*gdo_commit)(void *priv, uint64_t commit_id,
-	    const gfx_display_state_t *state, uint32_t flags,
+	    const gdi_display_state_t *state, uint32_t flags,
 	    uint64_t delay_ns);
 	void (*gdo_cancel)(void *priv, uint64_t commit_id);
 	int (*gdo_disable_scanout)(void *priv);
@@ -73,28 +73,28 @@ struct gfx_display_ops {
 	int (*gdo_reset)(void *priv);
 };
 
-struct gfx_display_provider {
+struct gdi_display_provider {
 	uint32_t gdp_size;
 	uint32_t gdp_version;
 	const char *gdp_name;
 	uint32_t gdp_capabilities;
-	const gfx_display_connector_desc_t *gdp_connectors;
+	const gdi_display_connector_desc_t *gdp_connectors;
 	uint32_t gdp_connector_count;
-	const gfx_display_head_desc_t *gdp_heads;
+	const gdi_display_head_desc_t *gdp_heads;
 	uint32_t gdp_head_count;
-	const gfx_display_plane_desc_t *gdp_planes;
+	const gdi_display_plane_desc_t *gdp_planes;
 	uint32_t gdp_plane_count;
-	const gfx_display_ops_t *gdp_ops;
+	const gdi_display_ops_t *gdp_ops;
 	void *gdp_priv;
 };
 
 #ifdef _KERNEL
-extern int gfx_display_provider_register(
-    const gfx_display_provider_t *);
-extern int gfx_display_provider_unregister(
-    const gfx_display_provider_t *);
-extern int gfx_display_commit_complete(const gfx_display_provider_t *,
+extern int gdi_display_provider_register(
+    const gdi_display_provider_t *);
+extern int gdi_display_provider_unregister(
+    const gdi_display_provider_t *);
+extern int gdi_display_commit_complete(const gdi_display_provider_t *,
     uint64_t, uint32_t);
 #endif
 
-#endif /* _SYS_GFX_GFX_DISPLAY_PROVIDER_H */
+#endif /* _SYS_GDI_GDI_DISPLAY_PROVIDER_H */

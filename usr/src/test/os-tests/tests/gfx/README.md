@@ -108,7 +108,7 @@ mapping constraint/failure cases to userspace as `ENXIO`.
 
 ### Gate C accounting baseline
 
-`gate_c_baseline` uses `GFX_IOC_BO_ACCOUNTING` to verify global, per-client and
+`gate_c_baseline` uses `GDI_IOC_BO_ACCOUNTING` to verify global, per-client and
 per-domain counters increment correctly, remain charged while each reference is
 alive, return to baseline after all references drop, and allow a subsequent
 full client-limit allocation.
@@ -124,7 +124,7 @@ enforcement, malformed requests, canonical identity across nodes, `poll(2)` on
 exported fence descriptors, and both cross-role flows
 (render-completion-to-display-wait and display-release-to-accelerator-wait).
 Delayed completion uses the Gate D controlled test source
-(`GFX_SYNC_FLAG_TEST_DELAYED`), not hardware execution.
+(`GDI_SYNC_FLAG_TEST_DELAYED`), not hardware execution.
 
 `gate_d_withdraw` covers provider-death terminalization: withdrawing the
 synthetic provider errors fences and jobs bound to that role (including a

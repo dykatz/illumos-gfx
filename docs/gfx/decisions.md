@@ -59,25 +59,25 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 
 - Fences, binary sync objects and timelines are core-owned. Providers report
   completion to the core; userspace never signals completion fences.
-- `GFX_SYNC_KIND_FENCE` is one-shot with immutable terminal status
+- `GDI_SYNC_KIND_FENCE` is one-shot with immutable terminal status
   (`UNSIGNALED`, `SIGNALED`, `ERROR`). `SIGNAL`, `RESET` and `ERROR` ioctls
   fail `EACCES` on fences. Provider withdrawal errors bound sync objects but
   never overwrites an already-signaled completion fence.
-- `GFX_SYNC_KIND_BINARY` is mutable: `SIGNAL` sets, `RESET` clears, `ERROR`
-  terminalizes. `GFX_SYNC_KIND_TIMELINE` accepts strictly increasing signal
+- `GDI_SYNC_KIND_BINARY` is mutable: `SIGNAL` sets, `RESET` clears, `ERROR`
+  terminalizes. `GDI_SYNC_KIND_TIMELINE` accepts strictly increasing signal
   points; point 0 is the initial satisfied state and re-signalling an equal or
   lower point fails `EINVAL`.
-- `GFX_SYNC_WAIT` takes a bounded array (max 8) of `(handle, point)` entries
+- `GDI_SYNC_WAIT` takes a bounded array (max 8) of `(handle, point)` entries
   with `WAIT_ANY` or `WAIT_ALL`, relative timeout in nanoseconds, or
-  `GFX_SYNC_WAIT_INFINITE`. It is interruptible (`EINTR`), returns `ETIME` on
+  `GDI_SYNC_WAIT_INFINITE`. It is interruptible (`EINTR`), returns `ETIME` on
   timeout and `EIO` when any waited object has error status. Wait-before-signal
   is supported; `gsw_index` reports the first satisfied entry for `WAIT_ANY`.
 - Synchronization objects use the same per-open handle namespace and export/
-  import path as BOs, under `GFX_EXPORT_TYPE_FENCE` with the fence rights mask.
+  import path as BOs, under `GDI_EXPORT_TYPE_FENCE` with the fence rights mask.
   A zero export handle retains the Gate A descriptor-only prototype path.
 - Exported fence descriptors are pollable: `POLLIN` when signaled, `POLLERR`
   when errored. Event-loop waiters must hold the exported descriptor open.
-- The controlled Gate D test source is `GFX_SYNC_FLAG_TEST_DELAYED`: the core
+- The controlled Gate D test source is `GDI_SYNC_FLAG_TEST_DELAYED`: the core
   completes a fence after a bounded delay (max 60s). This is synthetic
   completion only and must not be presented as hardware evidence. The pending
   timer holds a reference, so the fence is released when the timer fires.
@@ -90,11 +90,11 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 
 - VM, job and reset ioctls are accelerator-role only. Display nodes reject
   them with `ENOTTY`; display commits never require a VM or scheduler.
-- A VM is a bounded VA space (page-aligned size, max `GFX_VM_MAX_VA_SIZE`,
-  max `GFX_VM_MAX_MAPPINGS` mappings, per-client and global VM limits). A bind
+- A VM is a bounded VA space (page-aligned size, max `GDI_VM_MAX_VA_SIZE`,
+  max `GDI_VM_MAX_MAPPINGS` mappings, per-client and global VM limits). A bind
   attaches a BO range at a page-aligned VA with explicit READ/WRITE rights and
   holds an explicit BO reference. Overlaps fail `EEXIST` unless
-  `GFX_VM_BIND_REPLACE` atomically removes overlapped mappings first.
+  `GDI_VM_BIND_REPLACE` atomically removes overlapped mappings first.
   Unbind removes mappings fully covered by the range (`ENOENT` if none) and
   makes the VA range immediately reusable. VM destroy releases all bindings
   and their BO references; VM handles and mappings are quarantined on
@@ -103,7 +103,7 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - A job submission is validated and snapshotted under the core lock: it holds
   explicit references to the optional VM, the explicit command/input BO and
   every input dependency fence (binary or timeline point). Jobs are bounded by
-  `GFX_JOB_MAX_DEPS`, per-client and global job limits (`ENOSPC`).
+  `GDI_JOB_MAX_DEPS`, per-client and global job limits (`ENOSPC`).
 - Each accepted job owns a core completion fence, returned as a sync handle
   and exportable across roles (render-job-completion-to-display-wait). Jobs
   wait for all dependencies before becoming active; a dependency error
@@ -115,15 +115,15 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   id and fence) instead of duplicating execution; this resolves ambiguous
   acceptance when result copyout fails after the job was linked. Destroying the
   job handle releases the token.
-- `GFX_IOC_ACCEL_RESET` is role-scoped and requires an active delegation with
-  `GFX_DELEGATION_CAP_RESET` (`EACCES` otherwise): successful reset
+- `GDI_IOC_ACCEL_RESET` is role-scoped and requires an active delegation with
+  `GDI_DELEGATION_CAP_RESET` (`EACCES` otherwise): successful reset
   terminalizes all pending and active jobs of that provider with `ERROR`; the
-  simulated failed reset (`GFX_RESET_FLAG_TEST_FAIL`) returns `EIO` and leaves
+  simulated failed reset (`GDI_RESET_FLAG_TEST_FAIL`) returns `EIO` and leaves
   jobs active and storage pinned so failure is never mistaken for reclamation.
   VM bindings remain valid across reset; provider translation invalidation is
   internal.
-- Accelerator provider KPI version 4 adds `gfx_accel_job_desc_t` and
-  `gao_submit_job(priv, desc)` to `gfx_accel_ops_t` (ops version 2). The core
+- Accelerator provider KPI version 4 adds `gdi_accel_job_desc_t` and
+  `gao_submit_job(priv, desc)` to `gdi_accel_ops_t` (ops version 2). The core
   passes a size/version-tagged descriptor containing the job id, engine,
   flags, optional job BO id/size/kernel virtual address and optional VM id
   while holding the core lock. `gao_submit_job` is preferred when non-NULL;
@@ -133,7 +133,7 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   with `ERROR`. `gao_cancel(priv, job_id)` is called with the core lock held
   when an active provider-dispatched job is terminalized by reset, withdrawal
   or dependency error. Providers report completion later through
-  `gfx_accel_job_complete(provider, job_id, status)`, which is safe from
+  `gdi_accel_job_complete(provider, job_id, status)`, which is safe from
   thread or high-level interrupt context; late, duplicate or post-reset
   completions are ignored without changing terminal state or reclaiming
   storage early. Providers without callbacks keep the core controlled test
@@ -156,25 +156,25 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - Job execution is therefore asynchronous under provider-certified completion;
   userspace waits on the job's completion fence or queries job state rather
   than expecting immediate completion from submission.
-- Controlled Gate D test execution flags (`GFX_JOB_FLAG_TEST_DELAYED`,
+- Controlled Gate D test execution flags (`GDI_JOB_FLAG_TEST_DELAYED`,
   `TEST_FAIL`, `TEST_STUCK`) are interpreted by the vgfx provider callback to
   stand in for hardware execution and are not hardware evidence.
 
 ## Accelerator engines, queues and scheduler helpers
 
-- Accelerator providers register engine descriptors (`gfx_engine_desc_t`,
+- Accelerator providers register engine descriptors (`gdi_engine_desc_t`,
   provider KPI version 2): engine id/name, capability mask (software-scheduled,
   hardware-scheduled, preemptible), priority levels, max queue depth and max
   active jobs.  The core validates and copies them at registration.  Display
   providers have no engines.  Not every accelerator must expose a
   software-scheduled engine; hardware-scheduled engines advertise capabilities
   and are not serialized by the core helper.
-- `GFX_IOC_ENGINE_QUERY` returns the provider's engine descriptors to userspace
+- `GDI_IOC_ENGINE_QUERY` returns the provider's engine descriptors to userspace
   (accelerator nodes only; `ENOTTY` on display).
-- `GFX_IOC_QUEUE_CREATE` creates an accelerator queue bound to one engine with
+- `GDI_IOC_QUEUE_CREATE` creates an accelerator queue bound to one engine with
   a priority in `[0, priorities)` and a depth up to the engine maximum (0
   selects the maximum). Priority above 0 requires an active delegation with
-  `GFX_DELEGATION_CAP_HIGH_PRIORITY` (`EACCES` otherwise).  Queues are per-open objects with canonical ids,
+  `GDI_DELEGATION_CAP_HIGH_PRIORITY` (`EACCES` otherwise).  Queues are per-open objects with canonical ids,
   bounded per client and globally (`ENOSPC`).  Unknown engines return `ENOENT`;
   out-of-range priority/depth return `EINVAL`.
 - Queue ordering is the advertised in-order software-scheduled contract: only
@@ -183,8 +183,8 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   engine has fewer than `max_active` active queued jobs.
 - Among runnable queues on one engine, the highest effective priority is
   selected.  Effective priority is `min(priority + skips /
-  GFX_SCHED_AGING_SKIPS, priorities - 1)`; skipped runnable queues gain a level
-  every `GFX_SCHED_AGING_SKIPS` dispatches, and equal effective priorities are
+  GDI_SCHED_AGING_SKIPS, priorities - 1)`; skipped runnable queues gain a level
+  every `GDI_SCHED_AGING_SKIPS` dispatches, and equal effective priorities are
   served least-recently-dispatched first.  This bounds starvation.
 - Job submission with `gjs_queue_handle == 0` keeps the direct synthetic
   submission path (no engine serialization).  A nonzero queue handle must
@@ -198,7 +198,7 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 ## Display ownership, commits and events (Gate E)
 
 - Display providers register topology descriptors (connectors, heads, planes)
-  and display callbacks (`gfx_display_ops_t`, provider KPI version 3, which
+  and display callbacks (`gdi_display_ops_t`, provider KPI version 3, which
   adds the core-owned BO kernel mapping to validated plane state for
   scanout programming).
   Descriptors are validated and copied at registration; the topology snapshot
@@ -207,7 +207,7 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   ioctls and render nodes reject display-only ioctls with `ENOTTY`.
 - Display ownership is exclusive per display provider and tied to the open
   file description. Acquiring while another open owns fails `EBUSY` unless
-  `GFX_DISPLAY_OWNER_FLAG_REVOKE` is set, which performs an explicit
+  `GDI_DISPLAY_OWNER_FLAG_REVOKE` is set, which performs an explicit
   revocation/handoff. Ownership changes increment the ownership generation,
   emit `OWNER_CHANGED` events and release active scanout (cancelling pending
   commits). Closing the owner open releases ownership automatically.
@@ -219,7 +219,7 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `ENOENT`; invalid handles return `EBADF`; missing READ rights or non-owner
   submission return `EACCES`; unsupported formats or incompatible domains
   return `ENOTSUP`; geometry/size constraints return `ENOSPC`.
-- `GFX_DISPLAY_COMMIT_FLAG_VALIDATE` validates without creating objects or
+- `GDI_DISPLAY_COMMIT_FLAG_VALIDATE` validates without creating objects or
   changing scanout. `BLOCKING` waits for input dependencies before acceptance
   and returns `ETIME`/`EINTR`/`EIO` without creating a commit on failure.
   Nonblocking commits return `PENDING` (dependencies) or `ACTIVE` (provider
@@ -227,7 +227,7 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - Each commit holds explicit BO, dependency sync, provider and fence
   references. Provider callbacks are invoked under the core lock and must not
   sleep or call core entry points; completion is reported through
-  `gfx_display_commit_complete()`, which is safe from thread or high-level
+  `gdi_display_commit_complete()`, which is safe from thread or high-level
   interrupt context and ignores late, duplicate or post-reset completions.
 - On successful completion the committed plane state becomes active scanout:
   the new BO is pinned and the previous scanout's release fence is signaled.
@@ -235,16 +235,16 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   buffer is superseded, explicitly disabled, reset or withdrawn. A failed
   commit after provider programming begins errors both its completion and
   release fences and leaves previous scanout intact.
-- `GFX_IOC_DISPLAY_DISABLE` explicitly stops scanout and releases its BO after
-  signalling the release fence. `GFX_IOC_DISPLAY_SET_POWER` off stops scanout,
+- `GDI_IOC_DISPLAY_DISABLE` explicitly stops scanout and releases its BO after
+  signalling the release fence. `GDI_IOC_DISPLAY_SET_POWER` off stops scanout,
   cancels pending/active commits and rejects new commits with `EIO` until
-  powered on. `GFX_IOC_DISPLAY_RESET` with `TEST_FAIL` returns `EIO` without
+  powered on. `GDI_IOC_DISPLAY_RESET` with `TEST_FAIL` returns `EIO` without
   changing commits or scanout; successful reset terminalizes commits and
   releases scanout. Controlled `TEST_DELAYED`/`TEST_FAIL`/`TEST_STUCK` commit
   flags are synthetic and not hardware evidence.
 - Display events use framed records with size, version, type, per-open
   monotonic sequence and `gethrtime` timestamps. Queues are bounded per open
-  (`GFX_DISPLAY_EVENT_QUEUE_MAX`); overflow drops new events, increments the
+  (`GDI_DISPLAY_EVENT_QUEUE_MAX`); overflow drops new events, increments the
   dropped counter and leaves sequence gaps for recovery. Reads are
   nonblocking and drain up to 16 records; the display node is pollable with
   `POLLIN` for queued events and `POLLERR` after provider withdrawal. Provider
@@ -277,7 +277,7 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   withdrawal terminalizes display commits and releases scanout while renderer
   BOs, exports, VM bindings and jobs remain valid through their own
   references. Concurrent commits and ownership revocation are serialized under
-  `gfx_lock`; revoked owners receive `ERROR` commits and `EACCES` on new
+  `gdi_lock`; revoked owners receive `ERROR` commits and `EACCES` on new
   mutations.
 
 ## Display leases (Gate E)
@@ -288,12 +288,12 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   bounded per client and globally (`ENOSPC`) and carry a monotonic generation
   incremented on revocation.
 - Lease handles use the per-open handle namespace; the lease is exportable as
-  `GFX_EXPORT_TYPE_LEASE` with the lease rights mask and importable only on an
+  `GDI_EXPORT_TYPE_LEASE` with the lease rights mask and importable only on an
   open of the same display provider. Importing on a render node fails `ENOTTY`
   and importing on a different display provider fails `EINVAL`. Leases never
   grant accelerator access.
 - A display open holding an active lease handle may acquire display ownership
-  with `GFX_DISPLAY_OWNER_FLAG_LEASE` and the lease handle. Lease acquisition
+  with `GDI_DISPLAY_OWNER_FLAG_LEASE` and the lease handle. Lease acquisition
   performs an explicit handoff of the current owner (releasing scanout and
   terminalizing its pending/active commits). Supplying both `REVOKE` and
   `LEASE`, or a missing/unknown lease handle, fails `EINVAL`/`EBADF`.
@@ -314,20 +314,20 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - Render-node delegation is separate from display leases and never grants
   display authority. A delegation is a core-owned exportable object bound to
   one accelerator provider with explicit capability bits:
-  `GFX_DELEGATION_CAP_RESET` (accelerator role reset),
-  `GFX_DELEGATION_CAP_HIGH_PRIORITY` (queue priority above 0) and the reserved
-  `GFX_DELEGATION_CAP_TELEMETRY` bit. Only render opens create/use delegation
+  `GDI_DELEGATION_CAP_RESET` (accelerator role reset),
+  `GDI_DELEGATION_CAP_HIGH_PRIORITY` (queue priority above 0) and the reserved
+  `GDI_DELEGATION_CAP_TELEMETRY` bit. Only render opens create/use delegation
   objects; display nodes reject the delegation ioctls with `ENOTTY`.
 - Delegation handles use the per-open handle namespace and export/import as
-  `GFX_EXPORT_TYPE_DELEGATION` with the delegation rights mask. Import is
+  `GDI_EXPORT_TYPE_DELEGATION` with the delegation rights mask. Import is
   limited to the same accelerator provider: render-node imports on a different
   provider fail `EINVAL` and display imports fail `ENOTTY`. Delegations are
   bounded per client and globally (`ENOSPC`) and carry a generation that
   increments on revocation.
 - Active delegation handles on an open grant their capabilities to that open.
   Queue creation with `gqc_priority > 0` requires an active delegation with
-  `GFX_DELEGATION_CAP_HIGH_PRIORITY` (`EACCES` otherwise); accelerator reset
-  requires `GFX_DELEGATION_CAP_RESET` (`EACCES` otherwise) after role/withdrawal
+  `GDI_DELEGATION_CAP_HIGH_PRIORITY` (`EACCES` otherwise); accelerator reset
+  requires `GDI_DELEGATION_CAP_RESET` (`EACCES` otherwise) after role/withdrawal
   checks (`ENOTTY`/`ENXIO`). Base render-node access (priority-0 queues, job
   submission, VM/BO operations) does not require delegation.
 - Only the creator open may revoke a delegation (`EACCES` otherwise).
@@ -476,9 +476,9 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   publication and rollback survive descriptor-allocation and copyout failure.
 - BO storage uses zero-filled `ddi_umem_alloc`, and is charged to the global
   pool, creating client and memory domain until the final reference drops.
-  Prototype limits are `GFX_BO_MAX_BYTES` and `GFX_BO_CLIENT_MAX_BYTES`, plus
+  Prototype limits are `GDI_BO_MAX_BYTES` and `GDI_BO_CLIENT_MAX_BYTES`, plus
   each domain's `gmd_max_bytes`.
-- `GFX_IOC_BO_ACCOUNTING` exposes global, creating-client and per-domain
+- `GDI_IOC_BO_ACCOUNTING` exposes global, creating-client and per-domain
   byte/count baselines for diagnostics and tests.
 - CPU mappings use `devmap`. The mmap offset encodes the per-open handle in the
   high 32 bits and a page-aligned BO offset in the low 32 bits. 32-bit consumers
@@ -486,7 +486,7 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - Attachments bind a BO to the provider role and target domain. Same-domain
   attachments are valid; cross-domain attachments require compatible import
   capabilities and IOMMU requirements.
-- `GFX_BO_ATTACH_SYNTHETIC_SCANOUT` and `GFX_BO_ATTACH_SYNTHETIC_JOB` are Gate C
+- `GDI_BO_ATTACH_SYNTHETIC_SCANOUT` and `GDI_BO_ATTACH_SYNTHETIC_JOB` are Gate C
   role-checked stand-ins for first-class scanout/job objects. They use the same
   reference and quarantine path but are not the final Gate D/E ABI.
 

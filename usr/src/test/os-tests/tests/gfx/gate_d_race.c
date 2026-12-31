@@ -70,9 +70,9 @@ ms(uint64_t millis)
 static int
 accounting(int fd, uint64_t *client, uint64_t *global)
 {
-	gfx_ioc_bo_accounting_t acct;
+	gdi_ioc_bo_accounting_t acct;
 
-	if (gfx_bo_accounting(fd, "vgfx-core0", &acct) != 0)
+	if (gdi_bo_accounting(fd, "vgfx-core0", &acct) != 0)
 		return (-1);
 	if (client != NULL)
 		*client = acct.gbz_client_bytes;
@@ -84,18 +84,18 @@ accounting(int fd, uint64_t *client, uint64_t *global)
 static int
 submit_stress(int fd, uint32_t queue, uint64_t token_base)
 {
-	gfx_ioc_job_submit_t js;
+	gdi_ioc_job_submit_t js;
 	uint32_t i;
 	int tries;
 
 	for (i = 0; i < 40; i++) {
 		(void) memset(&js, 0, sizeof (js));
-		js.gjs_flags = GFX_JOB_FLAG_TEST_DELAYED;
+		js.gjs_flags = GDI_JOB_FLAG_TEST_DELAYED;
 		js.gjs_signal_delay_ns = (uint64_t)((i % 5) + 1) * ms(1);
 		js.gjs_queue_handle = queue;
 		js.gjs_token = token_base + i + 1;
 		for (tries = 0; tries < 1000; tries++) {
-			if (gfx_job_submit(fd, &js) == 0)
+			if (gdi_job_submit(fd, &js) == 0)
 				break;
 			if (errno != ENOSPC)
 				return (-1);
@@ -103,11 +103,11 @@ submit_stress(int fd, uint32_t queue, uint64_t token_base)
 		}
 		if (tries == 1000)
 			return (-1);
-		if (gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
+		if (gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
 		    ms(3000)) != 0 && errno != EIO)
 			return (-1);
-		if (gfx_job_destroy(fd, js.gjs_job_handle) != 0 ||
-		    gfx_sync_destroy(fd, js.gjs_fence_handle) != 0)
+		if (gdi_job_destroy(fd, js.gjs_job_handle) != 0 ||
+		    gdi_sync_destroy(fd, js.gjs_fence_handle) != 0)
 			return (-1);
 	}
 	return (0);
@@ -117,14 +117,14 @@ int
 main(int argc, char *argv[])
 {
 	const char *render_path = argc > 2 ? argv[2] : "/dev/gfx/render0";
-	gfx_ioc_job_submit_t js;
-	gfx_ioc_job_query_t jq;
-	gfx_ioc_sync_query_t sq;
-	gfx_ioc_queue_create_t qc;
-	gfx_ioc_delegation_t del;
-	gfx_ioc_bo_create_t bo;
-	gfx_ioc_vm_create_t vmc;
-	gfx_ioc_vm_query_t vmq;
+	gdi_ioc_job_submit_t js;
+	gdi_ioc_job_query_t jq;
+	gdi_ioc_sync_query_t sq;
+	gdi_ioc_queue_create_t qc;
+	gdi_ioc_delegation_t del;
+	gdi_ioc_bo_create_t bo;
+	gdi_ioc_vm_create_t vmc;
+	gdi_ioc_vm_query_t vmq;
 	uint32_t queue = 0;
 	uint32_t vm = 0;
 	uint64_t base = 0;
@@ -149,45 +149,45 @@ main(int argc, char *argv[])
 	render = open_node(render_path);
 	if (render < 0)
 		goto out;
-	if (expect_ok(gfx_accel_delegation_create(render,
-	    GFX_DELEGATION_CAP_ALL, &del), "delegation") != 0)
+	if (expect_ok(gdi_accel_delegation_create(render,
+	    GDI_DELEGATION_CAP_ALL, &del), "delegation") != 0)
 		goto out;
 	if (accounting(render, &base, &global_base) != 0)
 		goto out;
 
 	/* 1. Late provider completion after reset must be ignored. */
-	js.gjs_flags = GFX_JOB_FLAG_TEST_DELAYED;
+	js.gjs_flags = GDI_JOB_FLAG_TEST_DELAYED;
 	js.gjs_signal_delay_ns = ms(300);
 	js.gjs_token = 1;
-	if (expect_ok(gfx_job_submit(render, &js), "submit delayed job") != 0 ||
-	    js.gjs_state != GFX_JOB_STATE_ACTIVE ||
-	    expect_ok(gfx_accel_reset(render, GFX_RESET_FLAG_NONE),
+	if (expect_ok(gdi_job_submit(render, &js), "submit delayed job") != 0 ||
+	    js.gjs_state != GDI_JOB_STATE_ACTIVE ||
+	    expect_ok(gdi_accel_reset(render, GDI_RESET_FLAG_NONE),
 	    "reset active job") != 0 ||
-	    expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
+	    expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
 	    "query reset job") != 0 ||
-	    jq.gjq_state != GFX_JOB_STATE_ERROR ||
-	    expect_errno(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
+	    jq.gjq_state != GDI_JOB_STATE_ERROR ||
+	    expect_errno(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(1000)), EIO, "wait reset job fence") != 0)
 		goto out;
 	(void) usleep(500 * 1000);
-	if (expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
+	if (expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
 	    "query late completion job") != 0 ||
-	    jq.gjq_state != GFX_JOB_STATE_ERROR ||
-	    expect_ok(gfx_sync_query(render, js.gjs_fence_handle, &sq),
+	    jq.gjq_state != GDI_JOB_STATE_ERROR ||
+	    expect_ok(gdi_sync_query(render, js.gjs_fence_handle, &sq),
 	    "query late completion fence") != 0 ||
-	    sq.gsq_status != GFX_SYNC_STATUS_ERROR) {
+	    sq.gsq_status != GDI_SYNC_STATUS_ERROR) {
 		(void) fprintf(stderr,
 		    "late provider completion altered reset state\n");
 		goto out;
 	}
-	if (expect_ok(gfx_job_destroy(render, js.gjs_job_handle),
+	if (expect_ok(gdi_job_destroy(render, js.gjs_job_handle),
 	    "destroy job") != 0 ||
-	    expect_ok(gfx_sync_destroy(render, js.gjs_fence_handle),
+	    expect_ok(gdi_sync_destroy(render, js.gjs_fence_handle),
 	    "destroy fence") != 0)
 		goto out;
 
 	/* 2. Concurrent job submission and reset. */
-	if (expect_ok(gfx_queue_create(render, 0, 0, 16, &qc),
+	if (expect_ok(gdi_queue_create(render, 0, 0, 16, &qc),
 	    "create stress queue") != 0)
 		goto out;
 	queue = qc.gqc_handle;
@@ -202,7 +202,7 @@ main(int argc, char *argv[])
 	pid = fork();
 	if (pid == 0) {
 		for (i = 0; i < 80; i++) {
-			if (gfx_accel_reset(render, GFX_RESET_FLAG_NONE) != 0)
+			if (gdi_accel_reset(render, GDI_RESET_FLAG_NONE) != 0)
 				_exit(1);
 			(void) usleep(3000);
 		}
@@ -218,17 +218,17 @@ main(int argc, char *argv[])
 		}
 	}
 	(void) usleep(200 * 1000);
-	if (expect_ok(gfx_accel_reset(render, GFX_RESET_FLAG_NONE),
+	if (expect_ok(gdi_accel_reset(render, GDI_RESET_FLAG_NONE),
 	    "final stress reset") != 0 ||
-	    expect_ok(gfx_queue_destroy(render, queue),
+	    expect_ok(gdi_queue_destroy(render, queue),
 	    "destroy stress queue") != 0)
 		goto out;
 	queue = 0;
 
 	/* 3. Concurrent VM bind/unbind and reset. */
-	if (expect_ok(gfx_bo_create(render, page_size, "vgfx-core0",
-	    GFX_EXPORT_BO_RIGHTS, &bo), "create BO") != 0 ||
-	    expect_ok(gfx_vm_create(render, (uint64_t)page_size * 64, &vmc),
+	if (expect_ok(gdi_bo_create(render, page_size, "vgfx-core0",
+	    GDI_EXPORT_BO_RIGHTS, &bo), "create BO") != 0 ||
+	    expect_ok(gdi_vm_create(render, (uint64_t)page_size * 64, &vmc),
 	    "create VM") != 0)
 		goto out;
 	vm = vmc.gvc_handle;
@@ -238,15 +238,15 @@ main(int argc, char *argv[])
 		uint32_t m;
 
 		for (iter = 0; iter < 200; iter++) {
-			if (gfx_vm_bind(render, vm, bo.gbc_handle, 0,
-			    page_size, GFX_VM_PROT_READ, 0, &m) != 0 ||
-			    gfx_vm_unbind(render, vm, 0, page_size) != 0)
+			if (gdi_vm_bind(render, vm, bo.gbc_handle, 0,
+			    page_size, GDI_VM_PROT_READ, 0, &m) != 0 ||
+			    gdi_vm_unbind(render, vm, 0, page_size) != 0)
 				_exit(1);
 		}
 		_exit(0);
 	}
 	for (i = 0; i < 20; i++) {
-		if (gfx_accel_reset(render, GFX_RESET_FLAG_NONE) != 0) {
+		if (gdi_accel_reset(render, GDI_RESET_FLAG_NONE) != 0) {
 			(void) fprintf(stderr, "VM race reset failed\n");
 			goto out;
 		}
@@ -257,51 +257,51 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "VM bind/unbind race child failed\n");
 		goto out;
 	}
-	if (expect_ok(gfx_vm_query(render, vm, &vmq), "query VM") != 0 ||
+	if (expect_ok(gdi_vm_query(render, vm, &vmq), "query VM") != 0 ||
 	    vmq.gvq_mappings != 0) {
 		(void) fprintf(stderr, "VM race left mappings behind\n");
 		goto out;
 	}
-	if (expect_ok(gfx_vm_destroy(render, vm), "destroy VM") != 0)
+	if (expect_ok(gdi_vm_destroy(render, vm), "destroy VM") != 0)
 		goto out;
 	vm = 0;
-	if (expect_ok(gfx_bo_destroy(render, bo.gbc_handle),
+	if (expect_ok(gdi_bo_destroy(render, bo.gbc_handle),
 	    "destroy BO") != 0)
 		goto out;
 	bo.gbc_handle = 0;
 
 	/* 4. Queue destruction racing with submission. */
-	if (expect_ok(gfx_queue_create(render, 0, 0, 8, &qc),
+	if (expect_ok(gdi_queue_create(render, 0, 0, 8, &qc),
 	    "create race queue") != 0)
 		goto out;
 	queue = qc.gqc_handle;
 	pid = fork();
 	if (pid == 0) {
 		uint32_t iter;
-		gfx_ioc_job_submit_t cj;
+		gdi_ioc_job_submit_t cj;
 
 		for (iter = 0; iter < 30; iter++) {
 			(void) memset(&cj, 0, sizeof (cj));
-			cj.gjs_flags = GFX_JOB_FLAG_TEST_DELAYED;
+			cj.gjs_flags = GDI_JOB_FLAG_TEST_DELAYED;
 			cj.gjs_signal_delay_ns = ms(5);
 			cj.gjs_queue_handle = queue;
 			cj.gjs_token = 500 + iter;
-			if (gfx_job_submit(render, &cj) != 0) {
+			if (gdi_job_submit(render, &cj) != 0) {
 				if (errno == EBADF)
 					break;
 				_exit(1);
 			}
-			if (gfx_sync_wait_one(render, cj.gjs_fence_handle, 0,
+			if (gdi_sync_wait_one(render, cj.gjs_fence_handle, 0,
 			    ms(3000)) != 0 && errno != EIO)
 				_exit(1);
-			if (gfx_job_destroy(render, cj.gjs_job_handle) != 0 ||
-			    gfx_sync_destroy(render, cj.gjs_fence_handle) != 0)
+			if (gdi_job_destroy(render, cj.gjs_job_handle) != 0 ||
+			    gdi_sync_destroy(render, cj.gjs_fence_handle) != 0)
 				_exit(1);
 		}
 		_exit(0);
 	}
 	(void) usleep(30 * 1000);
-	if (expect_ok(gfx_queue_destroy(render, queue),
+	if (expect_ok(gdi_queue_destroy(render, queue),
 	    "destroy racing queue") != 0)
 		goto out;
 	queue = 0;
@@ -310,7 +310,7 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "queue destroy race child failed\n");
 		goto out;
 	}
-	if (expect_ok(gfx_accel_reset(render, GFX_RESET_FLAG_NONE),
+	if (expect_ok(gdi_accel_reset(render, GDI_RESET_FLAG_NONE),
 	    "final queue race reset") != 0)
 		goto out;
 
@@ -331,11 +331,11 @@ main(int argc, char *argv[])
 
 out:
 	if (queue != 0)
-		(void) gfx_queue_destroy(render, queue);
+		(void) gdi_queue_destroy(render, queue);
 	if (vm != 0)
-		(void) gfx_vm_destroy(render, vm);
+		(void) gdi_vm_destroy(render, vm);
 	if (bo.gbc_handle != 0)
-		(void) gfx_bo_destroy(render, bo.gbc_handle);
+		(void) gdi_bo_destroy(render, bo.gbc_handle);
 	if (render >= 0)
 		(void) close(render);
 	return (rc);

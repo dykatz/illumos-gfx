@@ -6,7 +6,7 @@ This document explains the implementation lifetime model behind
 
 ## Locking and registry model
 
-All core registries and identity state are protected by a single `gfx_lock` in
+All core registries and identity state are protected by a single `gdi_lock` in
 `gdi`:
 
 - display and accelerator provider lists;
@@ -16,7 +16,7 @@ All core registries and identity state are protected by a single `gfx_lock` in
 - clone-id and object ID allocators.
 
 The `gfx` driver shim forwards device-node operations to core entry points.
-Records are allocated with `KM_SLEEP` before taking `gfx_lock`, and minor-node
+Records are allocated with `KM_SLEEP` before taking `gdi_lock`, and minor-node
 creation/removal is performed outside the lock.
 
 ## Providers and opens
@@ -78,11 +78,11 @@ path with role checks until first-class Gate D/E objects exist.
 ## Synchronization objects (Gate D)
 
 Fences, binary sync objects and timelines are core-owned and live in their own
-registry protected by `gfx_lock`. Every per-open handle and export holds an
+registry protected by `gdi_lock`. Every per-open handle and export holds an
 explicit sync reference; handle destroy, open teardown and export release drop
 those references independently.
 
-- Waiters block on a single core `gfx_sync_cv` broadcast with `gfx_lock` held.
+- Waiters block on a single core `gdi_sync_cv` broadcast with `gdi_lock` held.
   Every state change broadcasts and calls `pollwakeup`; no completion or lock
   is ever held while blocking on hardware or another subsystem.
 - Delayed test-source fences schedule a `timeout(9F)` callback. The pending
@@ -101,7 +101,7 @@ those references independently.
 
 ## Accelerator VMs, jobs and reset (Gate D)
 
-VMs and jobs live in core registries under `gfx_lock`, with per-open handle
+VMs and jobs live in core registries under `gdi_lock`, with per-open handle
 tables and canonical object IDs like BOs and sync objects.
 
 - A VM holds one reference to its provider and one BO reference per binding.
@@ -119,7 +119,7 @@ tables and canonical object IDs like BOs and sync objects.
 - A job holds explicit references to its VM, explicit BO and dependency sync
   objects. Those references are the snapshot that guarantees late completion,
   handle close or VA reuse cannot free backing memory while the job is active.
-- Job progress is driven under `gfx_lock` whenever a dependency sync object
+- Job progress is driven under `gdi_lock` whenever a dependency sync object
   changes state (signal, timer completion, error, withdrawal). Iteration holds
   a temporary job reference and restarts after any terminalization so freeing a
   job can never invalidate the scan.
@@ -139,7 +139,7 @@ a queue handle marks the queue detached and drops the handle reference; live
 jobs keep the queue and its provider reference alive until they terminalize and
 are freed.
 
-The software scheduler runs under `gfx_lock` from dependency progress, job
+The software scheduler runs under `gdi_lock` from dependency progress, job
 terminalization and submission. It scans the bounded queue and job registries
 (no provider callbacks, no sleeping), selects one runnable queue head per pass
 and dispatches it. Reentrant dispatch caused by an immediately terminalizing
@@ -150,11 +150,11 @@ terminalization so freeing cannot invalidate a scan.
 ## Provider completion callbacks (Gate D)
 
 `gao_submit_job` (or the older `gao_submit` fallback) and `gao_cancel`
-execute with `gfx_lock` held. They must not sleep, allocate blocking memory,
+execute with `gdi_lock` held. They must not sleep, allocate blocking memory,
 call any gfx core entry point, or invoke another provider. A provider that
 needs deferred work schedules its own taskq, timer or interrupt and later
-calls `gfx_accel_job_complete(provider, job_id, status)` from thread or
-high-level interrupt context; that KPI takes `gfx_lock`, looks up the
+calls `gdi_accel_job_complete(provider, job_id, status)` from thread or
+high-level interrupt context; that KPI takes `gdi_lock`, looks up the
 provider and job, and terminalizes the job if it is still active and
 provider-owned. If the provider withdrew, the job was reset, or the job is
 already terminal, the completion is ignored and returns success, so late DMA
@@ -169,7 +169,7 @@ and removes the DDI interrupt, then drains both taskqs before destroying the
 provider state.
 
 Provider callback bookkeeping uses its own lock (for vgfx, `vs_lock`), always
-acquired after `gfx_lock`. Callback paths release their own lock before
+acquired after `gdi_lock`. Callback paths release their own lock before
 entering the core KPI, so there is no reverse lock order. Provider detach
 unregisters the role (which cancels bound jobs), drains any in-flight
 completion callbacks, and only then frees provider state.
@@ -196,15 +196,15 @@ so core can release scanout safely; renderer storage remains alive through its
 own handles, exports or jobs.
 
 Display provider callbacks (`gdo_validate`, `gdo_commit`, `gdo_cancel`,
-`gdo_disable_scanout`, `gdo_set_power`, `gdo_reset`) run under `gfx_lock` and
-must not sleep or call core entry points. `gfx_display_commit_complete()` takes
-`gfx_lock` and safely ignores completions for withdrawn providers, reset
+`gdo_disable_scanout`, `gdo_set_power`, `gdo_reset`) run under `gdi_lock` and
+must not sleep or call core entry points. `gdi_display_commit_complete()` takes
+`gdi_lock` and safely ignores completions for withdrawn providers, reset
 commits or already-terminal commits. Provider completion bookkeeping uses its
-own lock after `gfx_lock`, and provider detach drains in-flight display and job
+own lock after `gdi_lock`, and provider detach drains in-flight display and job
 completion callbacks before freeing state.
 
 Display event queues are fixed per-open ring buffers, so event posting under
-`gfx_lock` cannot allocate or sleep. Overflow drops new records, increments
+`gdi_lock` cannot allocate or sleep. Overflow drops new records, increments
 the open's dropped counter and preserves sequence gaps. Poll waiters register
 on the per-open pollhead; event posting and provider withdrawal wake them.
 
@@ -224,7 +224,7 @@ role record until their final references drop.
 
 ## Display leases (Gate E)
 
-Lease objects live in their own core list under `gfx_lock`. Each lease holds
+Lease objects live in their own core list under `gdi_lock`. Each lease holds
 an explicit provider reference and creator-open reference; each per-open lease
 handle and exported FD holds a lease reference. When the last handle, export
 and provider owner-lease reference drop, the lease is freed and releases the
@@ -238,7 +238,7 @@ FD export/import uses the same vnode/file lifetime rules as BOs and fences.
 
 ## Render delegation and FD zones (Gate E)
 
-Accelerator delegation objects live in their own core list under `gfx_lock`.
+Accelerator delegation objects live in their own core list under `gdi_lock`.
 Each delegation holds an explicit provider reference and creator-open
 reference; per-open delegation handles and exported FDs hold delegation
 references. Delegation revocation only marks the object `REVOKED` and bumps

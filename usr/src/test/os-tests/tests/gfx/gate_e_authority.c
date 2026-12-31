@@ -142,14 +142,14 @@ reload_vgfx(void)
 static int
 priority_queue(int fd, uint32_t priority)
 {
-	gfx_ioc_queue_create_t qc;
+	gdi_ioc_queue_create_t qc;
 	int rv;
 	int saved;
 
-	rv = gfx_queue_create(fd, 0, priority, 2, &qc);
+	rv = gdi_queue_create(fd, 0, priority, 2, &qc);
 	saved = errno;
 	if (rv == 0)
-		(void) gfx_queue_destroy(fd, qc.gqc_handle);
+		(void) gdi_queue_destroy(fd, qc.gqc_handle);
 	errno = saved;
 	return (rv);
 }
@@ -157,21 +157,21 @@ priority_queue(int fd, uint32_t priority)
 static int
 base_job(int fd, uint64_t token)
 {
-	gfx_ioc_job_submit_t js;
+	gdi_ioc_job_submit_t js;
 
 	(void) memset(&js, 0, sizeof (js));
-	js.gjs_flags = GFX_JOB_FLAG_TEST_DELAYED;
+	js.gjs_flags = GDI_JOB_FLAG_TEST_DELAYED;
 	js.gjs_signal_delay_ns = ms(10);
 	js.gjs_token = token;
-	if (gfx_job_submit(fd, &js) != 0)
+	if (gdi_job_submit(fd, &js) != 0)
 		return (-1);
-	if (gfx_sync_wait_one(fd, js.gjs_fence_handle, 0, ms(2000)) != 0) {
-		(void) gfx_job_destroy(fd, js.gjs_job_handle);
-		(void) gfx_sync_destroy(fd, js.gjs_fence_handle);
+	if (gdi_sync_wait_one(fd, js.gjs_fence_handle, 0, ms(2000)) != 0) {
+		(void) gdi_job_destroy(fd, js.gjs_job_handle);
+		(void) gdi_sync_destroy(fd, js.gjs_fence_handle);
 		return (-1);
 	}
-	(void) gfx_job_destroy(fd, js.gjs_job_handle);
-	(void) gfx_sync_destroy(fd, js.gjs_fence_handle);
+	(void) gdi_job_destroy(fd, js.gjs_job_handle);
+	(void) gdi_sync_destroy(fd, js.gjs_fence_handle);
 	return (0);
 }
 
@@ -181,7 +181,7 @@ main(int argc, char *argv[])
 	const char *display_path = argc > 1 ? argv[1] : "/dev/gfx/display0";
 	const char *render_path = argc > 2 ? argv[2] : "/dev/gfx/render0";
 	const char *render1_path = argc > 3 ? argv[3] : "/dev/gfx/render1";
-	gfx_ioc_delegation_t d1, d2, dq;
+	gdi_ioc_delegation_t d1, d2, dq;
 	uint32_t hp = 0, reset_del = 0, hp_b = 0, reset_b = 0;
 	uint32_t rc_del = 0, rw_del = 0, rw_b = 0;
 	uint32_t oid, rights, handle;
@@ -199,38 +199,38 @@ main(int argc, char *argv[])
 		goto out;
 
 	/* Wrong-node rejection. */
-	if (expect_errno(gfx_accel_delegation_create(display,
-	    GFX_DELEGATION_CAP_ALL, &d1), ENOTTY,
+	if (expect_errno(gdi_accel_delegation_create(display,
+	    GDI_DELEGATION_CAP_ALL, &d1), ENOTTY,
 	    "display delegation create") != 0 ||
-	    expect_errno(gfx_accel_delegation_query(display, 1, &dq),
+	    expect_errno(gdi_accel_delegation_query(display, 1, &dq),
 	    ENOTTY, "display delegation query") != 0 ||
-	    expect_errno(gfx_accel_delegation_revoke(display, 1, &dq),
+	    expect_errno(gdi_accel_delegation_revoke(display, 1, &dq),
 	    ENOTTY, "display delegation revoke") != 0 ||
-	    expect_errno(gfx_accel_delegation_destroy(display, 1),
+	    expect_errno(gdi_accel_delegation_destroy(display, 1),
 	    ENOTTY, "display delegation destroy") != 0)
 		goto out;
 
 	/* Validation and capability enforcement. */
-	if (expect_errno(gfx_accel_delegation_create(render, 0, &d1), EINVAL,
+	if (expect_errno(gdi_accel_delegation_create(render, 0, &d1), EINVAL,
 	    "zero caps") != 0 ||
-	    expect_errno(gfx_accel_delegation_create(render,
+	    expect_errno(gdi_accel_delegation_create(render,
 	    0x80000000U, &d1), EINVAL, "unknown caps") != 0)
 		goto out;
 	if (expect_errno(priority_queue(rb, 1), EACCES,
 	    "priority without delegation") != 0 ||
 	    expect_ok(priority_queue(rb, 0), "base priority") != 0)
 		goto out;
-	if (expect_ok(gfx_accel_delegation_create(render,
-	    GFX_DELEGATION_CAP_HIGH_PRIORITY, &d1),
+	if (expect_ok(gdi_accel_delegation_create(render,
+	    GDI_DELEGATION_CAP_HIGH_PRIORITY, &d1),
 	    "create high priority delegation") != 0 ||
-	    d1.gdlg_state != GFX_DELEGATION_STATE_ACTIVE ||
+	    d1.gdlg_state != GDI_DELEGATION_STATE_ACTIVE ||
 	    d1.gdlg_generation != 1 || d1.gdlg_object_id == 0)
 		goto out;
 	hp = d1.gdlg_handle;
-	if (gfx_accel_delegation_query(render, hp, &dq) != 0 ||
+	if (gdi_accel_delegation_query(render, hp, &dq) != 0 ||
 	    dq.gdlg_object_id != d1.gdlg_object_id ||
-	    dq.gdlg_caps != GFX_DELEGATION_CAP_HIGH_PRIORITY ||
-	    dq.gdlg_state != GFX_DELEGATION_STATE_ACTIVE) {
+	    dq.gdlg_caps != GDI_DELEGATION_CAP_HIGH_PRIORITY ||
+	    dq.gdlg_state != GDI_DELEGATION_STATE_ACTIVE) {
 		(void) fprintf(stderr, "delegation query mismatch\n");
 		goto out;
 	}
@@ -238,57 +238,57 @@ main(int argc, char *argv[])
 		goto out;
 
 	/* Export/import separation. */
-	if (expect_ok(gfx_accel_delegation_export(render, hp,
-	    GFX_EXPORT_DELEGATION_RIGHTS, &oid, &lfd), "delegation export")
+	if (expect_ok(gdi_accel_delegation_export(render, hp,
+	    GDI_EXPORT_DELEGATION_RIGHTS, &oid, &lfd), "delegation export")
 	    != 0 || oid != d1.gdlg_object_id)
 		goto out;
-	if (expect_errno(gfx_accel_delegation_import(display,
-	    GFX_EXPORT_DELEGATION_RIGHTS, lfd, &oid, &rights, &handle),
+	if (expect_errno(gdi_accel_delegation_import(display,
+	    GDI_EXPORT_DELEGATION_RIGHTS, lfd, &oid, &rights, &handle),
 	    ENOTTY, "display delegation import") != 0 ||
-	    expect_errno(gfx_accel_delegation_import(r1,
-	    GFX_EXPORT_DELEGATION_RIGHTS, lfd, &oid, &rights, &handle),
+	    expect_errno(gdi_accel_delegation_import(r1,
+	    GDI_EXPORT_DELEGATION_RIGHTS, lfd, &oid, &rights, &handle),
 	    EINVAL, "cross-provider delegation import") != 0 ||
-	    expect_ok(gfx_accel_delegation_import(rb,
-	    GFX_EXPORT_DELEGATION_RIGHTS, lfd, &oid, &rights, &hp_b),
+	    expect_ok(gdi_accel_delegation_import(rb,
+	    GDI_EXPORT_DELEGATION_RIGHTS, lfd, &oid, &rights, &hp_b),
 	    "delegation import") != 0)
 		goto out;
 	(void) close(lfd);
 	lfd = -1;
 	if (expect_ok(priority_queue(rb, 1), "imported priority") != 0)
 		goto out;
-	if (expect_errno(gfx_accel_reset(rb, GFX_RESET_FLAG_NONE), EACCES,
+	if (expect_errno(gdi_accel_reset(rb, GDI_RESET_FLAG_NONE), EACCES,
 	    "reset without delegation") != 0)
 		goto out;
 
 	/* Reset requires a separate RESET capability. */
-	if (expect_ok(gfx_accel_delegation_create(render,
-	    GFX_DELEGATION_CAP_RESET, &d2), "reset delegation") != 0)
+	if (expect_ok(gdi_accel_delegation_create(render,
+	    GDI_DELEGATION_CAP_RESET, &d2), "reset delegation") != 0)
 		goto out;
 	reset_del = d2.gdlg_handle;
-	if (expect_ok(gfx_accel_delegation_export(render, reset_del,
-	    GFX_EXPORT_DELEGATION_RIGHTS, &oid, &lfd), "reset export") != 0 ||
-	    expect_ok(gfx_accel_delegation_import(rb,
-	    GFX_EXPORT_DELEGATION_RIGHTS, lfd, &oid, &rights, &reset_b),
+	if (expect_ok(gdi_accel_delegation_export(render, reset_del,
+	    GDI_EXPORT_DELEGATION_RIGHTS, &oid, &lfd), "reset export") != 0 ||
+	    expect_ok(gdi_accel_delegation_import(rb,
+	    GDI_EXPORT_DELEGATION_RIGHTS, lfd, &oid, &rights, &reset_b),
 	    "reset import") != 0)
 		goto out;
 	(void) close(lfd);
 	lfd = -1;
-	if (expect_errno(gfx_accel_reset(rb, GFX_RESET_FLAG_TEST_FAIL), EIO,
+	if (expect_errno(gdi_accel_reset(rb, GDI_RESET_FLAG_TEST_FAIL), EIO,
 	    "delegated failed reset") != 0 ||
-	    expect_ok(gfx_accel_reset(rb, GFX_RESET_FLAG_NONE),
+	    expect_ok(gdi_accel_reset(rb, GDI_RESET_FLAG_NONE),
 	    "delegated reset") != 0)
 		goto out;
 
 	/* Revocation removes capabilities but keeps base render access. */
-	if (expect_errno(gfx_accel_delegation_revoke(rb, hp_b, &dq), EACCES,
+	if (expect_errno(gdi_accel_delegation_revoke(rb, hp_b, &dq), EACCES,
 	    "non-creator revoke") != 0 ||
-	    expect_ok(gfx_accel_delegation_revoke(render, hp, &dq),
+	    expect_ok(gdi_accel_delegation_revoke(render, hp, &dq),
 	    "revoke high priority delegation") != 0 ||
-	    dq.gdlg_state != GFX_DELEGATION_STATE_REVOKED ||
+	    dq.gdlg_state != GDI_DELEGATION_STATE_REVOKED ||
 	    dq.gdlg_generation <= 1)
 		goto out;
-	if (gfx_accel_delegation_query(rb, hp_b, &dq) != 0 ||
-	    dq.gdlg_state != GFX_DELEGATION_STATE_REVOKED) {
+	if (gdi_accel_delegation_query(rb, hp_b, &dq) != 0 ||
+	    dq.gdlg_state != GDI_DELEGATION_STATE_REVOKED) {
 		(void) fprintf(stderr, "imported delegation not revoked\n");
 		goto out;
 	}
@@ -296,19 +296,19 @@ main(int argc, char *argv[])
 	    "revoked priority") != 0 ||
 	    expect_ok(priority_queue(rb, 0), "base priority after revoke")
 	    != 0 ||
-	    expect_ok(gfx_accel_reset(rb, GFX_RESET_FLAG_NONE),
+	    expect_ok(gdi_accel_reset(rb, GDI_RESET_FLAG_NONE),
 	    "separate reset delegation survives") != 0 ||
 	    expect_ok(base_job(rb, 1), "base job after revoke") != 0)
 		goto out;
-	if (expect_ok(gfx_accel_delegation_revoke(render, reset_del, &dq),
+	if (expect_ok(gdi_accel_delegation_revoke(render, reset_del, &dq),
 	    "revoke reset delegation") != 0 ||
-	    expect_errno(gfx_accel_reset(rb, GFX_RESET_FLAG_NONE), EACCES,
+	    expect_errno(gdi_accel_reset(rb, GDI_RESET_FLAG_NONE), EACCES,
 	    "revoked reset") != 0)
 		goto out;
-	(void) gfx_accel_delegation_destroy(render, hp);
-	(void) gfx_accel_delegation_destroy(rb, hp_b);
-	(void) gfx_accel_delegation_destroy(render, reset_del);
-	(void) gfx_accel_delegation_destroy(rb, reset_b);
+	(void) gdi_accel_delegation_destroy(render, hp);
+	(void) gdi_accel_delegation_destroy(rb, hp_b);
+	(void) gdi_accel_delegation_destroy(render, reset_del);
+	(void) gdi_accel_delegation_destroy(rb, reset_b);
 	hp = hp_b = reset_del = reset_b = 0;
 
 	/* Creator close revokes delegation; base render access remains. */
@@ -316,14 +316,14 @@ main(int argc, char *argv[])
 		int creator = open_node(render_path);
 
 		if (creator < 0 ||
-		    expect_ok(gfx_accel_delegation_create(creator,
-		    GFX_DELEGATION_CAP_ALL, &d1), "creator delegation") != 0)
+		    expect_ok(gdi_accel_delegation_create(creator,
+		    GDI_DELEGATION_CAP_ALL, &d1), "creator delegation") != 0)
 			goto out;
-		if (expect_ok(gfx_accel_delegation_export(creator,
-		    d1.gdlg_handle, GFX_EXPORT_DELEGATION_RIGHTS, &oid,
+		if (expect_ok(gdi_accel_delegation_export(creator,
+		    d1.gdlg_handle, GDI_EXPORT_DELEGATION_RIGHTS, &oid,
 		    &lfd), "creator export") != 0 ||
-		    expect_ok(gfx_accel_delegation_import(rb,
-		    GFX_EXPORT_DELEGATION_RIGHTS, lfd, &oid, &rights, &rc_del),
+		    expect_ok(gdi_accel_delegation_import(rb,
+		    GDI_EXPORT_DELEGATION_RIGHTS, lfd, &oid, &rights, &rc_del),
 		    "creator import") != 0)
 			goto out;
 		(void) close(lfd);
@@ -332,8 +332,8 @@ main(int argc, char *argv[])
 		    "imported priority before creator close") != 0)
 			goto out;
 		(void) close(creator);
-		if (gfx_accel_delegation_query(rb, rc_del, &dq) != 0 ||
-		    dq.gdlg_state != GFX_DELEGATION_STATE_REVOKED) {
+		if (gdi_accel_delegation_query(rb, rc_del, &dq) != 0 ||
+		    dq.gdlg_state != GDI_DELEGATION_STATE_REVOKED) {
 			(void) fprintf(stderr,
 			    "creator close did not revoke delegation\n");
 			goto out;
@@ -343,21 +343,21 @@ main(int argc, char *argv[])
 		    expect_ok(base_job(rb, 2),
 		    "base job after creator close") != 0)
 			goto out;
-		(void) gfx_accel_delegation_destroy(rb, rc_del);
+		(void) gdi_accel_delegation_destroy(rb, rc_del);
 		rc_del = 0;
 	}
 
 	/* Per-client delegation admission limit. */
 	{
 		int creator = open_node(render_path);
-		uint32_t handles[GFX_DELEGATION_MAX_PER_CLIENT];
+		uint32_t handles[GDI_DELEGATION_MAX_PER_CLIENT];
 
 		if (creator < 0)
 			goto out;
-		for (i = 0; i < (int)GFX_DELEGATION_MAX_PER_CLIENT;
+		for (i = 0; i < (int)GDI_DELEGATION_MAX_PER_CLIENT;
 		    i++) {
-			if (gfx_accel_delegation_create(creator,
-			    GFX_DELEGATION_CAP_ALL, &d1) != 0) {
+			if (gdi_accel_delegation_create(creator,
+			    GDI_DELEGATION_CAP_ALL, &d1) != 0) {
 				(void) fprintf(stderr,
 				    "delegation limit create %d: %s\n", i,
 				    strerror(errno));
@@ -365,12 +365,12 @@ main(int argc, char *argv[])
 			}
 			handles[i] = d1.gdlg_handle;
 		}
-		if (expect_errno(gfx_accel_delegation_create(creator,
-		    GFX_DELEGATION_CAP_ALL, &d1), ENOSPC,
+		if (expect_errno(gdi_accel_delegation_create(creator,
+		    GDI_DELEGATION_CAP_ALL, &d1), ENOSPC,
 		    "delegation limit") != 0)
 			goto out;
-		for (i = 0; i < (int)GFX_DELEGATION_MAX_PER_CLIENT; i++)
-			(void) gfx_accel_delegation_destroy(creator,
+		for (i = 0; i < (int)GDI_DELEGATION_MAX_PER_CLIENT; i++)
+			(void) gdi_accel_delegation_destroy(creator,
 			    handles[i]);
 		(void) close(creator);
 	}
@@ -380,15 +380,15 @@ main(int argc, char *argv[])
 		int rw = open_node(render_path);
 
 		if (rw < 0 ||
-		    expect_ok(gfx_accel_delegation_create(rw,
-		    GFX_DELEGATION_CAP_ALL, &d1), "withdraw delegation") != 0)
+		    expect_ok(gdi_accel_delegation_create(rw,
+		    GDI_DELEGATION_CAP_ALL, &d1), "withdraw delegation") != 0)
 			goto out;
 		rw_del = d1.gdlg_handle;
-		if (expect_ok(gfx_accel_delegation_export(rw, rw_del,
-		    GFX_EXPORT_DELEGATION_RIGHTS, &oid, &lfd),
+		if (expect_ok(gdi_accel_delegation_export(rw, rw_del,
+		    GDI_EXPORT_DELEGATION_RIGHTS, &oid, &lfd),
 		    "withdraw export") != 0 ||
-		    expect_ok(gfx_accel_delegation_import(rb,
-		    GFX_EXPORT_DELEGATION_RIGHTS, lfd, &oid, &rights,
+		    expect_ok(gdi_accel_delegation_import(rb,
+		    GDI_EXPORT_DELEGATION_RIGHTS, lfd, &oid, &rights,
 		    &rw_b), "withdraw import") != 0)
 			goto out;
 		(void) close(lfd);
@@ -401,14 +401,14 @@ main(int argc, char *argv[])
 			(void) close(rw);
 			goto out;
 		}
-		if (gfx_accel_delegation_query(rb, rw_b, &dq) != 0 ||
-		    dq.gdlg_state != GFX_DELEGATION_STATE_REVOKED ||
-		    expect_errno(gfx_accel_delegation_create(rw,
-		    GFX_DELEGATION_CAP_ALL, &d1), ENXIO,
+		if (gdi_accel_delegation_query(rb, rw_b, &dq) != 0 ||
+		    dq.gdlg_state != GDI_DELEGATION_STATE_REVOKED ||
+		    expect_errno(gdi_accel_delegation_create(rw,
+		    GDI_DELEGATION_CAP_ALL, &d1), ENXIO,
 		    "withdrawn delegation create") != 0 ||
 		    expect_errno(priority_queue(rb, 1), ENXIO,
 		    "withdrawn priority") != 0 ||
-		    expect_errno(gfx_accel_reset(rb, GFX_RESET_FLAG_NONE),
+		    expect_errno(gdi_accel_reset(rb, GDI_RESET_FLAG_NONE),
 		    ENXIO, "withdrawn reset") != 0) {
 			(void) fprintf(stderr,
 			    "withdrawal delegation state mismatch\n");
@@ -427,13 +427,13 @@ main(int argc, char *argv[])
 		}
 		render = open_node(render_path);
 		if (render < 0 ||
-		    expect_ok(gfx_accel_delegation_create(render,
-		    GFX_DELEGATION_CAP_ALL, &d1),
+		    expect_ok(gdi_accel_delegation_create(render,
+		    GDI_DELEGATION_CAP_ALL, &d1),
 		    "reloaded delegation") != 0 ||
 		    expect_ok(priority_queue(render, 1),
 		    "reloaded priority") != 0)
 			goto out;
-		(void) gfx_accel_delegation_destroy(render,
+		(void) gdi_accel_delegation_destroy(render,
 		    d1.gdlg_handle);
 	}
 

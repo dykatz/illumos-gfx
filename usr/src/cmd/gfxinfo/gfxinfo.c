@@ -11,16 +11,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include <sys/gdi/gfx.h>
+#include <sys/gdi/gdi.h>
 #include <libgfx.h>
 
 static const char *
 node_type_name(uint32_t node_type)
 {
 	switch (node_type) {
-	case GFX_NODE_DISPLAY:
+	case GDI_NODE_DISPLAY:
 		return ("display");
-	case GFX_NODE_RENDER:
+	case GDI_NODE_RENDER:
 		return ("render");
 	default:
 		return ("unknown");
@@ -30,7 +30,7 @@ node_type_name(uint32_t node_type)
 int
 main(int argc, char *argv[])
 {
-	gfx_device_info_t info;
+	gdi_device_info_t info;
 	int fd;
 
 	if (argc != 2) {
@@ -43,8 +43,8 @@ main(int argc, char *argv[])
 		perror(argv[1]);
 		return (1);
 	}
-	if (gfx_device_query(fd, &info) != 0) {
-		perror("GFX_IOC_QUERY");
+	if (gdi_device_query(fd, &info) != 0) {
+		perror("GDI_IOC_QUERY");
 		(void) close(fd);
 		return (1);
 	}

@@ -79,7 +79,7 @@ Separate display-only acceptance from accelerated rendering. A framebuffer and r
 
 Verify the actual illumos port's support for device discovery, MMIO, interrupts, DMA, relevant IOMMUs, clocks, resets, regulators and power domains. Enumerate display bridge, PHY and panel dependencies for the selected output. Missing platform support is a separately tracked dependency; do not assume Linux device-tree bindings imply illumos implementation.
 
-Do not hard-code PCI-only assumptions into `gfx_device`. Hardware attachment and platform resource management remain provider responsibilities. Record CPU/page-size assumptions and the supported data models.
+Do not hard-code PCI-only assumptions into `gdi_device`. Hardware attachment and platform resource management remain provider responsibilities. Record CPU/page-size assumptions and the supported data models.
 
 For split ARM targets, assume separate display and accelerator address spaces, IOMMUs/MMUs, page sizes, clocks, resets and power domains unless the selected platform proves otherwise. Shared storage crosses explicit memory-domain attachments; platform firmware links may populate core relationship metadata but must not hard-code display/render pairing.
 
@@ -259,7 +259,7 @@ Suggested logical layout; architecture-specific placement and makefiles must fol
 | `docs/gfx/` | Decisions, targets, lifecycle, locking, compatibility, threat model, test matrix and evidence |
 | Normal illumos packaging/manpage trees | IPS manifests, module/dependency metadata, library packages and manuals |
 
-Required manuals: `gfx.4d`, `gfx.4i`, `libgfx.3lib`, the chosen compatibility/GBM library pages, `gfx_provider.9s` for shared provider objects, role-specific provider registration pages (`gfx_display_provider_register.9f`, `gfx_accel_provider_register.9f`), a memory-domain registration page (`gfx_memory_domain_register.9f`), `gfxinfo.1` and `gfxadm.1m` using the target tree's section conventions.
+Required manuals: `gfx.4d`, `gfx.4i`, `libgfx.3lib`, the chosen compatibility/GBM library pages, `gdi_provider.9s` for shared provider objects, role-specific provider registration pages (`gdi_display_provider_register.9f`, `gdi_accel_provider_register.9f`), a memory-domain registration page (`gdi_memory_domain_register.9f`), `gfxinfo.1` and `gfxadm.1m` using the target tree's section conventions.
 
 `gfxinfo` must expose device identity, independent display and accelerator nodes/roles, memory domains, memory/engine/display capabilities, layouts, experimental ABI status and explicit relationships or physical-device affinities without inventing fixed pairings. `gfxadm` must support permitted role-scoped reset, display ownership/lease inspection, object counts and diagnostic collection. FMA integration records fatal/wedged and repeated-reset events with a documented schema, including the affected provider role.
 

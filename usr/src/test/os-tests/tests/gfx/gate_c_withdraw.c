@@ -129,10 +129,10 @@ main(int argc, char *argv[])
 {
 	const char *display_path = argc > 1 ? argv[1] : "/dev/gfx/display0";
 	const char *render_path = argc > 2 ? argv[2] : "/dev/gfx/render0";
-	gfx_device_info_t info;
-	gfx_ioc_bo_create_t bo;
-	gfx_ioc_bo_create_t newbo;
-	gfx_ioc_bo_query_t query;
+	gdi_device_info_t info;
+	gdi_ioc_bo_create_t bo;
+	gdi_ioc_bo_create_t newbo;
+	gdi_ioc_bo_query_t query;
 	unsigned char *map = MAP_FAILED;
 	unsigned char *newmap = MAP_FAILED;
 	uint32_t attachment = 0;
@@ -159,13 +159,13 @@ main(int argc, char *argv[])
 	if (display < 0 || render < 0)
 		goto out;
 
-	if (gfx_bo_create(display, (uint64_t)page_size * 2, "vgfx-core0",
-	    GFX_EXPORT_BO_RIGHTS, &bo) != 0) {
+	if (gdi_bo_create(display, (uint64_t)page_size * 2, "vgfx-core0",
+	    GDI_EXPORT_BO_RIGHTS, &bo) != 0) {
 		(void) fprintf(stderr, "create BO: %s\n", strerror(errno));
 		goto out;
 	}
-	if (gfx_bo_attach_flags(display, bo.gbc_handle, "vgfx-display0",
-	    GFX_BO_ATTACH_SYNTHETIC_SCANOUT, &attachment, &object_id) != 0) {
+	if (gdi_bo_attach_flags(display, bo.gbc_handle, "vgfx-display0",
+	    GDI_BO_ATTACH_SYNTHETIC_SCANOUT, &attachment, &object_id) != 0) {
 		(void) fprintf(stderr, "synthetic scanout attach: %s\n",
 		    strerror(errno));
 		goto out;
@@ -175,19 +175,19 @@ main(int argc, char *argv[])
 		goto out;
 	map[21] = 0x77;
 
-	if (gfx_bo_export(display, bo.gbc_handle, GFX_EXPORT_BO_RIGHTS,
+	if (gdi_bo_export(display, bo.gbc_handle, GDI_EXPORT_BO_RIGHTS,
 	    &export_id, &export_fd) != 0 ||
-	    gfx_bo_import(render, 0, export_fd, &object_id, &rights,
+	    gdi_bo_import(render, 0, export_fd, &object_id, &rights,
 	    &imported) != 0 ||
-	    gfx_bo_attach_flags(render, imported, "vgfx-accel0",
-	    GFX_BO_ATTACH_SYNTHETIC_JOB, &job_attachment,
+	    gdi_bo_attach_flags(render, imported, "vgfx-accel0",
+	    GDI_BO_ATTACH_SYNTHETIC_JOB, &job_attachment,
 	    &object_id) != 0 ||
-	    (rights & GFX_EXPORT_RIGHT_MAP) == 0) {
+	    (rights & GDI_EXPORT_RIGHT_MAP) == 0) {
 		(void) fprintf(stderr, "synthetic job reference setup: %s\n",
 		    strerror(errno));
 		goto out;
 	}
-	if (gfx_bo_query(display, bo.gbc_handle, &query) != 0 ||
+	if (gdi_bo_query(display, bo.gbc_handle, &query) != 0 ||
 	    query.gbq_attachments != 2) {
 		(void) fprintf(stderr,
 		    "synthetic references were not pinned\n");
@@ -208,27 +208,27 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "withdrawn mapping is not writable\n");
 		goto out;
 	}
-	if (gfx_device_query(display, &info) == 0 || errno != ENXIO) {
+	if (gdi_device_query(display, &info) == 0 || errno != ENXIO) {
 		(void) fprintf(stderr, "withdrawn query did not fail ENXIO\n");
 		goto out;
 	}
 	(void) open_node(display_path);
-	if (gfx_bo_create(display, (uint64_t)page_size, "vgfx-core0",
-	    GFX_EXPORT_BO_RIGHTS, &newbo) == 0 || errno != ENXIO) {
+	if (gdi_bo_create(display, (uint64_t)page_size, "vgfx-core0",
+	    GDI_EXPORT_BO_RIGHTS, &newbo) == 0 || errno != ENXIO) {
 		(void) fprintf(stderr, "withdrawn BO create was allowed\n");
 		goto out;
 	}
-	if (gfx_bo_attach(display, bo.gbc_handle, "vgfx-display0", &attachment,
+	if (gdi_bo_attach(display, bo.gbc_handle, "vgfx-display0", &attachment,
 	    &object_id) == 0 || errno != ENXIO) {
 		(void) fprintf(stderr, "withdrawn attach was allowed\n");
 		goto out;
 	}
-	if (gfx_bo_export(display, bo.gbc_handle, GFX_EXPORT_BO_RIGHTS,
+	if (gdi_bo_export(display, bo.gbc_handle, GDI_EXPORT_BO_RIGHTS,
 	    &export_id, &export_fd) == 0 || errno != ENXIO) {
 		(void) fprintf(stderr, "withdrawn export did not fail ENXIO\n");
 		goto out;
 	}
-	if (gfx_bo_query(display, bo.gbc_handle, &query) != 0 ||
+	if (gdi_bo_query(display, bo.gbc_handle, &query) != 0 ||
 	    query.gbq_attachments != 2) {
 		(void) fprintf(stderr,
 		    "quarantined BO query or synthetic refs failed\n");
@@ -243,13 +243,13 @@ main(int argc, char *argv[])
 	newrender = open_node(render_path);
 	if (newdisplay < 0 || newrender < 0)
 		goto out;
-	if (gfx_device_query(newdisplay, &info) != 0) {
+	if (gdi_device_query(newdisplay, &info) != 0) {
 		(void) fprintf(stderr, "new provider query failed: %s\n",
 		    strerror(errno));
 		goto out;
 	}
-	if (gfx_bo_create(newdisplay, (uint64_t)page_size, "vgfx-core0",
-	    GFX_EXPORT_BO_RIGHTS, &newbo) != 0) {
+	if (gdi_bo_create(newdisplay, (uint64_t)page_size, "vgfx-core0",
+	    GDI_EXPORT_BO_RIGHTS, &newbo) != 0) {
 		(void) fprintf(stderr, "new provider BO create failed: %s\n",
 		    strerror(errno));
 		goto out;
@@ -264,25 +264,25 @@ main(int argc, char *argv[])
 	}
 	(void) munmap(newmap, (size_t)page_size);
 	newmap = MAP_FAILED;
-	(void) gfx_bo_destroy(newdisplay, newbo.gbc_handle);
+	(void) gdi_bo_destroy(newdisplay, newbo.gbc_handle);
 	(void) close(newrender);
 	newrender = -1;
 	(void) close(newdisplay);
 	newdisplay = -1;
 
-	if (gfx_bo_detach(render, job_attachment) != 0) {
+	if (gdi_bo_detach(render, job_attachment) != 0) {
 		(void) fprintf(stderr,
 		    "quarantined job detach failed: %s\n", strerror(errno));
 		goto out;
 	}
 	job_attachment = 0;
-	(void) gfx_bo_destroy(render, imported);
+	(void) gdi_bo_destroy(render, imported);
 	imported = 0;
 	if (map[21] != 0x77 || map[page_size + 19] != 0x3d) {
 		(void) fprintf(stderr, "old mapping was damaged\n");
 		goto out;
 	}
-	if (gfx_bo_detach(display, attachment) != 0) {
+	if (gdi_bo_detach(display, attachment) != 0) {
 		(void) fprintf(stderr, "quarantined detach failed: %s\n",
 		    strerror(errno));
 		goto out;
@@ -292,7 +292,7 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "mapping did not survive detach\n");
 		goto out;
 	}
-	(void) gfx_bo_destroy(display, bo.gbc_handle);
+	(void) gdi_bo_destroy(display, bo.gbc_handle);
 	bo.gbc_handle = 0;
 	if (map[21] != 0x77) {
 		(void) fprintf(stderr,
@@ -311,13 +311,13 @@ out:
 	if (map != MAP_FAILED)
 		(void) munmap(map, (size_t)page_size * 2);
 	if (job_attachment != 0)
-		(void) gfx_bo_detach(render, job_attachment);
+		(void) gdi_bo_detach(render, job_attachment);
 	if (imported != 0)
-		(void) gfx_bo_destroy(render, imported);
+		(void) gdi_bo_destroy(render, imported);
 	if (bo.gbc_handle != 0)
-		(void) gfx_bo_destroy(display, bo.gbc_handle);
+		(void) gdi_bo_destroy(display, bo.gbc_handle);
 	if (attachment != 0)
-		(void) gfx_bo_detach(display, attachment);
+		(void) gdi_bo_detach(display, attachment);
 	if (export_fd >= 0)
 		(void) close(export_fd);
 	if (newdisplay >= 0)

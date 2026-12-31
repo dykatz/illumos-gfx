@@ -299,7 +299,7 @@ GPUVM isolation or display evidence is claimed.
 
 ## Provider-specific default memory-domain result (2026-12-31)
 
-`gfx_memory_domain_t` was extended to version 4 with an optional
+`gdi_memory_domain_t` was extended to version 4 with an optional
 `gmd_provider` owning-provider name. Core default-domain selection now prefers
 a domain matching the open provider's name and role, then a generic role-owned
 domain, then a core-owned fallback. `vgfx`, `vgfxd`, `vgfxa` and `igfx`
@@ -322,7 +322,7 @@ Accelerator ops version 4 adds optional `gao_reset(priv, flags)`. Core invokes
 it with the core lock held for role-scoped accelerator reset; a nonzero return
 leaves core jobs and storage active so failed reset is never reported as
 quiescence. Providers without `gao_reset` keep the existing controlled reset
-behavior. For a provider with `gao_reset`, `GFX_RESET_FLAG_TEST_FAIL` is
+behavior. For a provider with `gao_reset`, `GDI_RESET_FLAG_TEST_FAIL` is
 delegated to the provider so the failure path is exercised through the real
 callback.
 
@@ -345,7 +345,7 @@ though the batch executed.
 The automated `./run-tests.sh --igfx` path passed the full synthetic suite and
 the Gate F tests. `gate_f_igfx_job` verified:
 
-- Reset without `GFX_DELEGATION_CAP_RESET` fails `EACCES`.
+- Reset without `GDI_DELEGATION_CAP_RESET` fails `EACCES`.
 - A pending job remains pending after simulated failed reset (`EIO`).
 - New job submission fails closed while the role is wedged.
 - Successful reset terminalizes the pending job with `ERROR`/`EIO`, clears the
@@ -594,7 +594,7 @@ canonical `/pci@0,0/display@2` `path_to_inst` entry.
 
 With `bringup_display=1`, the driver now builds a restricted display
 topology from the parsed VBT child table and registers a display provider
-role (`GFX_CAP_DISPLAY`) with `gdi`. Each non-empty VBT child with a
+role (`GDI_CAP_DISPLAY`) with `gdi`. Each non-empty VBT child with a
 known port is mapped to a connector type (HDMIA-D -> HDMI; DPB-F/DPA-DPE ->
 DisplayPort; LVDS/eDP -> DisplayPort; CRT -> VGA) and gets a matching head
 and plane descriptor. The UAPI currently allows four connectors/heads/planes,

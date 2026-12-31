@@ -141,24 +141,24 @@ reload_vgfx(void)
 static int
 accounting(int fd, uint64_t *global)
 {
-	gfx_ioc_bo_accounting_t acct;
+	gdi_ioc_bo_accounting_t acct;
 
-	if (gfx_bo_accounting(fd, "vgfx-core0", &acct) != 0)
+	if (gdi_bo_accounting(fd, "vgfx-core0", &acct) != 0)
 		return (-1);
 	*global = acct.gbz_global_bytes;
 	return (0);
 }
 
 static void
-set_plane(gfx_ioc_display_commit_t *c, uint32_t handle)
+set_plane(gdi_ioc_display_commit_t *c, uint32_t handle)
 {
 	(void) memset(c, 0, sizeof (*c));
 	c->gdc_size = sizeof (*c);
-	c->gdc_version = GFX_DISPLAY_COMMIT_VERSION;
+	c->gdc_version = GDI_DISPLAY_COMMIT_VERSION;
 	c->gdc_plane_count = 1;
 	c->gdc_planes[0].gdps_plane_id = 0;
 	c->gdc_planes[0].gdps_head_id = 0;
-	c->gdc_planes[0].gdps_format = GFX_FORMAT_XRGB8888;
+	c->gdc_planes[0].gdps_format = GDI_FORMAT_XRGB8888;
 	c->gdc_planes[0].gdps_bo_handle = handle;
 	c->gdc_planes[0].gdps_width = 64;
 	c->gdc_planes[0].gdps_height = 64;
@@ -170,18 +170,18 @@ static int
 wait_commit(int fd, uint32_t fence, int expect_error, const char *what)
 {
 	if (expect_error)
-		return (expect_errno(gfx_sync_wait_one(fd, fence, 0,
+		return (expect_errno(gdi_sync_wait_one(fd, fence, 0,
 		    ms(2000)), EIO, what));
-	return (expect_ok(gfx_sync_wait_one(fd, fence, 0, ms(2000)), what));
+	return (expect_ok(gdi_sync_wait_one(fd, fence, 0, ms(2000)), what));
 }
 
 static int
 drain_events(int fd)
 {
-	gfx_ioc_display_event_read_t er;
+	gdi_ioc_display_event_read_t er;
 
 	for (;;) {
-		if (gfx_display_event_read(fd, &er) != 0)
+		if (gdi_display_event_read(fd, &er) != 0)
 			return (-1);
 		if (er.ger_count == 0)
 			return (0);
@@ -195,13 +195,13 @@ main(int argc, char *argv[])
 	const char *render_path = argc > 2 ? argv[2] : "/dev/gfx/render0";
 	const char *display1_path = argc > 3 ? argv[3] :
 	    "/dev/gfx/display1";
-	gfx_ioc_display_owner_t owner;
-	gfx_ioc_display_lease_t lease;
-	gfx_ioc_display_lease_t lq;
-	gfx_ioc_display_commit_t c;
-	gfx_ioc_display_commit_query_t cq;
-	gfx_ioc_sync_query_t sq;
-	gfx_ioc_bo_create_t bo;
+	gdi_ioc_display_owner_t owner;
+	gdi_ioc_display_lease_t lease;
+	gdi_ioc_display_lease_t lq;
+	gdi_ioc_display_commit_t c;
+	gdi_ioc_display_commit_query_t cq;
+	gdi_ioc_sync_query_t sq;
+	gdi_ioc_bo_create_t bo;
 	uint32_t lease1 = 0, lease2 = 0, lease3 = 0, lease4 = 0, lease5 = 0;
 	uint32_t lease1_b = 0, lease1_c = 0;
 	uint32_t lease2_b = 0, lease3_b = 0, lease4_b = 0, lease5_b = 0;
@@ -233,113 +233,113 @@ main(int argc, char *argv[])
 		goto out;
 
 	/* Wrong-node rejection. */
-	if (expect_errno(gfx_display_lease_create(r, 0, &lease), ENOTTY,
+	if (expect_errno(gdi_display_lease_create(r, 0, &lease), ENOTTY,
 	    "render lease create") != 0 ||
-	    expect_errno(gfx_display_owner_acquire(r, 0, &owner), ENOTTY,
+	    expect_errno(gdi_display_owner_acquire(r, 0, &owner), ENOTTY,
 	    "render owner acquire") != 0)
 		goto out;
 
 	/* Lease creation requires display ownership. */
-	if (expect_errno(gfx_display_lease_create(d, 0, &lease), EACCES,
+	if (expect_errno(gdi_display_lease_create(d, 0, &lease), EACCES,
 	    "non-owner lease create") != 0)
 		goto out;
-	if (expect_ok(gfx_display_owner_acquire(d, 0, &owner),
+	if (expect_ok(gdi_display_owner_acquire(d, 0, &owner),
 	    "display acquire") != 0)
 		goto out;
-	if (expect_ok(gfx_display_lease_create(d, 0, &lease),
+	if (expect_ok(gdi_display_lease_create(d, 0, &lease),
 	    "lease create") != 0 ||
-	    lease.gdl_state != GFX_DISPLAY_LEASE_STATE_ACTIVE ||
+	    lease.gdl_state != GDI_DISPLAY_LEASE_STATE_ACTIVE ||
 	    lease.gdl_generation != 1 || lease.gdl_object_id == 0)
 		goto out;
 	lease1 = lease.gdl_handle;
 	lease1_id = lease.gdl_object_id;
-	if (gfx_display_lease_query(d, lease1, &lq) != 0 ||
+	if (gdi_display_lease_query(d, lease1, &lq) != 0 ||
 	    lq.gdl_object_id != lease1_id ||
-	    lq.gdl_state != GFX_DISPLAY_LEASE_STATE_ACTIVE) {
+	    lq.gdl_state != GDI_DISPLAY_LEASE_STATE_ACTIVE) {
 		(void) fprintf(stderr, "lease query mismatch\n");
 		goto out;
 	}
-	if (expect_errno(gfx_display_owner_release(cfd, &owner), EACCES,
+	if (expect_errno(gdi_display_owner_release(cfd, &owner), EACCES,
 	    "non-owner release") != 0)
 		goto out;
 
 	/* Export/import validation. */
-	if (expect_ok(gfx_display_lease_export(d, lease1,
-	    GFX_EXPORT_LEASE_RIGHTS, &oid, &lfd), "lease export") != 0 ||
+	if (expect_ok(gdi_display_lease_export(d, lease1,
+	    GDI_EXPORT_LEASE_RIGHTS, &oid, &lfd), "lease export") != 0 ||
 	    oid != lease1_id)
 		goto out;
-	if (expect_errno(gfx_display_lease_import(r, GFX_EXPORT_LEASE_RIGHTS,
+	if (expect_errno(gdi_display_lease_import(r, GDI_EXPORT_LEASE_RIGHTS,
 	    lfd, &oid, &rights, &handle), ENOTTY, "render lease import")
 	    != 0)
 		goto out;
-	if (expect_errno(gfx_display_lease_import(d1,
-	    GFX_EXPORT_LEASE_RIGHTS, lfd, &oid, &rights, &handle), EINVAL,
+	if (expect_errno(gdi_display_lease_import(d1,
+	    GDI_EXPORT_LEASE_RIGHTS, lfd, &oid, &rights, &handle), EINVAL,
 	    "cross-provider lease import") != 0)
 		goto out;
-	if (expect_ok(gfx_display_lease_import(b, GFX_EXPORT_LEASE_RIGHTS,
+	if (expect_ok(gdi_display_lease_import(b, GDI_EXPORT_LEASE_RIGHTS,
 	    lfd, &oid, &rights, &lease1_b), "lessee lease import") != 0 ||
 	    oid != lease1_id)
 		goto out;
-	if (expect_ok(gfx_display_lease_import(cfd, GFX_EXPORT_LEASE_RIGHTS,
+	if (expect_ok(gdi_display_lease_import(cfd, GDI_EXPORT_LEASE_RIGHTS,
 	    lfd, &oid, &rights, &lease1_c), "observer lease import") != 0)
 		goto out;
 	(void) close(lfd);
 	lfd = -1;
-	if (expect_errno(gfx_display_lease_revoke(cfd, lease1_c, &lq),
+	if (expect_errno(gdi_display_lease_revoke(cfd, lease1_c, &lq),
 	    EACCES, "unprivileged lease revoke") != 0)
 		goto out;
 
 	/* Lease-mediated ownership handoff. */
-	if (expect_errno(gfx_display_owner_acquire_lease(b, 0, lease1_b,
+	if (expect_errno(gdi_display_owner_acquire_lease(b, 0, lease1_b,
 	    &owner), EINVAL, "lease flag without flag") != 0)
 		goto out;
-	if (expect_errno(gfx_display_owner_acquire_lease(b,
-	    GFX_DISPLAY_OWNER_FLAG_LEASE, 0, &owner), EINVAL,
+	if (expect_errno(gdi_display_owner_acquire_lease(b,
+	    GDI_DISPLAY_OWNER_FLAG_LEASE, 0, &owner), EINVAL,
 	    "lease flag without handle") != 0)
 		goto out;
-	if (expect_errno(gfx_display_owner_acquire_lease(b,
-	    GFX_DISPLAY_OWNER_FLAG_LEASE |
-	    GFX_DISPLAY_OWNER_FLAG_REVOKE, lease1_b, &owner), EINVAL,
+	if (expect_errno(gdi_display_owner_acquire_lease(b,
+	    GDI_DISPLAY_OWNER_FLAG_LEASE |
+	    GDI_DISPLAY_OWNER_FLAG_REVOKE, lease1_b, &owner), EINVAL,
 	    "lease and revoke flags") != 0)
 		goto out;
-	if (expect_errno(gfx_display_owner_acquire_lease(b,
-	    GFX_DISPLAY_OWNER_FLAG_LEASE, 0x7ffffffeU, &owner), EBADF,
+	if (expect_errno(gdi_display_owner_acquire_lease(b,
+	    GDI_DISPLAY_OWNER_FLAG_LEASE, 0x7ffffffeU, &owner), EBADF,
 	    "bogus lease handle") != 0)
 		goto out;
-	if (expect_ok(gfx_display_owner_acquire_lease(b,
-	    GFX_DISPLAY_OWNER_FLAG_LEASE, lease1_b, &owner),
+	if (expect_ok(gdi_display_owner_acquire_lease(b,
+	    GDI_DISPLAY_OWNER_FLAG_LEASE, lease1_b, &owner),
 	    "lease acquire") != 0 || owner.gdo_caller_owner != 1 ||
 	    owner.gdo_lease_object_id != lease1_id)
 		goto out;
-	if (gfx_display_owner_query(d, &owner) != 0 ||
+	if (gdi_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_caller_owner != 0 || owner.gdo_present != 1 ||
 	    owner.gdo_lease_object_id != lease1_id) {
 		(void) fprintf(stderr, "handoff owner query mismatch\n");
 		goto out;
 	}
-	if (expect_ok(gfx_bo_create(b, (uint64_t)page_size * 4,
-	    "vgfx-core0", GFX_EXPORT_BO_RIGHTS, &bo), "lease BO") != 0)
+	if (expect_ok(gdi_bo_create(b, (uint64_t)page_size * 4,
+	    "vgfx-core0", GDI_EXPORT_BO_RIGHTS, &bo), "lease BO") != 0)
 		goto out;
 	set_plane(&c, bo.gbc_handle);
-	if (expect_errno(gfx_display_commit(d, &c), EACCES,
+	if (expect_errno(gdi_display_commit(d, &c), EACCES,
 	    "old owner commit") != 0)
 		goto out;
 	set_plane(&c, bo.gbc_handle);
-	if (expect_ok(gfx_display_commit(b, &c), "lease owner commit") != 0)
+	if (expect_ok(gdi_display_commit(b, &c), "lease owner commit") != 0)
 		goto out;
 	commit1 = c.gdc_handle;
 	cfence1 = c.gdc_completion_fence_handle;
 	rfence1 = c.gdc_release_fence_handle;
 	if (wait_commit(b, cfence1, 0, "lease commit wait") != 0 ||
-	    gfx_display_owner_query(b, &owner) != 0 ||
+	    gdi_display_owner_query(b, &owner) != 0 ||
 	    owner.gdo_active_scanouts != 1) {
 		(void) fprintf(stderr, "lease scanout setup failed\n");
 		goto out;
 	}
 	set_plane(&c, bo.gbc_handle);
-	c.gdc_flags = GFX_DISPLAY_COMMIT_FLAG_TEST_STUCK;
-	if (expect_ok(gfx_display_commit(b, &c), "stuck lease commit") != 0 ||
-	    c.gdc_state != GFX_DISPLAY_STATE_ACTIVE) {
+	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_TEST_STUCK;
+	if (expect_ok(gdi_display_commit(b, &c), "stuck lease commit") != 0 ||
+	    c.gdc_state != GDI_DISPLAY_STATE_ACTIVE) {
 		(void) fprintf(stderr, "stuck lease commit not active\n");
 		goto out;
 	}
@@ -350,88 +350,88 @@ main(int argc, char *argv[])
 		goto out;
 
 	/* Revocation by creator terminalizes commits and releases scanout. */
-	if (expect_ok(gfx_display_lease_revoke(d, lease1, &lq),
+	if (expect_ok(gdi_display_lease_revoke(d, lease1, &lq),
 	    "lease revoke") != 0 ||
-	    lq.gdl_state != GFX_DISPLAY_LEASE_STATE_REVOKED ||
+	    lq.gdl_state != GDI_DISPLAY_LEASE_STATE_REVOKED ||
 	    lq.gdl_generation <= lease.gdl_generation)
 		goto out;
-	if (gfx_display_commit_query(b, stuck, &cq) != 0 ||
-	    cq.gdcq_state != GFX_DISPLAY_STATE_ERROR ||
+	if (gdi_display_commit_query(b, stuck, &cq) != 0 ||
+	    cq.gdcq_state != GDI_DISPLAY_STATE_ERROR ||
 	    wait_commit(b, sfence, 1, "stuck commit revoke fence") != 0 ||
-	    gfx_display_owner_query(b, &owner) != 0 ||
+	    gdi_display_owner_query(b, &owner) != 0 ||
 	    owner.gdo_caller_owner != 0 || owner.gdo_present != 0 ||
 	    owner.gdo_active_scanouts != 0 ||
-	    gfx_sync_query(b, rfence1, &sq) != 0 ||
-	    sq.gsq_status != GFX_SYNC_STATUS_SIGNALED) {
+	    gdi_sync_query(b, rfence1, &sq) != 0 ||
+	    sq.gsq_status != GDI_SYNC_STATUS_SIGNALED) {
 		(void) fprintf(stderr, "lease revocation state mismatch\n");
 		goto out;
 	}
-	if (expect_errno(gfx_display_owner_acquire_lease(b,
-	    GFX_DISPLAY_OWNER_FLAG_LEASE, lease1_b, &owner), EACCES,
+	if (expect_errno(gdi_display_owner_acquire_lease(b,
+	    GDI_DISPLAY_OWNER_FLAG_LEASE, lease1_b, &owner), EACCES,
 	    "revoked lease acquire") != 0)
 		goto out;
-	(void) gfx_display_commit_destroy(b, stuck);
-	(void) gfx_sync_destroy(b, sfence);
-	(void) gfx_sync_destroy(b, srfence);
-	(void) gfx_display_commit_destroy(b, commit1);
-	(void) gfx_sync_destroy(b, cfence1);
-	(void) gfx_sync_destroy(b, rfence1);
+	(void) gdi_display_commit_destroy(b, stuck);
+	(void) gdi_sync_destroy(b, sfence);
+	(void) gdi_sync_destroy(b, srfence);
+	(void) gdi_display_commit_destroy(b, commit1);
+	(void) gdi_sync_destroy(b, cfence1);
+	(void) gdi_sync_destroy(b, rfence1);
 	stuck = sfence = srfence = 0;
 	commit1 = cfence1 = rfence1 = 0;
-	(void) gfx_display_lease_destroy(d, lease1);
-	(void) gfx_display_lease_destroy(b, lease1_b);
-	(void) gfx_display_lease_destroy(cfd, lease1_c);
+	(void) gdi_display_lease_destroy(d, lease1);
+	(void) gdi_display_lease_destroy(b, lease1_b);
+	(void) gdi_display_lease_destroy(cfd, lease1_c);
 	lease1 = lease1_b = lease1_c = 0;
-	if (expect_ok(gfx_display_owner_acquire(d, 0, &owner),
+	if (expect_ok(gdi_display_owner_acquire(d, 0, &owner),
 	    "creator reacquire") != 0)
 		goto out;
 
 	/* Revocation while the lessee is not owner invalidates future use. */
-	if (expect_ok(gfx_display_lease_create(d, 0, &lease),
+	if (expect_ok(gdi_display_lease_create(d, 0, &lease),
 	    "lease2 create") != 0)
 		goto out;
 	lease2 = lease.gdl_handle;
-	(void) gfx_display_lease_export(d, lease2, GFX_EXPORT_LEASE_RIGHTS,
+	(void) gdi_display_lease_export(d, lease2, GDI_EXPORT_LEASE_RIGHTS,
 	    &oid, &lfd);
-	(void) gfx_display_lease_import(b, GFX_EXPORT_LEASE_RIGHTS, lfd,
+	(void) gdi_display_lease_import(b, GDI_EXPORT_LEASE_RIGHTS, lfd,
 	    &oid, &rights, &lease2_b);
 	(void) close(lfd);
 	lfd = -1;
-	if (expect_ok(gfx_display_owner_acquire_lease(b,
-	    GFX_DISPLAY_OWNER_FLAG_LEASE, lease2_b, &owner),
+	if (expect_ok(gdi_display_owner_acquire_lease(b,
+	    GDI_DISPLAY_OWNER_FLAG_LEASE, lease2_b, &owner),
 	    "lease2 acquire") != 0 ||
-	    expect_ok(gfx_display_owner_release(b, &owner),
+	    expect_ok(gdi_display_owner_release(b, &owner),
 	    "lease2 release") != 0 ||
-	    expect_ok(gfx_display_owner_acquire(d, 0, &owner),
+	    expect_ok(gdi_display_owner_acquire(d, 0, &owner),
 	    "lease2 creator acquire") != 0 ||
-	    expect_ok(gfx_display_lease_revoke(d, lease2, &lq),
+	    expect_ok(gdi_display_lease_revoke(d, lease2, &lq),
 	    "lease2 revoke") != 0 ||
-	    lq.gdl_state != GFX_DISPLAY_LEASE_STATE_REVOKED ||
-	    expect_errno(gfx_display_owner_acquire_lease(b,
-	    GFX_DISPLAY_OWNER_FLAG_LEASE, lease2_b, &owner), EACCES,
+	    lq.gdl_state != GDI_DISPLAY_LEASE_STATE_REVOKED ||
+	    expect_errno(gdi_display_owner_acquire_lease(b,
+	    GDI_DISPLAY_OWNER_FLAG_LEASE, lease2_b, &owner), EACCES,
 	    "lease2 revoked acquire") != 0)
 		goto out;
-	(void) gfx_display_lease_destroy(d, lease2);
-	(void) gfx_display_lease_destroy(b, lease2_b);
+	(void) gdi_display_lease_destroy(d, lease2);
+	(void) gdi_display_lease_destroy(b, lease2_b);
 	lease2 = lease2_b = 0;
 
 	/* Creator death revokes leases and releases lessee ownership. */
-	if (expect_ok(gfx_display_lease_create(d, 0, &lease),
+	if (expect_ok(gdi_display_lease_create(d, 0, &lease),
 	    "lease3 create") != 0)
 		goto out;
 	lease3 = lease.gdl_handle;
-	(void) gfx_display_lease_export(d, lease3, GFX_EXPORT_LEASE_RIGHTS,
+	(void) gdi_display_lease_export(d, lease3, GDI_EXPORT_LEASE_RIGHTS,
 	    &oid, &lfd);
-	(void) gfx_display_lease_import(b, GFX_EXPORT_LEASE_RIGHTS, lfd,
+	(void) gdi_display_lease_import(b, GDI_EXPORT_LEASE_RIGHTS, lfd,
 	    &oid, &rights, &lease3_b);
 	(void) close(lfd);
 	lfd = -1;
-	if (expect_ok(gfx_display_owner_acquire_lease(b,
-	    GFX_DISPLAY_OWNER_FLAG_LEASE, lease3_b, &owner),
+	if (expect_ok(gdi_display_owner_acquire_lease(b,
+	    GDI_DISPLAY_OWNER_FLAG_LEASE, lease3_b, &owner),
 	    "lease3 acquire") != 0)
 		goto out;
 	set_plane(&c, bo.gbc_handle);
-	if (expect_ok(gfx_display_commit(b, &c), "lease3 commit") != 0)
+	if (expect_ok(gdi_display_commit(b, &c), "lease3 commit") != 0)
 		goto out;
 	commit3 = c.gdc_handle;
 	cfence3 = c.gdc_completion_fence_handle;
@@ -440,90 +440,90 @@ main(int argc, char *argv[])
 		goto out;
 	(void) close(d);
 	d = -1;
-	if (gfx_display_owner_query(b, &owner) != 0 ||
+	if (gdi_display_owner_query(b, &owner) != 0 ||
 	    owner.gdo_present != 0 || owner.gdo_caller_owner != 0 ||
 	    owner.gdo_active_scanouts != 0 ||
-	    gfx_display_lease_query(b, lease3_b, &lq) != 0 ||
-	    lq.gdl_state != GFX_DISPLAY_LEASE_STATE_REVOKED ||
-	    gfx_sync_query(b, rfence3, &sq) != 0 ||
-	    sq.gsq_status != GFX_SYNC_STATUS_SIGNALED) {
+	    gdi_display_lease_query(b, lease3_b, &lq) != 0 ||
+	    lq.gdl_state != GDI_DISPLAY_LEASE_STATE_REVOKED ||
+	    gdi_sync_query(b, rfence3, &sq) != 0 ||
+	    sq.gsq_status != GDI_SYNC_STATUS_SIGNALED) {
 		(void) fprintf(stderr, "creator death did not revoke lease\n");
 		goto out;
 	}
-	if (expect_errno(gfx_display_owner_acquire_lease(b,
-	    GFX_DISPLAY_OWNER_FLAG_LEASE, lease3_b, &owner), EACCES,
+	if (expect_errno(gdi_display_owner_acquire_lease(b,
+	    GDI_DISPLAY_OWNER_FLAG_LEASE, lease3_b, &owner), EACCES,
 	    "dead creator lease acquire") != 0)
 		goto out;
-	(void) gfx_display_commit_destroy(b, commit3);
-	(void) gfx_sync_destroy(b, cfence3);
-	(void) gfx_sync_destroy(b, rfence3);
-	(void) gfx_display_lease_destroy(b, lease3_b);
+	(void) gdi_display_commit_destroy(b, commit3);
+	(void) gdi_sync_destroy(b, cfence3);
+	(void) gdi_sync_destroy(b, rfence3);
+	(void) gdi_display_lease_destroy(b, lease3_b);
 	commit3 = cfence3 = rfence3 = 0;
 	lease3 = lease3_b = 0;
 	d = open_node(display_path);
 	if (d < 0 ||
-	    expect_ok(gfx_display_owner_acquire(d, 0, &owner),
+	    expect_ok(gdi_display_owner_acquire(d, 0, &owner),
 	    "post-death acquire") != 0)
 		goto out;
 
 	/* Lessee close while owner via lease releases ownership only. */
-	if (expect_ok(gfx_display_lease_create(d, 0, &lease),
+	if (expect_ok(gdi_display_lease_create(d, 0, &lease),
 	    "lease4 create") != 0)
 		goto out;
 	lease4 = lease.gdl_handle;
-	(void) gfx_display_lease_export(d, lease4, GFX_EXPORT_LEASE_RIGHTS,
+	(void) gdi_display_lease_export(d, lease4, GDI_EXPORT_LEASE_RIGHTS,
 	    &oid, &lfd);
-	(void) gfx_display_lease_import(b, GFX_EXPORT_LEASE_RIGHTS, lfd,
+	(void) gdi_display_lease_import(b, GDI_EXPORT_LEASE_RIGHTS, lfd,
 	    &oid, &rights, &lease4_b);
 	(void) close(lfd);
 	lfd = -1;
-	if (expect_ok(gfx_display_owner_acquire_lease(b,
-	    GFX_DISPLAY_OWNER_FLAG_LEASE, lease4_b, &owner),
+	if (expect_ok(gdi_display_owner_acquire_lease(b,
+	    GDI_DISPLAY_OWNER_FLAG_LEASE, lease4_b, &owner),
 	    "lease4 acquire") != 0)
 		goto out;
 	bo.gbc_handle = 0;
 	(void) close(b);
 	b = -1;
-	if (gfx_display_owner_query(d, &owner) != 0 ||
+	if (gdi_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_present != 0 ||
-	    gfx_display_lease_query(d, lease4, &lq) != 0 ||
-	    lq.gdl_state != GFX_DISPLAY_LEASE_STATE_ACTIVE) {
+	    gdi_display_lease_query(d, lease4, &lq) != 0 ||
+	    lq.gdl_state != GDI_DISPLAY_LEASE_STATE_ACTIVE) {
 		(void) fprintf(stderr, "lessee close damaged lease\n");
 		goto out;
 	}
-	if (expect_ok(gfx_display_lease_revoke(d, lease4, &lq),
+	if (expect_ok(gdi_display_lease_revoke(d, lease4, &lq),
 	    "lease4 revoke") != 0 ||
-	    lq.gdl_state != GFX_DISPLAY_LEASE_STATE_REVOKED)
+	    lq.gdl_state != GDI_DISPLAY_LEASE_STATE_REVOKED)
 		goto out;
-	(void) gfx_display_lease_destroy(d, lease4);
+	(void) gdi_display_lease_destroy(d, lease4);
 	lease4 = lease4_b = 0;
 	b = open_node(display_path);
 	if (b < 0 ||
-	    expect_ok(gfx_bo_create(b, (uint64_t)page_size * 4,
-	    "vgfx-core0", GFX_EXPORT_BO_RIGHTS, &bo),
+	    expect_ok(gdi_bo_create(b, (uint64_t)page_size * 4,
+	    "vgfx-core0", GDI_EXPORT_BO_RIGHTS, &bo),
 	    "withdrawal BO") != 0)
 		goto out;
 
 	/* Provider withdrawal revokes leases and releases scanout. */
-	if (expect_ok(gfx_display_owner_acquire(d,
-	    GFX_DISPLAY_OWNER_FLAG_REVOKE, &owner),
+	if (expect_ok(gdi_display_owner_acquire(d,
+	    GDI_DISPLAY_OWNER_FLAG_REVOKE, &owner),
 	    "pre-withdraw acquire") != 0 ||
-	    expect_ok(gfx_display_lease_create(d, 0, &lease),
+	    expect_ok(gdi_display_lease_create(d, 0, &lease),
 	    "lease5 create") != 0)
 		goto out;
 	lease5 = lease.gdl_handle;
-	(void) gfx_display_lease_export(d, lease5, GFX_EXPORT_LEASE_RIGHTS,
+	(void) gdi_display_lease_export(d, lease5, GDI_EXPORT_LEASE_RIGHTS,
 	    &oid, &lfd);
-	(void) gfx_display_lease_import(b, GFX_EXPORT_LEASE_RIGHTS, lfd,
+	(void) gdi_display_lease_import(b, GDI_EXPORT_LEASE_RIGHTS, lfd,
 	    &oid, &rights, &lease5_b);
 	(void) close(lfd);
 	lfd = -1;
-	if (expect_ok(gfx_display_owner_acquire_lease(b,
-	    GFX_DISPLAY_OWNER_FLAG_LEASE, lease5_b, &owner),
+	if (expect_ok(gdi_display_owner_acquire_lease(b,
+	    GDI_DISPLAY_OWNER_FLAG_LEASE, lease5_b, &owner),
 	    "lease5 acquire") != 0)
 		goto out;
 	set_plane(&c, bo.gbc_handle);
-	if (expect_ok(gfx_display_commit(b, &c), "lease5 commit") != 0)
+	if (expect_ok(gdi_display_commit(b, &c), "lease5 commit") != 0)
 		goto out;
 	commit5 = c.gdc_handle;
 	cfence5 = c.gdc_completion_fence_handle;
@@ -534,25 +534,25 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "vgfx unload failed\n");
 		goto out;
 	}
-	if (gfx_display_lease_query(b, lease5_b, &lq) != 0 ||
-	    lq.gdl_state != GFX_DISPLAY_LEASE_STATE_REVOKED ||
-	    gfx_display_owner_query(b, &owner) != 0 ||
+	if (gdi_display_lease_query(b, lease5_b, &lq) != 0 ||
+	    lq.gdl_state != GDI_DISPLAY_LEASE_STATE_REVOKED ||
+	    gdi_display_owner_query(b, &owner) != 0 ||
 	    owner.gdo_present != 0 || owner.gdo_active_scanouts != 0 ||
-	    gfx_display_commit_query(b, commit5, &cq) != 0 ||
-	    cq.gdcq_state != GFX_DISPLAY_STATE_COMPLETED ||
-	    gfx_sync_query(b, rfence5, &sq) != 0 ||
-	    sq.gsq_status != GFX_SYNC_STATUS_SIGNALED) {
+	    gdi_display_commit_query(b, commit5, &cq) != 0 ||
+	    cq.gdcq_state != GDI_DISPLAY_STATE_COMPLETED ||
+	    gdi_sync_query(b, rfence5, &sq) != 0 ||
+	    sq.gsq_status != GDI_SYNC_STATUS_SIGNALED) {
 		(void) fprintf(stderr, "withdrawal lease state mismatch\n");
 		goto out;
 	}
-	if (expect_errno(gfx_display_lease_create(d, 0, &lease), ENXIO,
+	if (expect_errno(gdi_display_lease_create(d, 0, &lease), ENXIO,
 	    "withdrawn lease create") != 0)
 		goto out;
-	(void) gfx_display_commit_destroy(b, commit5);
-	(void) gfx_sync_destroy(b, cfence5);
-	(void) gfx_sync_destroy(b, rfence5);
-	(void) gfx_display_lease_destroy(d, lease5);
-	(void) gfx_display_lease_destroy(b, lease5_b);
+	(void) gdi_display_commit_destroy(b, commit5);
+	(void) gdi_sync_destroy(b, cfence5);
+	(void) gdi_sync_destroy(b, rfence5);
+	(void) gdi_display_lease_destroy(d, lease5);
+	(void) gdi_display_lease_destroy(b, lease5_b);
 	commit5 = cfence5 = rfence5 = 0;
 	lease5 = lease5_b = 0;
 	bo.gbc_handle = 0;
@@ -566,17 +566,17 @@ main(int argc, char *argv[])
 	d = open_node(display_path);
 	b = open_node(display_path);
 	if (d < 0 || b < 0 ||
-	    expect_ok(gfx_display_owner_acquire(d, 0, &owner),
+	    expect_ok(gdi_display_owner_acquire(d, 0, &owner),
 	    "reloaded acquire") != 0)
 		goto out;
 
 	/* Per-client lease admission limit. */
 	{
-		uint32_t leases[GFX_DISPLAY_LEASE_MAX_PER_CLIENT];
+		uint32_t leases[GDI_DISPLAY_LEASE_MAX_PER_CLIENT];
 
-		for (i = 0; i < (int)GFX_DISPLAY_LEASE_MAX_PER_CLIENT;
+		for (i = 0; i < (int)GDI_DISPLAY_LEASE_MAX_PER_CLIENT;
 		    i++) {
-			if (gfx_display_lease_create(d, 0, &lease) != 0) {
+			if (gdi_display_lease_create(d, 0, &lease) != 0) {
 				(void) fprintf(stderr,
 				    "lease limit create %d failed: %s\n", i,
 				    strerror(errno));
@@ -584,12 +584,12 @@ main(int argc, char *argv[])
 			}
 			leases[i] = lease.gdl_handle;
 		}
-		if (expect_errno(gfx_display_lease_create(d, 0, &lease),
+		if (expect_errno(gdi_display_lease_create(d, 0, &lease),
 		    ENOSPC, "lease limit") != 0)
 			goto out;
-		for (i = 0; i < (int)GFX_DISPLAY_LEASE_MAX_PER_CLIENT;
+		for (i = 0; i < (int)GDI_DISPLAY_LEASE_MAX_PER_CLIENT;
 		    i++)
-			(void) gfx_display_lease_destroy(d, leases[i]);
+			(void) gdi_display_lease_destroy(d, leases[i]);
 	}
 
 	/* Cleanup and global accounting baseline. */
