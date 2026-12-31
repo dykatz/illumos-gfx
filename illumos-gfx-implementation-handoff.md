@@ -369,9 +369,11 @@ fixed by writing both Gen8/9 ELSP ports and flushing scratch DMA before
 submission. Interrupt setup/handler and interrupt-driven job completion were
 runtime-validated with MSI. Fixed GGTT windows were replaced by a locked
 bitmap allocator over the BAR0 PTE region; selftest and 1/2/9-page BO jobs were
-runtime-validated with dynamic GGTT bases and repeated reuse. This is not yet
-a full core accelerator-role `I01` result; GPUVM isolation, provider-specific
-default memory-domain selection and display validation remain. NVIDIA,
+runtime-validated with dynamic GGTT bases and repeated reuse.
+Provider-specific default memory-domain selection (memory-domain descriptor
+v4) was runtime-validated with the full synthetic suite and the igfx hardware
+tests. This is not yet a full core accelerator-role `I01` result; GPUVM
+isolation and display validation remain. NVIDIA,
 VirtualBox and ARM remain blocked on hardware/configuration selection. The
 full Gate F pass criteria below still apply.
 
@@ -476,10 +478,10 @@ Next implementation work: preliminary Gate F work has started for the
 selected Intel target (`igfx`: Kaby Lake HD Graphics 630, `8086:5912`; profile
 in `docs/gfx/targets.md`, feasibility and staged plan in
 `docs/gfx/igfx-kabylake-feasibility.md`). Restricted accelerator execution
-(self-test, provider registration, core-BO jobs, MSI completion and dynamic
-GGTT allocation) is runtime-validated; GPUVM/PPGTT isolation and provider
-default memory-domain selection remain, and display bring-up remains blocked
-on output-path/VBT enumeration. Runtime hardware experiments await explicit
+(self-test, provider registration, core-BO jobs, MSI completion, dynamic
+GGTT allocation and provider-specific default memory-domain selection) is
+runtime-validated; GPUVM/PPGTT isolation remains, and display bring-up remains
+blocked on output-path/VBT enumeration. Runtime hardware experiments await explicit
 approval. NVIDIA, VirtualBox and ARM targets remain blocked on
 hardware/configuration selection; Gate G remains blocked on pinned external
 userspace integration repositories.

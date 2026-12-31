@@ -7,7 +7,7 @@ targets remain BLOCKED on unavailable hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
-| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion and dynamic GGTT allocation verified; GPUVM/display pending |
+| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion, dynamic GGTT allocation and provider-specific default memory-domain selection verified; GPUVM/display pending |
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
 | `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED (no hardware) |
@@ -126,8 +126,10 @@ cases). The first-submission timeout was fixed by writing both Gen8/9 ELSP
 ports and flushing scratch DMA before submission. Interrupt setup/handler and
 interrupt-driven job completion were runtime-validated with MSI. The fixed
 GGTT windows were replaced by a locked bitmap allocator over the BAR0 PTE
-region, with selftest and 1/2/9-page BO jobs validated dynamically. This is not
-yet a full registered core accelerator-role `I01` result without
+region, with selftest and 1/2/9-page BO jobs validated dynamically.
+Provider-specific default memory-domain selection (memory-domain descriptor
+v4) was validated with the full synthetic suite and the igfx hardware tests.
+This is not yet a full registered core accelerator-role `I01` result without
 GPUVM/isolation evidence. The host was left unbound with
 `igfx` unloaded and no alias. Hardware execution test commands will be
 recorded with the Gate F test implementation; the existing synthetic suite is

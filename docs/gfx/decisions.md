@@ -381,10 +381,12 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   pair; writing both Gen8/9 execlist ports and flushing scratch DMA fixed it,
   with selftest/job first attempts now succeeding directly. Interrupt
   allocation/handler setup and interrupt-driven job completion were
-  runtime-validated with MSI. The job tests explicitly select `igfx0-mem`
-  because core default accelerator-domain selection still picks the first
-  registered accelerator-owned domain when multiple accelerator providers
-  exist; provider-specific default domain selection remains a follow-up.
+  runtime-validated with MSI. Memory-domain descriptors are version 4 with an
+  optional owning provider name; core default selection matches provider name
+  and role before generic-role or core fallbacks. This provider-specific
+  default-domain behavior was runtime-validated with the full synthetic suite
+  and the igfx hardware tests, which now use default-domain BO creation and
+  assert `igfx0-mem` for igfx.
 - Driver recovery is external, not an in-driver self-unload timer: module
   unload requires userland `modunload` and cannot help if attach wedges the
   kernel or loses the console. Approved hardware probes must be loaded/bound

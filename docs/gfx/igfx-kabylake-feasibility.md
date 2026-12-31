@@ -132,7 +132,8 @@ separate milestone and is currently blocked on recording the exact output path.
    igfx core-BO mapping/taskq execution with interrupt-driven completion and
    core fence completion, and `gate_f_igfx_job` hardware validation are
    complete for the restricted data path; dynamic GGTT allocation was
-   runtime-validated and GPUVM isolation remains. The first-submission timeout
+   runtime-validated, provider-specific default memory-domain selection was
+   runtime-validated, and GPUVM isolation remains. The first-submission timeout
    was root-caused to single-port ELSP submission and fixed by writing both
    execlist ports.
 4. **GPUVM and isolation (`C06`, `C07`, `C08`):** add PPGTT-backed GPUVM
@@ -228,6 +229,25 @@ absolute tick deadline). Detach/unload disabled/removed the interrupt and
 removed `render2` cleanly. This remains restricted accelerator evidence; no
 GPUVM isolation or display evidence is claimed.
 
+## Provider-specific default memory-domain result (2026-12-31)
+
+`gfx_memory_domain_t` was extended to version 4 with an optional
+`gmd_provider` owning-provider name. Core default-domain selection now prefers
+a domain matching the open provider's name and role, then a generic role-owned
+domain, then a core-owned fallback. `vgfx`, `vgfxd`, `vgfxa` and `igfx`
+register their role domains with their provider names.
+
+Runtime validation on the host with the updated `gfxcore`, `gfx`, `vgfx`,
+`vgfxd` and `vgfxa` modules passed the full synthetic suite (`run-tests.sh`),
+including new combined/split default-domain assertions in `gate_c_bo` and
+`gate_e_split`. With `bringup_selftest=1; bringup_provider=1`, the restricted
+`igfx` hardware path passed the selftest, `gate_f_igfx_provider` and repeated
+`gate_f_igfx_job` runs; the tests used default-domain BO creation and
+`gate_f_igfx_provider` asserted the selected domain was `igfx0-mem`. Host
+cleanup unloaded `igfx` and removed its temporary alias/module/configuration;
+the updated synthetic modules remain loaded. This does not yet constitute
+GPUVM isolation or display evidence.
+
 ## Dynamic GGTT allocator result (2026-12-31)
 
 The fixed GGTT test/job windows were replaced by a locked bitmap allocator
@@ -257,12 +277,14 @@ igfx: job 122 ggtt scratch=0x2028000 bo=0x2068000 pages=9
 igfx: job submit invalid BO kvaddr=fffffe0cab951000 size=0xa000
 ```
 
-The tests select the igfx-owned `igfx0-mem` domain explicitly. Core's default
-accelerator-domain selection still chooses the first accelerator-owned domain
-when multiple accelerator providers are registered (the synthetic `vgfxa`
-domain in this setup); making default domains provider-specific is a
-provider/core integration follow-up. This remains restricted accelerator
-evidence; no GPUVM isolation or display evidence is claimed.
+The tests originally selected the igfx-owned `igfx0-mem` domain explicitly
+because core default accelerator-domain selection chose the first
+accelerator-owned domain when multiple accelerator providers were registered.
+That provider/core integration gap was subsequently fixed with
+provider-specific default memory-domain selection (memory-domain descriptor
+v4); the Gate F tests now use default-domain BO creation and assert that the
+selected domain is `igfx0-mem`. This remains restricted accelerator evidence;
+no GPUVM isolation or display evidence is claimed.
 
 ## Restricted blitter self-test result (2026-12-31)
 
