@@ -1071,6 +1071,7 @@ igfx_ggtt_alloc_locked(igfx_state_t *st, uint32_t count, uint32_t *base_out)
 	uint32_t start = IGFX_GGTT_GUARD_PAGES;
 	uint32_t end = st->is_ggtt_pages - IGFX_GGTT_GUARD_PAGES;
 	uint32_t run = 0;
+	uint32_t maxrun = 0;
 	uint32_t i;
 
 	if (count == 0 || count > IGFX_GGTT_MAX_MAP_PAGES ||
@@ -1084,6 +1085,8 @@ igfx_ggtt_alloc_locked(igfx_state_t *st, uint32_t count, uint32_t *base_out)
 			continue;
 		}
 		run++;
+		if (run > maxrun)
+			maxrun = run;
 		if (run != count)
 			continue;
 		for (j = i + 1 - count; j <= i; j++)
@@ -1091,6 +1094,9 @@ igfx_ggtt_alloc_locked(igfx_state_t *st, uint32_t count, uint32_t *base_out)
 		*base_out = (i + 1 - count) * 4096U;
 		return (0);
 	}
+	cmn_err(CE_WARN,
+	    "igfx: ggtt alloc failed count=%u max_free_run=%u pages=%u",
+	    count, maxrun, st->is_ggtt_pages);
 	return (-1);
 }
 
@@ -2693,11 +2699,14 @@ igfx_display_commit_worker(void *arg)
 		st->is_scanout_commit = work->idw_commit_id;
 		(void) memset(&map, 0, sizeof (map));
 	}
+	mutex_exit(&st->is_display_lock);
+
+out:
+	mutex_enter(&st->is_display_lock);
 	if (st->is_display_pending == work)
 		st->is_display_pending = NULL;
 	canceled = work->idw_canceled;
 	mutex_exit(&st->is_display_lock);
-
 	if (map.igm_mapped)
 		igfx_ggtt_unmap(st, &map);
 	if (!canceled) {
@@ -2706,7 +2715,6 @@ igfx_display_commit_worker(void *arg)
 		    rc == 0 ? GFX_DISPLAY_COMPLETE_OK :
 		    GFX_DISPLAY_COMPLETE_ERROR);
 	}
-out:
 	kmem_free(work, sizeof (*work));
 }
 
