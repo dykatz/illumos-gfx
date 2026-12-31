@@ -7,11 +7,11 @@ driver maps DDI BARs, exercises Gen9 forcewake/MMIO status reads and, with
 writes a known pattern through GGTT to system memory and reads it back from
 the CPU. With `bringup_provider=1` it also registers a restricted accelerator
 provider role, one blitter engine descriptor and an accelerator-owned
-system-memory domain with core; core job execution is not wired to BO/VM
-state yet and fails closed. This is not a full `I01` acceptance result yet;
-no interrupt handler, GPUVM/PPGTT isolation, command validation or display
-programming is implemented. The host was left unbound with `igfx` unloaded
-and SLiM disabled.
+system-memory domain with core; registration and teardown were runtime-tested
+on the host, but core job execution is not wired to BO/VM state yet and fails
+closed. This is not a full `I01` acceptance result yet; no interrupt handler,
+GPUVM/PPGTT isolation, command validation or display programming is
+implemented. The host was left unbound with `igfx` unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -94,7 +94,7 @@ separate milestone and is currently blocked on recording the exact output path.
 1. **Target profile and feasibility (this document):** select exact PCI ID,
    record host/firmware/provenance, identify blockers. No runtime claim.
 2. **Probe/attach skeleton, restricted execution and provider registration
-   (implemented; provider registration not yet runtime-validated):**
+   (implemented; provider registration runtime-validated):**
    `igfx` build integration, PCI ID allowlist `8086:5912`, PCI config
    identity validation, DDI BAR sizing/mapping, rollback-safe detach, Gen9
    forcewake/status reads and a restricted internal blitter self-test are
@@ -129,6 +129,31 @@ separate milestone and is currently blocked on recording the exact output path.
 6. **Combined-role conformance:** run the common suite plus `I01`/`I02` and
    record per-role PASS/FAIL/BLOCKED/UNSUPPORTED evidence with commit, target,
    firmware state, commands and logs.
+
+## Restricted accelerator-provider registration result (2026-12-31)
+
+With `bringup_provider=1` and `bringup_selftest=0` in
+`/kernel/drv/igfx.conf`, temporary binding attached `igfx`, logged the expected
+device identity and registered one restricted accelerator provider, blitter
+engine descriptor (`igfx-bcs0`) and accelerator-owned system-memory domain.
+Because synthetic `vgfx`/`vgfxa` already occupied `render0`/`render1`, the
+igfx role published as `/devices/pseudo/gfx@0:render2`:
+
+```
+igfx: probe 8086:5912 subsystem 1028:7a2 rev 4 BAR0=0x1000000 BAR2=0x10000000 BAR4=0x40
+igfx: gmch=0x1c1 ggtt=0x100000000 thread=0x400b0000 core=0x800000 pwrgt=0x3 stolen_res=0xdff00047 ggc=0x1c1
+igfx: accelerator provider registered; core job execution is not implemented yet
+```
+
+`gate_f_igfx_provider /devices/pseudo/gfx@0:render2` exited 0, verifying the
+render-node identity, `igfx-bcs0` engine descriptor, accelerator-owned BO
+accounting, queue lifecycle, and that core job submission fails closed with
+job state `ERROR` until BO/VM/job execution exists. Detaching/offlining
+`/pci@0,0/display@2` and unloading `igfx` removed the render node cleanly; the
+temporary alias, module copy, configuration and path mapping were then
+removed and the device left unbound. The test binary is hardware-only and is
+not part of the synthetic `run-tests.sh` suite. No unprivileged submission or
+hardware execution through core jobs is claimed.
 
 ## Restricted blitter self-test result (2026-12-31)
 

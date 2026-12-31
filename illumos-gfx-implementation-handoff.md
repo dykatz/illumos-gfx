@@ -360,10 +360,11 @@ skeleton is built and statically validated. Probe attach/BAR mapping,
 forcewake/status reads and a restricted internal blitter self-test (GGTT +
 execlists `MI_STORE_DWORD_IMM` with CPU readback of `0x5a5a1234`) were verified
 on the host over SSH with the GPU left unbound. A property-gated restricted
-core accelerator-provider registration path is implemented but not yet
-runtime-validated; core job execution is not wired. This is not yet a
-registered core accelerator-role `I01` result; GPUVM isolation, interrupts,
-core provider/job integration and display validation remain. NVIDIA,
+core accelerator-provider registration path is implemented and
+runtime-validated (`gate_f_igfx_provider`, including node teardown on
+detach/unload); core job execution is not wired. This is not yet a full
+core accelerator-role `I01` result; GPUVM isolation, interrupts, core
+provider/job integration and display validation remain. NVIDIA,
 VirtualBox and ARM remain blocked on hardware/configuration selection. The
 full Gate F pass criteria below still apply.
 
