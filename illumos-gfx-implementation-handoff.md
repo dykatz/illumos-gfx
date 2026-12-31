@@ -324,17 +324,20 @@ Begin restricted Intel and NVIDIA execution experiments as soon as their needed 
 
 ### Gate E — Display and split-provider contract proof
 
-Partial prototype status: display topology snapshots, exclusive ownership with
-explicit revocation/handoff and owner-close release, atomic plane commits with
-provider-certified completion, input fences, completion and scanout-release
-fences, explicit disable/power/reset, bounded framed event queues with poll and
-overflow recovery, and renderer-to-display and display-to-accelerator fence
-flows are implemented and runtime-tested on illumos (`gate_e_display`).
-Separate display-only (`vgfxd`) and accelerator-only (`vgfxa`) provider modules,
-both attach orders, independent withdrawal/reset/power, domain mismatch and
-allocation-direction coverage, and concurrent commit/ownership race stress are
-implemented in `gate_e_split` and statically validated; runtime validation of
-the split phase is pending before this gate can pass.
+Prototype implementation status: Gate E is implemented and runtime-tested on
+illumos. `gate_e_display` covers display topology snapshots, exclusive
+ownership with explicit revocation/handoff and owner-close release, atomic
+plane commits with provider-certified completion, input fences, completion and
+scanout-release fences, explicit disable/power/reset, bounded framed event
+queues with poll and overflow recovery, and renderer-to-display and
+display-to-accelerator fence flows. `gate_e_split` covers combined `vgfx` versus
+separate `vgfxd`/`vgfxa` provider modules, both attach orders, software
+rendering with no accelerator, headless accelerator with no display, domain
+mismatch rejection and allocation directions, independent withdrawal/reset/
+power, display scanout surviving accelerator reset/withdrawal, renderer storage
+surviving display withdrawal, and concurrent commit/ownership race stress.
+Synthetic Gate E contract proof is complete; physical/virtual hardware evidence
+remains Gate F and is blocked on target selection.
 
 Deliver atomic display transactions, ownership, event queueing, input/output synchronization and explicit scanout release. Exercise the split in both topologies: (1) a combined driver registering display and accelerator roles against a shared private device context, and (2) separate display and accelerator providers/modules. Neither role may reach into the other's private structures or use LDI node calls for cross-role coordination.
 
@@ -435,8 +438,9 @@ Implemented and runtime-tested on illumos:
   `gate_d_race`).
 - `libgfx`, `gfxinfo`, build integration and runtime test harness.
 
-Next implementation work: runtime-validate Gate E split-provider topology,
-then Gate F target evidence (blocked on hardware target selection). Physical/virtual hardware work remains behind Gate F and
+Next implementation work: Gate F target evidence is blocked on hardware target
+selection in `docs/gfx/targets.md`; Gate G userspace integration is the next
+unblocked implementation direction (software display-only path first). Physical/virtual hardware work remains behind Gate F and
 `docs/gfx/targets.md`.
 
 Before merging any feature, include its contract, negative tests, ownership

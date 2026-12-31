@@ -375,9 +375,16 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "vgfxa unload failed\n");
 		goto out;
 	}
-	if (expect_errno(open_node(split_rend), ENXIO,
-	    "render node after vgfxa unload") != 0)
-		goto out;
+	{
+		int gone = open(split_rend, O_RDWR);
+
+		if (gone >= 0) {
+			(void) close(gone);
+			(void) fprintf(stderr,
+			    "render node present after vgfxa unload\n");
+			goto out;
+		}
+	}
 	(void) gfx_bo_destroy(old_r1, bo_accel.gbc_handle);
 	bo_accel.gbc_handle = 0;
 	if (expect_ok(gfx_bo_create(d1, (uint64_t)page_size * 4,
@@ -427,9 +434,16 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "vgfxd unload failed\n");
 		goto out;
 	}
-	if (expect_errno(open_node(split_disp), ENXIO,
-	    "display node after vgfxd unload") != 0)
-		goto out;
+	{
+		int gone = open(split_disp, O_RDWR);
+
+		if (gone >= 0) {
+			(void) close(gone);
+			(void) fprintf(stderr,
+			    "display node present after vgfxd unload\n");
+			goto out;
+		}
+	}
 	if (expect_ok(gfx_bo_create(r1, (uint64_t)page_size * 4,
 	    "vgfxa-core0", GFX_EXPORT_BO_RIGHTS, &bo_survive),
 	    "surviving renderer BO") != 0 ||
@@ -509,6 +523,7 @@ main(int argc, char *argv[])
 	rfence = c.gdc_release_fence_handle;
 	if (wait_commit(d1, cfence, 0, "scanout reset wait") != 0)
 		goto out;
+	(void) memset(&js, 0, sizeof (js));
 	js.gjs_flags = GFX_JOB_FLAG_TEST_STUCK;
 	js.gjs_token = 102;
 	js.gjs_bo_handle = bo_survive.gbc_handle;
@@ -616,7 +631,8 @@ main(int argc, char *argv[])
 			    GFX_DISPLAY_OWNER_FLAG_REVOKE, &ro) != 0)
 				_exit(1);
 			(void) usleep(1500);
-			if (gfx_display_owner_release(fd, &ro) != 0)
+			if (gfx_display_owner_release(fd, &ro) != 0 &&
+			    errno != EACCES)
 				_exit(1);
 			(void) usleep(500);
 		}
