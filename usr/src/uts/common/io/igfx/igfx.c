@@ -45,6 +45,7 @@
 #include <sys/gfx/gfx_bo.h>
 
 #include "igfx_reg.h"
+#include "igfx_vbt.h"
 
 #define	IGFX_VENDOR_ID		0x8086
 #define	IGFX_DEVICE_ID		0x5912
@@ -2526,6 +2527,14 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		    stolen, ggc);
 	}
 	igfx_fw_release_all(st);
+
+	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "bringup_display", 0) != 0) {
+		igfx_vbt_info_t vbt;
+
+		(void) igfx_vbt_probe(dip, st->is_cfg, &vbt);
+		igfx_vbt_log(&vbt);
+	}
 
 	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_selftest", 0) != 0) {

@@ -461,7 +461,7 @@ igfx_setup()
 
 	$PRIV cp -f "$ROOT/kernel/drv/$MACH64/igfx" \
 	    "/kernel/drv/$MACH64/igfx"
-	$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\n" \
+	$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\n" \
 	    > /kernel/drv/igfx.conf'
 	$PRIV /usr/sbin/add_drv -i "$IGFX_PCI_ALIAS" \
 	    -m '* 0666 root sys' igfx
