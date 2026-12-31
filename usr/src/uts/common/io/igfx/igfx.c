@@ -153,6 +153,7 @@ struct igfx_state {
 	uint32_t	is_display_vblank;
 	uint32_t	is_display_vsync;
 	uint32_t	is_display_pipesrc;
+	uint32_t	is_display_pipeconf;
 	uint32_t	is_display_ddi_buf;
 	uint32_t	is_display_port_clk_sel;
 	uint32_t	is_display_stride;
@@ -2568,10 +2569,10 @@ igfx_display_format_bits(uint32_t format, uint32_t *bitsp)
 	switch (format) {
 	case GFX_FORMAT_XRGB8888:
 	case GFX_FORMAT_ARGB8888:
-		*bitsp = IGFX_DSPCNTR_BGRX888;
+		*bitsp = IGFX_DSPCNTR_FORMAT_XRGB8888;
 		return (0);
 	case GFX_FORMAT_XBGR8888:
-		*bitsp = IGFX_DSPCNTR_RGBX888;
+		*bitsp = IGFX_DSPCNTR_FORMAT_XBGR8888;
 		return (0);
 	default:
 		return (-1);
@@ -2630,13 +2631,11 @@ igfx_display_program_locked(igfx_state_t *st,
 	igfx_mmio_write32(st, IGFX_PIPE_A_PIPESRC, st->is_display_pipesrc);
 	igfx_mmio_write32(st, IGFX_GAMMA_MODE_A, 0);
 	igfx_mmio_write32(st, IGFX_PIPE_A_PIPECONF,
-	    IGFX_PIPECONF_ENABLE | IGFX_PIPECONF_PROGRESSIVE |
-	    IGFX_PIPECONF_8BPC);
+	    st->is_display_pipeconf | IGFX_PIPECONF_ENABLE);
 
-	dspcntr = IGFX_DSPCNTR_ENABLE | IGFX_DSPCNTR_GAMMA_ENABLE |
-	    format | IGFX_DSPCNTR_TRICKLE_FEED_DISABLE;
+	dspcntr = IGFX_DSPCNTR_ENABLE | format;
 	igfx_mmio_write32(st, IGFX_DSPSTRIDE_A,
-	    (uint32_t)work->idw_stride);
+	    (uint32_t)(work->idw_stride >> IGFX_DSPSTRIDE_SHIFT));
 	igfx_mmio_write32(st, IGFX_DSPSIZE_A,
 	    ((work->idw_height - 1) << 16) | (work->idw_width - 1));
 	igfx_mmio_write32(st, IGFX_DSPPOS_A, 0);
@@ -3108,6 +3107,7 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		st->is_display_vblank = vblank;
 		st->is_display_vsync = vsync;
 		st->is_display_pipesrc = pipesrc;
+		st->is_display_pipeconf = pipeconf;
 		st->is_display_ddi_buf = ddi_buf;
 		st->is_display_port_clk_sel = port_clk;
 		cmn_err(CE_NOTE,
@@ -3121,10 +3121,16 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		surf_pages = 0;
 		total_pages = igfx_ggtt_total_pages(st);
 		if (height > 0 && dspstride != 0 &&
-		    (dspstride & 63U) == 0 &&
-		    dspstride <= 0xffffffffU / height) {
-			surf_pages = (uint32_t)(((uint64_t)dspstride *
-			    height + PAGESIZE - 1) / PAGESIZE);
+		    dspstride <= 0xffffffffU / 64U) {
+			uint32_t stride_bytes = dspstride <<
+			    IGFX_DSPSTRIDE_SHIFT;
+
+			if ((stride_bytes & 63U) == 0 &&
+			    stride_bytes <= 0xffffffffU / height) {
+				surf_pages = (uint32_t)(((uint64_t)
+				    stride_bytes * height + PAGESIZE - 1) /
+				    PAGESIZE);
+			}
 		}
 		orig_ptes = NULL;
 		if (st->is_selected_connector >= 0 &&
@@ -3144,7 +3150,7 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		    (port_clk & IGFX_PORT_CLK_SEL_MASK) !=
 		    IGFX_PORT_CLK_SEL_NONE &&
 		    (dspcntr & IGFX_DSPCNTR_ENABLE) != 0 &&
-		    dspsurf != 0 && dspsurf != 0xffffffffU &&
+		    dspsurf != 0xffffffffU &&
 		    (dspsurf & (PAGESIZE - 1)) == 0 &&
 		    surf_pages > 0 && surf_pages <= IGFX_DISPLAY_MAX_PAGES &&
 		    total_pages > surf_pages) {
@@ -3163,7 +3169,9 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 						    igfx_ggtt_read64(st, off);
 					}
 					st->is_display_orig_ptes = orig_ptes;
-					st->is_display_stride = dspstride;
+					st->is_display_stride =
+					    dspstride <<
+					    IGFX_DSPSTRIDE_SHIFT;
 					st->is_display_surf = dspsurf;
 					st->is_display_surf_pages = surf_pages;
 					st->is_display_path_ready = B_TRUE;

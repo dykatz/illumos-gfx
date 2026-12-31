@@ -66,7 +66,10 @@ surface PTEs on disable, reset or shutdown. Because firmware-handoff GGTT PTEs
 are too fragmented for a fresh 1920x1080 contiguous allocation (the allocator
 reported `max_free_run=85` pages for a 2025-page request), the restricted path
 reuses the firmware-programmed display surface's existing contiguous GGTT PTE
-range and saves its original PTEs for restore. This path does not
+range (currently based at GGTT 0 with a captured 64-byte-unit stride of
+`0x78`, i.e. 7680 bytes, and a 2025-page range) and saves its original PTEs
+for restore. The plane programming uses the Gen9.5 universal-plane format
+encoding and 64-byte stride units observed from the firmware register state. This path does not
 reprogram the shared display PLL/clock frequency, retrain the HDMI link or
 restore the console; it awaits hardware validation. The host was left unbound
 with `igfx` unloaded and SLiM disabled.
