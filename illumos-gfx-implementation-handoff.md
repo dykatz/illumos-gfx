@@ -378,11 +378,14 @@ runtime-validated for a 2-page mapping crossing a 2 MiB boundary. Persistent
 per-VM 3-level PPGTT support (ops v3 VM callbacks and job descriptor v3 with
 mapping id) was then runtime-validated via `./run-tests.sh --igfx`: multiple
 mappings, overlapping replace, unbind/VA reuse, read-only rejection, pending
-job unmap failing `EIO`, and provider VM teardown. This is not yet a full core
-accelerator-role `I01` result; full GPUVM isolation/security, fault
-containment and display validation remain. NVIDIA, VirtualBox and ARM remain
-blocked on hardware/configuration selection. The full Gate F pass criteria
-below still apply.
+job unmap failing `EIO`, and provider VM teardown. Accelerator ops version 4
+adds provider `gao_reset`; restricted reset/failure handling was
+runtime-validated with simulated reset failure retaining pending work, wedged
+role rejecting new jobs, successful reset terminalizing work and post-reset
+job completion. This is not yet a full core accelerator-role `I01` result;
+full GPUVM isolation/security, full fault containment and display validation
+remain. NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
+selection. The full Gate F pass criteria below still apply.
 
 Run the common conformance suite and target-specific tests in Section 9. Implement only the exact allowlisted devices. Retain hardware quirks behind providers, and revise common contracts when more than one provider demonstrates a genuine missing abstraction. Report display-controller and accelerator evidence separately for each target; a display-only milestone may pass independently of accelerator bring-up.
 
@@ -487,10 +490,11 @@ in `docs/gfx/targets.md`, feasibility and staged plan in
 `docs/gfx/igfx-kabylake-feasibility.md`). Restricted accelerator execution
 (self-test, provider registration, core-BO jobs, MSI completion, dynamic
 GGTT allocation, provider-specific default memory-domain selection, restricted
-per-job PPGTT execution/reset fallback and restricted persistent per-VM PPGTT
-bind/replace/unbind) is runtime-validated; full GPUVM isolation/security and
-fault-containment work remain, and display bring-up remains blocked on
-output-path/VBT enumeration. `./run-tests.sh --igfx` encodes the approved
+per-job PPGTT execution/reset fallback, restricted persistent per-VM PPGTT
+bind/replace/unbind and restricted provider reset/wedged-role handling) is
+runtime-validated; full GPUVM isolation/security and full fault-containment
+work remain, and display bring-up remains blocked on output-path/VBT
+enumeration. `./run-tests.sh --igfx` encodes the approved
 synthetic-plus-igfx validation and cleanup workflow. Runtime hardware
 experiments await explicit approval. NVIDIA, VirtualBox and ARM targets remain blocked on
 hardware/configuration selection; Gate G remains blocked on pinned external

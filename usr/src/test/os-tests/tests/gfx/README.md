@@ -227,7 +227,11 @@ verifies the GPU-written values by CPU readback. It also verifies that
 missing-BO and oversized-BO jobs fail closed, and exercises persistent per-VM
 PPGTT mappings: multiple mappings across 2 MiB regions, a 2-page mapping
 crossing a 2 MiB boundary, overlapping replace, unbind/VA reuse, read-only
-mapping rejection and unmap while a dependent job is pending. With the provider
+mapping rejection and unmap while a dependent job is pending. It also verifies
+role-scoped reset: reset without delegation fails `EACCES`, simulated reset
+failure leaves a pending job active and marks the role wedged so new jobs fail
+closed, and successful reset terminalizes the pending job with `EIO` and
+allows a post-reset job to complete with correct CPU readback. With the provider
 interrupt path enabled, jobs wait for the BCS user interrupt before completion.
 It requires hardware and `bringup_provider=1`; it does not test full GPUVM
 isolation/fault containment, display or unprivileged submission.

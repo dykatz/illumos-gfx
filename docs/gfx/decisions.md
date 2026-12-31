@@ -388,19 +388,28 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   and the igfx hardware tests, which now use default-domain BO creation and
   assert `igfx0-mem` for igfx. Accelerator job descriptors are version 3 and
   carry the snapshot of a core VM mapping id for the job BO; core rejects VM
-  jobs whose BO has no live mapping with `ENOENT`. Accelerator ops version 3
-  adds optional all-or-none persistent VM callbacks (`gao_vm_create`,
-  `gao_vm_destroy`, `gao_vm_bind`, `gao_vm_unbind`); core invokes them with the
-  core lock held, makes replace rollback-safe by invoking provider bind before
-  removing overlapping core mappings, and destroys provider VMs during
-  withdrawal before provider teardown. igfx keeps per-VM 3-level PPGTT page
-  tables and mapping DMA bindings across jobs, updates PTEs transactionally,
-  emits translation invalidation before PPGTT execution, and rejects VM
-  mutations with `EBUSY` while provider jobs are active. This persistent
-  per-VM PPGTT path was runtime-validated with `./run-tests.sh --igfx`,
-  including multiple mappings, replace, VA reuse, read-only rejection and a
-  pending job failing `EIO` after unmap. Full GPUVM isolation/security,
-  fault-containment matrix and unprivileged submission remain deferred.
+  jobs whose BO has no live mapping with `ENOENT`. Accelerator ops version 4
+  retains the version 3 optional all-or-none persistent VM callbacks
+  (`gao_vm_create`, `gao_vm_destroy`, `gao_vm_bind`, `gao_vm_unbind`) and adds
+  optional `gao_reset`; core invokes callbacks with the core lock held, makes
+  replace rollback-safe by invoking provider bind before removing overlapping
+  core mappings, destroys provider VMs during withdrawal before provider
+  teardown, and delegates role-scoped reset to `gao_reset` when supplied. A
+  provider reset failure returns an error without terminalizing core jobs so
+  failed reset is never reported as quiescence. igfx keeps per-VM 3-level
+  PPGTT page tables and mapping DMA bindings across jobs, updates PTEs
+  transactionally, invalidates translations before PPGTT execution, rejects
+  VM mutations with `EBUSY` while provider jobs are active, cancels jobs and
+  resets the blitter on provider reset, and marks the role wedged on reset
+  failure so new jobs fail closed until a successful reset. PPGTT ring
+  programming writes PDP0 LRI UDW before LDW and leaves legacy context PDP
+  slots zero; populating those slots caused an ESR instruction-error status.
+  Persistent VM and reset/wedged-role paths were runtime-validated with
+  `./run-tests.sh --igfx`, including multiple mappings, replace, VA reuse,
+  read-only rejection, pending-job unmap failing `EIO`, simulated reset
+  failure retaining jobs, wedged rejection, and successful reset recovery.
+  Full GPUVM isolation/security, full fault-containment matrix and
+  unprivileged submission remain deferred.
 - Driver recovery is external, not an in-driver self-unload timer: module
   unload requires userland `modunload` and cannot help if attach wedges the
   kernel or loses the console. Approved hardware probes must be loaded/bound

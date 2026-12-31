@@ -28,7 +28,11 @@ page tables, provider VM create/destroy/bind/replace/unbind callbacks,
 translation invalidation, VA reuse and active-job mutation rejection were
 then runtime-validated with `gate_f_igfx_job`; VM mutations fail closed with
 `EBUSY` while provider jobs are active, and a pending job whose mapping is
-unbound fails with `EIO`. Full GPUVM isolation/security and fault-containment
+unbound fails with `EIO`. Restricted accelerator reset, wedged-role rejection
+and engine-fault recovery were added and runtime-validated: provider reset
+cancels jobs, resets the blitter, and reports failure without terminalizing
+core jobs; failed reset marks the role wedged and rejects new work until a
+successful reset. Full GPUVM isolation/security, full fault-containment
 matrices and display programming are not implemented. The host was left
 unbound with `igfx` unloaded and SLiM disabled.
 
@@ -141,17 +145,19 @@ separate milestone and is currently blocked on recording the exact output path.
    core fence completion, and `gate_f_igfx_job` hardware validation are
    complete for the restricted data path; dynamic GGTT allocation was
    runtime-validated, provider-specific default memory-domain selection was
-   runtime-validated, and persistent per-VM PPGTT execution was
-   runtime-validated. Full isolation/fault containment remains. The
-   first-submission timeout was root-caused to single-port ELSP submission and
-   fixed by writing both execlist ports.
+   runtime-validated, persistent per-VM PPGTT execution was runtime-validated,
+   and restricted provider reset/failure handling was runtime-validated. Full
+   isolation/fault containment remains. The first-submission timeout was
+   root-caused to single-port ELSP submission and fixed by writing both
+   execlist ports.
 4. **GPUVM and isolation (`C06`, `C07`, `C08`):** add PPGTT-backed GPUVM
    bind/replace/unbind, translation invalidation, command validation, buffer
    clearing, fault containment and reset/timeout handling. Only then advertise
    unprivileged accelerator submission. Progress: restricted per-job and
-   persistent per-VM 3-level PPGTT execution plus a blitter reset fallback are
-   runtime-validated; full isolation/fault-containment matrices and
-   unprivileged submission remain unimplemented.
+   persistent per-VM 3-level PPGTT execution, blitter reset fallback, and
+   provider reset/wedged-role handling are runtime-validated; full
+   isolation/fault-containment matrices and unprivileged submission remain
+   unimplemented.
 5. **Display bring-up (`I02`, `C10`):** enumerate VBT/connectors, select one
    real output, implement atomic plane validation/commit/disable/reset,
    scanout release fences and console recovery. Display-only operation must
@@ -259,6 +265,58 @@ including new combined/split default-domain assertions in `gate_c_bo` and
 cleanup unloaded `igfx` and removed its temporary alias/module/configuration;
 the updated synthetic modules remain loaded. This does not yet constitute
 GPUVM isolation or display evidence.
+
+## Restricted reset and failure handling result (2026-12-31)
+
+Accelerator ops version 4 adds optional `gao_reset(priv, flags)`. Core invokes
+it with the core lock held for role-scoped accelerator reset; a nonzero return
+leaves core jobs and storage active so failed reset is never reported as
+quiescence. Providers without `gao_reset` keep the existing controlled reset
+behavior. For a provider with `gao_reset`, `GFX_RESET_FLAG_TEST_FAIL` is
+delegated to the provider so the failure path is exercised through the real
+callback.
+
+`igfx` implements `gao_reset`: it cancels active provider jobs, acquires
+refcounted forcewake, resets the blitter engine via `GEN6_GDRST`, clears
+error/interrupt state, and marks the accelerator wedged if reset fails. While
+wedged, new job submissions fail closed with `EIO`. Successful reset clears
+the wedged state and increments the reset counter. Job completion polling now
+checks `RING_ESR` error bits before and after execution, logs
+ESR/EIR/ACTHD/IPEIR/IPEHR diagnostics, resets/retries on fault, and marks the
+role wedged if recovery reset fails. Cancel-check plus ELSP doorbell
+submission is serialized against reset.
+
+Validation also found and fixed PPGTT ring programming issues (`8e95760`):
+PDP0 LRI writes must put UDW before LDW, and the legacy context PDP slots must
+stay zero while PDP0 is programmed through the ring with TLB invalidation.
+Populating the context PDP slots produced an ESR instruction-error status even
+though the batch executed.
+
+The automated `./run-tests.sh --igfx` path passed the full synthetic suite and
+the Gate F tests. `gate_f_igfx_job` verified:
+
+- Reset without `GFX_DELEGATION_CAP_RESET` fails `EACCES`.
+- A pending job remains pending after simulated failed reset (`EIO`).
+- New job submission fails closed while the role is wedged.
+- Successful reset terminalizes the pending job with `ERROR`/`EIO`, clears the
+  wedged state, and a post-reset job completes with correct CPU readback.
+
+Hardware logs showed:
+
+```
+igfx: accelerator wedged: test reset failure
+igfx: job submit rejected: accelerator wedged
+igfx: accelerator reset ok count=1 faults=0
+igfx: job 180 ggtt scratch=0x209e000 bo=0x2010000 pages=2
+igfx: job 180 worker rc=0
+```
+
+All persistent-VM and GGTT jobs completed on the first attempt with no engine
+fault or timeout logs. The ESR fault path itself was not fault-injected in
+this validation (`faults=0`); failed-reset, wedged-role rejection, storage
+retention and reset recovery were exercised. This remains restricted
+reset/failure evidence, not full fault-containment matrix, GPUVM isolation or
+unprivileged submission evidence. Host cleanup left `igfx` unloaded/unbound.
 
 ## Persistent per-VM PPGTT result (2026-12-31)
 
@@ -454,9 +512,9 @@ This is probe identity/BAR-mapping evidence only, not `I01` or `I02` evidence.
   the exact vendor/device ID plus BAR sizes, exercises forcewake/status and a
   property-gated restricted blitter path, and publishes a restricted
   accelerator role only when explicitly configured; restricted persistent
-  per-VM PPGTT execution is validated, while full GPUVM isolation/security,
-  command validation, fault containment and display programming remain for
-  later stages.
+  per-VM PPGTT execution and provider reset/wedged-role handling are
+  validated, while full GPUVM isolation/security, command validation, full
+  fault containment and display programming remain for later stages.
 - **Display output path:** VBT/DDI enumeration and connected connector are not
   yet recorded, so display bring-up is BLOCKED until that is resolved.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
