@@ -393,8 +393,10 @@ implemented and runtime-validated to expose up to four VBT-derived
 connectors/heads/planes with `UNKNOWN` status and fail-closed `ENOTSUP`
 commits; `gate_f_igfx_display` verified display-node identity, wrong-node
 rejection, topology, ownership, power/disable/reset, and reported four
-connectors with one VBT entry truncated. This is not yet a full core
-accelerator-role `I01` result or display `I02`/`C10` evidence; full GPUVM
+connectors with one VBT entry truncated. A read-only GMBUS EDID probe was
+then added to mark connectors `CONNECTED` only on a valid EDID block; it
+awaits hardware validation. This is not yet a full core accelerator-role
+`I01` result or display `I02`/`C10` evidence; full GPUVM
 isolation/security, full fault containment, connected-output confirmation,
 real scanout/modesetting and console recovery remain.
 NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
@@ -508,9 +510,10 @@ bind/replace/unbind and restricted provider reset/wedged-role handling) is
 runtime-validated; read-only VBT/OpRegion child enumeration is also
 runtime-validated; restricted display-provider registration/topology is also
 runtime-validated (four VBT-derived connectors, fail-closed commit, no
-scanout). Full GPUVM isolation/security and full fault-containment work
-remain, and display bring-up remains pending connected-output confirmation,
-real scanout/modesetting programming and console recovery.
+scanout), and a read-only GMBUS EDID connector probe is implemented pending
+hardware validation. Full GPUVM isolation/security and full fault-containment
+work remain, and display bring-up remains pending connected-output
+confirmation, real scanout/modesetting programming and console recovery.
 `./run-tests.sh --igfx` encodes the approved
 synthetic-plus-igfx validation and cleanup workflow. Runtime hardware
 experiments await explicit approval. NVIDIA, VirtualBox and ARM targets remain blocked on

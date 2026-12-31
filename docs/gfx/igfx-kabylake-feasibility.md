@@ -40,9 +40,11 @@ are not implemented.
 Restricted display-provider registration is implemented and
 hardware-validated: with `bringup_display=1`, VBT child entries are turned
 into connector/head/plane descriptors (up to the UAPI limit of four
-connectors, status `UNKNOWN`), and commit callbacks fail closed with
-`ENOTSUP` until real scanout programming exists. The host was left unbound
-with `igfx` unloaded and SLiM disabled.
+connectors), and commit callbacks fail closed with `ENOTSUP` until real
+scanout programming exists. Read-only GMBUS EDID connector probing is now
+implemented to mark a connector `CONNECTED` only when a valid EDID block is
+read; this probe awaits hardware validation. The host was left unbound with
+`igfx` unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -565,9 +567,13 @@ connected-output detection is not implemented yet.
 
 The restricted display callbacks validate plane state structurally, report
 commit requests as `ENOTSUP` (fail closed, no scanout programming), and
-acknowledge disable/power/reset without touching display hardware. Display
-provider registration is independent of the accelerator role. A new
-hardware-only `gate_f_igfx_display` test and display-node detection in
+acknowledge disable/power/reset without touching display hardware. A
+read-only GMBUS EDID probe now runs during topology setup using each VBT
+child's DDC pin; a valid EDID checksum marks that connector `CONNECTED`,
+otherwise its status remains `UNKNOWN` (the probe does not claim
+disconnected or perform link training). Display provider registration is
+independent of the accelerator role. A new hardware-only
+`gate_f_igfx_display` test and display-node detection in
 `run-tests.sh --igfx` were added. On an approved hardware validation run,
 `./run-tests.sh --igfx` exited `0` and reported:
 
@@ -583,8 +589,10 @@ The test verified display-node identity, wrong-node rejection, the
 VBT-derived connector/head/plane topology, ownership acquisition/release,
 power off/on, disable and reset; the existing synthetic suite and igfx
 accelerator tests also passed and the host was cleaned back to unbound.
-This is restricted display-topology/provider lifecycle evidence only: no
-connected output was detected, no display register was programmed, no
+That run predates the GMBUS EDID probe; the probe is statically validated
+and awaits an approved hardware run. This remains restricted
+display-topology/provider lifecycle evidence only: no connected output was
+confirmed, no display register was programmed for modesetting, no
 scanout/modeset or commit success was exercised, and it is not `I02`/`C10`
 evidence.
 
@@ -614,8 +622,9 @@ evidence.
   per-VM PPGTT execution and provider reset/wedged-role handling are
   validated, while full GPUVM isolation/security, command validation, full
   fault containment and display programming remain for later stages.
-- **Display output path:** VBT/BDB child topology is now recorded from the
-  OpRegion and the restricted display provider exposes it on hardware, but
+- **Display output path:** VBT/BDB child topology is recorded from the
+  OpRegion and the restricted display provider exposes it on hardware. A
+  read-only GMBUS EDID probe is implemented but not yet hardware-validated;
   the connected output, DDI/DP/HDMI link state and console recovery path are
   not yet confirmed. Real display modesetting remains BLOCKED until that is
   resolved.

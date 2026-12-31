@@ -171,6 +171,32 @@
 #define	IGFX_MI_INVALIDATE_TLB		(1U << 18)
 #define	IGFX_MI_FLUSH_DW_OP_STOREDW	(1U << 14)
 
-
+/*
+ * Display GMBUS registers used for read-only EDID connector probing.
+ * GMBUS port select values match the VBT child ddc_pin values.
+ */
+#define	IGFX_GMBUS0			0x5100
+#define	IGFX_GMBUS_RATE_100KHZ		(0U << 8)
+#define	IGFX_GMBUS1			0x5104
+#define	IGFX_GMBUS_SW_CLR_INT		(1U << 31)
+#define	IGFX_GMBUS_SW_RDY		(1U << 30)
+#define	IGFX_GMBUS_CYCLE_WAIT		(1U << 25)
+#define	IGFX_GMBUS_CYCLE_INDEX		(2U << 25)
+#define	IGFX_GMBUS_CYCLE_STOP		(4U << 25)
+#define	IGFX_GMBUS_BYTE_COUNT_SHIFT	16
+#define	IGFX_GMBUS_SLAVE_ADDR_SHIFT	1
+#define	IGFX_GMBUS_SLAVE_READ		(1U << 0)
+#define	IGFX_GMBUS2			0x5108
+#define	IGFX_GMBUS_HW_WAIT_PHASE	(1U << 14)
+#define	IGFX_GMBUS_STALL_TIMEOUT	(1U << 13)
+#define	IGFX_GMBUS_HW_RDY		(1U << 11)
+#define	IGFX_GMBUS_SATOER		(1U << 10)
+#define	IGFX_GMBUS_ACTIVE		(1U << 9)
+#define	IGFX_GMBUS3			0x510c
+#define	IGFX_GMBUS4			0x5110
+#define	IGFX_GMBUS_IDLE_EN		(1U << 2)
+#define	IGFX_GMBUS_HW_WAIT_EN		(1U << 1)
+#define	IGFX_GMBUS_HW_RDY_EN		(1U << 0)
+#define	IGFX_GMBUS5			0x5120
 
 #endif /* _IGFX_REG_H */

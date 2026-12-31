@@ -229,9 +229,10 @@ hardware-execution evidence and does not test the internal blitter self-test.
 `gate_f_igfx_display` checks display-node identity and wrong-node rejection,
 queries the VBT-derived connector/head/plane topology, and exercises owner
 acquire/release plus power-off/on, disable and reset callbacks. The provider
-is restricted: connector status is `UNKNOWN`, commit requests fail closed
-with `ENOTSUP`, and no scanout/modesetting is claimed. It requires hardware
-and `bringup_display=1`; it is not `I02`/`C10` evidence.
+is restricted: a read-only GMBUS EDID probe may mark connectors `CONNECTED`,
+otherwise status is `UNKNOWN`; commit requests fail closed with `ENOTSUP`,
+and no scanout/modesetting is claimed. It requires hardware and
+`bringup_display=1`; it is not `I02`/`C10` evidence.
 
 ### Gate F igfx restricted BO job execution
 
