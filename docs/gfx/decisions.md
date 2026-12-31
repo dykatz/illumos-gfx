@@ -423,8 +423,14 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   display-only attach cycle (no accelerator/self-test properties and no
   published render node), repeated enable/disable recovery cycles, a
   controlled `TEST_FAIL` replacement rollback hook (not hardware fault
-  evidence), and display BO accounting baseline checks; these are implemented
-  and pending hardware validation.
+  evidence), and display BO accounting baseline checks. An approved
+  `./run-tests.sh --igfx` run passed (`rc=0`) for both the full and
+  display-only cycles: display-only attach published no render node and logged
+  no accelerator setup, repeated cycles and BO accounting baselines passed,
+  and injected replacement failures at commits 91 and 109 restored the saved
+  mapping while preserving the active scanout. Both cycles logged 16
+  successful restores with no mismatch/failure, and host cleanup left no test
+  artifacts.
 - An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):
   it validates `8086:5912`, maps BAR0/BAR2/BAR4 through DDI, exercises Gen9
   forcewake and status reads, and has a property-gated restricted blitter

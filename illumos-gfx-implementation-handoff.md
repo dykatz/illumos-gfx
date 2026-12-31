@@ -556,10 +556,13 @@ version 2, `gate_f_igfx_modes` and synthetic negative checks): an approved
 `./run-tests.sh --igfx` run passed (`rc=0`) with `gate-f-igfx-modes: ok
 connectors=4 modes=2 preferred=1920x1080@60`, HDMIB reporting 1920x1080@60
 and 1366x768@60 detailed timings. PLL/HDMI modesetting remains pending. P0.3
-display-lifecycle hardening is implemented pending hardware validation:
-display-only attach without accelerator setup, repeated enable/disable cycles,
-controlled replacement-failure rollback and display BO accounting checks.
-Runtime hardware experiments await explicit approval. NVIDIA, VirtualBox and ARM targets remain blocked on
+display-lifecycle hardening is hardware-validated: an approved
+`./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only
+cycles, with no render node or accelerator setup in display-only mode,
+repeated enable/disable cycles, controlled replacement-failure rollback
+(commits 91/109), display BO accounting baseline checks, 16 successful restores
+per cycle and clean host teardown. Runtime hardware experiments await explicit
+approval. NVIDIA, VirtualBox and ARM targets remain blocked on
 hardware/configuration selection; Gate G remains blocked on pinned external
 userspace integration repositories.
 

@@ -797,15 +797,21 @@ sync). PLL/clock programming, HDMI DDI buffer/modeset sequencing,
 infoframes/audio and hotplug remain the next P0.2 steps; actual scanout
 commits still require the captured firmware mode until that path is enabled.
 
-P0.3 display lifecycle hardening is implemented but not yet hardware-validated:
+P0.3 display lifecycle hardening is implemented and hardware-validated:
 `run-tests.sh --igfx` runs a second display-only attach (`bringup_display=1`
 only, no accelerator/self-test properties) and fails if a render node is
 published, then exercises display, mode, scanout and recovery tests on that
-display-only node. `gate_f_igfx_recovery` now also runs repeated
-enable/disable cycles, checks replacement failure rollback using controlled
-`GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL` injection (a rollback-path test hook, not
-hardware fault evidence), and verifies display BO accounting returns to the
-pre-BO baseline after releasing all commit/fence/BO objects.
+display-only node. An approved run passed (`rc=0`): the full cycle and the
+display-only cycle each completed all tests, the display-only attach published
+only the display node and its dmesg showed no blitter self-test, MSI setup or
+accelerator-provider registration, and host cleanup left no `vgfx*`/`igfx`
+artifacts. `gate_f_igfx_recovery` also ran repeated enable/disable cycles,
+checked replacement failure rollback using controlled
+`GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL` injection (commits 91 and 109; a
+rollback-path test hook, not hardware fault evidence), and verified display BO
+accounting returned to the pre-BO baseline after releasing all commit/fence/BO
+objects. Both cycles logged 16 successful display restores with matching
+2025-page PTE readback and no restore mismatch/failure.
 
 ## Blockers and risks
 
