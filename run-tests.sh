@@ -96,9 +96,12 @@ igfx_cleanup()
 			tmp=$(mktemp /tmp/gfx-path.XXXXXX) || exit 0
 			grep -F -v "\"$1\"" "$f" > "$tmp" 2>/dev/null ||
 			    true
-			cat "$tmp" > "$f"
-			rm -f "$tmp"
-		' sh "$IGFX_DEV_PATH" >/dev/null 2>&1 || true
+			grep -F -v "\"$2\"" "$tmp" > "$tmp.2" 2>/dev/null ||
+			    true
+			cat "$tmp.2" > "$f"
+			rm -f "$tmp" "$tmp.2"
+		' sh "$IGFX_DEV_PATH" "${IGFX_DEV_PATH#/devices}" \
+		    >/dev/null 2>&1 || true
 	fi
 
 	if [ -n "$IGFX_TMPDIR" ] && [ -x "$IGFX_TMPDIR/devctl" ]; then
