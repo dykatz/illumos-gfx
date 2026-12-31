@@ -139,7 +139,12 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   completion source. The restricted `igfx` provider uses `gao_submit_job` and
   a single-thread taskq to execute a core BO job through the blitter and
   complete it asynchronously; it polls the restricted blitter batch rather
-  than using interrupts yet.
+  than using interrupts yet. `gate_f_igfx_job` runtime-validated this
+  restricted data path with core fence synchronization and CPU readback,
+  including fail-closed missing-BO/oversized-BO cases; the first blitter
+  submission still times out and succeeds on the engine-stop retry, and core
+  BO binding requires a multi-cookie DMA attribute plus the 64-bit
+  `dmac_laddress` field.
 - Job execution is therefore asynchronous under provider-certified completion;
   userspace waits on the job's completion fence or queries job state rather
   than expecting immediate completion from submission.
@@ -355,7 +360,8 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   runtime-tested with `gate_f_igfx_provider`. Its restricted `gao_submit_job`
   path maps a core BO through the saved/restored GGTT test window, executes a
   blitter store batch on a taskq and reports completion through the core job
-  fence; it rejects missing-BO, oversized-BO, VM-bearing and test-flag jobs.
+  fence; `gate_f_igfx_job` runtime-validated the CPU-pattern -> GPU store ->
+  fence wait -> CPU-readback path and fail-closed missing/oversized-BO cases.
   Interrupt wiring, GPUVM isolation and unprivileged submission are not
   implemented. With the GPU left unbound
   over SSH, temporary binding attached/detached/reloaded cleanly; final state

@@ -10,10 +10,13 @@ provider role, one blitter engine descriptor and an accelerator-owned
 system-memory domain with core; registration and teardown were runtime-tested
 on the host. A restricted `gao_submit_job` path maps a core BO into a
 saved/restored GGTT window, runs the blitter store batch on a taskq and
-completes the core job fence; it is implemented but not yet runtime-validated.
-This is not a full `I01` acceptance result yet; no interrupt handler,
-GPUVM/PPGTT isolation, command validation or display programming is
-implemented. The host was left unbound with `igfx` unloaded and SLiM disabled.
+completes the core job fence; this restricted core-BO data path was
+runtime-validated with `gate_f_igfx_job` (including CPU pattern -> GPU store ->
+core fence wait -> CPU readback and fail-closed negative cases). This is not a
+full `I01` acceptance result yet; no interrupt handler, GPUVM/PPGTT isolation,
+command validation or display programming is implemented, and the observed
+first-submission timeout/retry behavior remains open. The host was left
+unbound with `igfx` unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -119,10 +122,11 @@ separate milestone and is currently blocked on recording the exact output path.
    mapping of a core system-memory BO, engine ring/command submission,
    interrupt/fence completion and CPU readback of a deterministic GPU result.
    Keep submission restricted to the test/privileged path; no unprivileged
-   render node claims yet. Progress: core provider `gao_submit_job` and
-   restricted igfx core-BO GGTT mapping/taskq execution with polling and core
-   fence completion are implemented; interrupt wiring and runtime validation
-   remain.
+   render node claims yet. Progress: core provider `gao_submit_job`, restricted
+   igfx core-BO GGTT mapping/taskq execution with polling and core fence
+   completion, and `gate_f_igfx_job` hardware validation are complete for the
+   restricted data path; interrupt wiring, GPUVM isolation and the
+   first-submission timeout/retry issue remain.
 4. **GPUVM and isolation (`C06`, `C07`, `C08`):** add PPGTT-backed GPUVM
    bind/replace/unbind, translation invalidation, command validation, buffer
    clearing, fault containment and reset/timeout handling. Only then advertise
@@ -159,6 +163,35 @@ temporary alias, module copy, configuration and path mapping were then
 removed and the device left unbound. The test binary is hardware-only and is
 not part of the synthetic `run-tests.sh` suite. No unprivileged submission or
 hardware execution through core jobs is claimed.
+
+## Restricted core-BO job execution result (2026-12-31)
+
+With the updated core provider ops and `bringup_provider=1`, temporary binding
+published `/devices/pseudo/gfx@0:render2` (vgfx roles occupied render0/1) and
+`gate_f_igfx_job /devices/pseudo/gfx@0:render2` exited 0 on repeated runs.
+The test mapped a core system-memory BO, submitted two jobs carrying different
+CPU patterns, waited on the core completion fence and verified CPU readback of
+the GPU-written values; missing-BO and oversized-BO jobs failed closed. Typical
+kernel log from a successful run:
+
+```
+igfx: job attempt 0 timeout dest=0x0 mi_mode=0x200 head=0x28 tail=0x28 esr=0x0 eir=0x0 acthd=0x28
+igfx: job 8 worker rc=0
+igfx: job submit invalid BO kvaddr=0 size=0x0
+igfx: job submit invalid BO kvaddr=fffffe0c0b56a000 size=0xa000
+```
+
+The first blitter submission for each job still timed out with the ring
+consumed and succeeded on the engine-stop retry, matching the previously
+recorded selftest behavior. Two bring-up fixes were required: bind core BOs
+with a multi-cookie DMA attribute (`sgllen = IGFX_GGTT_JOB_MAX_PAGES`) because
+`ddi_umem_alloc` storage is not guaranteed physically contiguous, and use the
+64-bit `dmac_laddress` field rather than the 32-bit `dmac_address` alias for
+GGTT PTEs. Offlining and unloading removed `render2` cleanly; temporary alias,
+module copy, config and path mapping were removed afterward. This is
+restricted data-path evidence only: no interrupt completion, GPUVM isolation,
+VM-bearing job support, unprivileged submission or display evidence is
+claimed.
 
 ## Restricted blitter self-test result (2026-12-31)
 

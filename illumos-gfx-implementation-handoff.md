@@ -363,9 +363,10 @@ on the host over SSH with the GPU left unbound. A property-gated restricted
 core accelerator-provider registration path is implemented and
 runtime-validated (`gate_f_igfx_provider`, including node teardown on
 detach/unload). A restricted `gao_submit_job` core-BO GGTT/taskq execution
-path and `gate_f_igfx_job` contract are implemented pending runtime
-validation. This is not yet a full core accelerator-role `I01` result; GPUVM
-isolation, interrupts, provider/job integration validation and display
+path was runtime-validated with `gate_f_igfx_job` (core fence wait and CPU
+readback, plus fail-closed negative cases), with the first-submission
+timeout/retry behavior still open. This is not yet a full core
+accelerator-role `I01` result; GPUVM isolation, interrupts and display
 validation remain. NVIDIA,
 VirtualBox and ARM remain blocked on hardware/configuration selection. The
 full Gate F pass criteria below still apply.

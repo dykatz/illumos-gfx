@@ -7,7 +7,7 @@ targets remain BLOCKED on unavailable hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
-| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test and restricted accelerator-provider registration verified; restricted core-BO job path implemented pending runtime validation; interrupts/GPUVM/display pending |
+| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration and restricted core-BO job execution verified; interrupts/GPUVM/display pending |
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
 | `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED (no hardware) |
@@ -120,9 +120,11 @@ verified CPU readback of `0x5a5a1234` (see
 accelerator-provider registration path was runtime-validated with
 `gate_f_igfx_provider`: the provider published a render node, one blitter
 engine and an accelerator memory domain, and a no-BO core job failed closed.
-A restricted core-BO GGTT/taskq job path and `gate_f_igfx_job` contract are
-implemented but not yet runtime-validated. This is not yet a full registered
-core accelerator-role `I01` result. The host was left unbound with
+A restricted core-BO GGTT/taskq job path was runtime-validated with
+`gate_f_igfx_job` (core fence wait and CPU readback, plus fail-closed negative
+cases). The first-submission timeout/retry behavior remains open, and this is
+not yet a full registered core accelerator-role `I01` result without
+interrupt/GPUVM/isolation evidence. The host was left unbound with
 `igfx` unloaded and no alias. Hardware execution test commands will be
 recorded with the Gate F test implementation; the existing synthetic suite is
 `./run-tests.sh` and is not hardware evidence.
