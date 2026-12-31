@@ -437,10 +437,17 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `gate-f-igfx-hotplug: ok connectors=4 connected=1 modes=2` in both the full
   and display-only cycles. Disconnecting an active connector quiesces scanout
   and releases core scanout/fence references only after provider restore
-  succeeds; `gate_f_igfx_hotplug --wait` remains the manual operator
-  disconnect/reconnect check. HDMI audio is explicitly unsupported in this
-  restricted display-only path (no HDA integration), and visual console/panel
-  observation remains a manual check. An approved
+  succeeds. Core disconnect also terminalizes pending/active commits for the
+  affected connector so a stale commit cannot activate after unplug. The
+  operator physical path is implemented in `gate_f_igfx_hotplug --wait`
+  (wrapped by `run-tests.sh --igfx-hotplug-wait`): it holds an active scanout,
+  requires CONNECTOR_CHANGED/SCANOUT_RELEASE/DISPLAY_LOST events, release-fence
+  signaling, owner scanout loss, mode clearing and disconnected validation
+  rejection, then requires reconnect event, restored modes and a fresh scanout
+  commit. Physical unplug/reconnect hardware validation is still pending an
+  operator; HDMI audio is explicitly unsupported in this restricted
+  display-only path (no HDA integration), and visual console/panel observation
+  remains a manual check. An approved
   `./run-tests.sh --igfx` run passed (`rc=0`) with
   `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB
   EDID detailed timings are 1920x1080@60 (148.5 MHz, htotal 2200, vtotal

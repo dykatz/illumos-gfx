@@ -268,6 +268,7 @@ struct igfx_state {
 	ddi_taskq_t	*is_hotplug_taskq;
 	kcondvar_t	is_hotplug_cv;
 	boolean_t	is_hotplug_stop;
+	boolean_t	is_hotplug_retry;
 	gdi_memory_domain_t is_memory_domain;
 	gdi_memory_domain_t is_display_memory_domain;
 	boolean_t	is_provider_registered;
@@ -2448,6 +2449,7 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_hotplug_taskq = NULL;
 	cv_init(&st->is_hotplug_cv, NULL, CV_DEFAULT, NULL);
 	st->is_hotplug_stop = B_FALSE;
+	st->is_hotplug_retry = B_FALSE;
 }
 
 static void
@@ -4254,27 +4256,44 @@ igfx_display_hotplug_poll(igfx_state_t *st)
 		return;
 	}
 	old_status = st->is_connectors[selected].gdcd_status;
-	if (old_status == new_status) {
+	if (old_status == new_status && !st->is_hotplug_retry) {
 		mutex_exit(&st->is_display_lock);
 		return;
 	}
-	st->is_connectors[selected].gdcd_status = new_status;
-	if (new_status == GDI_DISPLAY_CONNECTOR_CONNECTED) {
-		igfx_display_store_edid_modes(st, selected, edid);
-		cmn_err(CE_NOTE,
-		    "igfx: connector %s hotplug connected modes=%u",
-		    st->is_connectors[selected].gdcd_name,
-		    st->is_connector_mode_counts[selected]);
-	} else {
-		st->is_connector_mode_counts[selected] = 0;
-		cmn_err(CE_NOTE,
-		    "igfx: connector %s hotplug disconnected reason=%s",
-		    st->is_connectors[selected].gdcd_name,
-		    rc == 0 ? "invalid" : igfx_gmbus_reason(rc));
+	if (old_status != new_status) {
+		st->is_hotplug_retry = B_FALSE;
+		st->is_connectors[selected].gdcd_status = new_status;
+		if (new_status == GDI_DISPLAY_CONNECTOR_CONNECTED) {
+			igfx_display_store_edid_modes(st, selected, edid);
+			cmn_err(CE_NOTE,
+			    "igfx: connector %s hotplug connected modes=%u",
+			    st->is_connectors[selected].gdcd_name,
+			    st->is_connector_mode_counts[selected]);
+		} else {
+			st->is_connector_mode_counts[selected] = 0;
+			cmn_err(CE_NOTE,
+			    "igfx: connector %s hotplug disconnected "
+			    "reason=%s",
+			    st->is_connectors[selected].gdcd_name,
+			    rc == 0 ? "invalid" : igfx_gmbus_reason(rc));
+		}
 	}
 	mutex_exit(&st->is_display_lock);
-	(void) gdi_display_provider_connector_changed(
+	rc = gdi_display_provider_connector_changed(
 	    &st->is_display_provider, selected, new_status);
+	mutex_enter(&st->is_display_lock);
+	if (st->is_display_registered && st->is_selected_connector >= 0 &&
+	    (uint32_t)st->is_selected_connector == selected) {
+		st->is_hotplug_retry = (rc != 0);
+		if (rc != 0) {
+			cmn_err(CE_WARN,
+			    "igfx: connector %s hotplug notify failed "
+			    "status=%u rc=%d",
+			    st->is_connectors[selected].gdcd_name,
+			    new_status, rc);
+		}
+	}
+	mutex_exit(&st->is_display_lock);
 }
 
 static void

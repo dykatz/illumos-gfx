@@ -28,7 +28,9 @@ path), runs `gate_f_igfx_provider`, `gate_f_igfx_job`,
 newly attached render/display nodes, removes
 the temporary PCI alias
 immediately after attach, and cleans up the `igfx` module, config, alias,
-`path_to_inst` entry and test binaries on exit. The recovery run also leaves
+`path_to_inst` entry and test binaries on exit. `--igfx-hotplug-wait
+[seconds]` attaches igfx display-only and runs the operator physical
+disconnect/reconnect test instead of the synthetic/non-disruptive suite. The recovery run also leaves
 a scanout active while the harness detaches and unloads `igfx`, then checks
 the kernel restore log for a successful display-state restore. `--igfx` then
 runs a second display-only attach (`bringup_display=1` only, plus
@@ -39,6 +41,9 @@ tests:
 
 ```sh
 ./run-tests.sh --igfx
+
+# Operator physical hotplug check (default timeout 120s):
+./run-tests.sh --igfx-hotplug-wait 120
 ```
 
 `IGFX_DEV_PATH`, `IGFX_PCI_ALIAS`, `IGFX_RENDER_NODE` and
@@ -94,8 +99,12 @@ preferred and checks replacement/disable release fences. Passing a hold
 seconds argument (`gate_f_igfx_modeset <display> <seconds>`) holds the final
 preferred mode for manual local-display observation. The hotplug test checks
 topology/modes/event framing by default; `gate_f_igfx_hotplug <display>
---wait [seconds]` waits for an operator to unplug and replug the selected
-connector and requires DISCONNECTED/CONNECTED events plus restored modes.
+--wait [seconds]` holds an active scanout, prompts for the operator to unplug
+the selected connector, verifies `CONNECTOR_CHANGED`, `SCANOUT_RELEASE` and
+`DISPLAY_LOST` events, release-fence signaling, owner scanout loss, topology
+disconnect, mode clearing and commit rejection, then prompts for reconnect,
+verifies restored modes and commits a fresh scanout. `run-tests.sh
+--igfx-hotplug-wait [seconds]` wraps this setup/cleanup flow.
 The recovery test
 verifies disable, reset and power-off restoration of the captured firmware
 display state (GGTT PTE and register readback are checked by the igfx

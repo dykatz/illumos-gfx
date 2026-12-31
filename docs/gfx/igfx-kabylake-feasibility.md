@@ -822,8 +822,13 @@ and display-only cycles, and all existing modeset/scanout/recovery tests still
 passed with 17 restores per cycle. `bringup_hotplug=1` polls the selected
 connector's EDID, emits `GDI_DISPLAY_EVENT_CONNECTOR_CHANGED` with
 topology-generation updates, and quiesces/release-fences an active scanout on
-disconnect; `gate_f_igfx_hotplug --wait` remains the manual operator
-disconnect/reconnect check. HDMI audio is explicitly outside this restricted
+disconnect; core disconnect also terminalizes pending/active commits for the
+connector. `gate_f_igfx_hotplug --wait` (wrapped by
+`run-tests.sh --igfx-hotplug-wait`) holds an active scanout and verifies
+disconnect events/release/scanout loss/mode clearing/validation rejection,
+then reconnect event, restored modes and fresh scanout commit; physical
+unplug/reconnect hardware validation remains pending an operator. HDMI audio
+is explicitly outside this restricted
 display-only path because no HDA audio stack is integrated; visual
 console/panel observation remains a manual open item (the modeset test accepts
 a hold-seconds argument for local observation).

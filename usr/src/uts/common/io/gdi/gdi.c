@@ -1317,6 +1317,64 @@ gdi_display_connector_scanout_locked(gdi_provider_inst_t *p,
 	return (B_FALSE);
 }
 
+static boolean_t
+gdi_display_connector_commit_locked(gdi_provider_inst_t *p,
+    gdi_display_commit_t *commit, uint32_t connector_id)
+{
+	uint32_t i;
+	uint32_t j;
+	uint32_t plane_id;
+	uint32_t head_id;
+
+	for (i = 0; i < commit->gdc_plane_count; i++) {
+		plane_id = commit->gdc_state_snapshot.gds_planes[i].
+		    gdsp_plane_id;
+		head_id = UINT32_MAX;
+		for (j = 0; j < p->gpi_plane_count; j++) {
+			if (p->gpi_planes[j].gdpd_id == plane_id) {
+				head_id = p->gpi_planes[j].gdpd_head_id;
+				break;
+			}
+		}
+		if (head_id == UINT32_MAX)
+			continue;
+		for (j = 0; j < p->gpi_head_count; j++) {
+			if (p->gpi_heads[j].gdhd_id == head_id &&
+			    p->gpi_heads[j].gdhd_connector_id == connector_id)
+				return (B_TRUE);
+		}
+	}
+	return (B_FALSE);
+}
+
+static void
+gdi_display_connector_commits_terminalize_locked(gdi_provider_inst_t *p,
+    uint32_t connector_id)
+{
+	gdi_display_commit_t *commit;
+	boolean_t found;
+
+	do {
+		found = B_FALSE;
+		for (commit = list_head(&gdi_display_commits);
+		    commit != NULL;
+		    commit = list_next(&gdi_display_commits, commit)) {
+			if (commit->gdc_provider != p ||
+			    (commit->gdc_state != GDI_DISPLAY_STATE_PENDING &&
+			    commit->gdc_state != GDI_DISPLAY_STATE_ACTIVE))
+				continue;
+			if (!gdi_display_connector_commit_locked(p, commit,
+			    connector_id))
+				continue;
+			gdi_display_commit_hold_locked(commit);
+			gdi_display_commit_terminalize_locked(commit, B_TRUE);
+			gdi_display_commit_release_locked(commit);
+			found = B_TRUE;
+			break;
+		}
+	} while (found);
+}
+
 /*
  * Providers call this from their own taskq/context when a connector status
  * changes.  It updates the core topology snapshot and emits a
@@ -1365,20 +1423,24 @@ gdi_display_provider_connector_changed(const gdi_display_provider_t *provider,
 		    GDI_DISPLAY_EVENT_CONNECTOR_CHANGED, connector_id,
 		    status, old_status);
 	}
-	if (status != GDI_DISPLAY_CONNECTOR_CONNECTED &&
-	    gdi_display_connector_scanout_locked(p, connector_id)) {
-		if (p->gpi_has_display_ops &&
-		    p->gpi_display_ops.gdo_disable_scanout != NULL &&
-		    p->gpi_display_ops.gdo_disable_scanout(
-		    p->gpi_display_priv) != 0) {
-			error = EIO;
-		} else {
-			(void) gdi_display_scanout_release_locked(p, B_TRUE);
-			gdi_display_event_post_locked(p,
-			    GDI_DISPLAY_EVENT_DISPLAY_LOST, connector_id,
-			    status, old_status);
-			gdi_display_event_pollwake_locked(p);
+	if (status != GDI_DISPLAY_CONNECTOR_CONNECTED) {
+		if (gdi_display_connector_scanout_locked(p, connector_id)) {
+			if (p->gpi_has_display_ops &&
+			    p->gpi_display_ops.gdo_disable_scanout != NULL &&
+			    p->gpi_display_ops.gdo_disable_scanout(
+			    p->gpi_display_priv) != 0) {
+				error = EIO;
+			} else {
+				(void) gdi_display_scanout_release_locked(p,
+				    B_TRUE);
+				gdi_display_event_post_locked(p,
+				    GDI_DISPLAY_EVENT_DISPLAY_LOST,
+				    connector_id, status, old_status);
+				gdi_display_event_pollwake_locked(p);
+			}
 		}
+		gdi_display_connector_commits_terminalize_locked(p,
+		    connector_id);
 	}
 	mutex_exit(&gdi_lock);
 	return (error);

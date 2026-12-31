@@ -121,9 +121,10 @@ AVI/GCP infoframes and `gate_f_igfx_modeset`) is hardware-validated for
 preferred and alternate EDID modes; hotplug polling/status notifications and
 `gate_f_igfx_hotplug` are hardware-validated for the non-disruptive path
 (`gate-f-igfx-hotplug: ok connectors=4 connected=1 modes=2` in both cycles);
-physical disconnect/reconnect and visual console observation remain manual
-checks, and HDMI audio is explicitly unsupported in this restricted
-display-only path. P0.3 display-lifecycle
+the operator physical disconnect/reconnect path is implemented in
+`gate_f_igfx_hotplug --wait`/`run-tests.sh --igfx-hotplug-wait` pending
+hardware validation; visual console observation remains a manual check, and
+HDMI audio is explicitly unsupported in this restricted display-only path. P0.3 display-lifecycle
 hardening is hardware-validated: a display-only attach cycle without
 accelerator setup (no render node or accelerator setup in dmesg), repeated
 enable/disable recovery cycles, controlled replacement-failure rollback

@@ -22,9 +22,14 @@
 # This loads kernel modules and executes hardware tests; get explicit approval
 # before running it.
 #
+# With --igfx-hotplug-wait [seconds], attach igfx in display-only mode and run
+# gate_f_igfx_hotplug --wait for an operator physical disconnect/reconnect
+# check, then clean up.
+#
 # Usage:
 #   ./run-tests.sh [/dev/gfx/displayN /dev/gfx/renderN]
 #   ./run-tests.sh --igfx [--] [/dev/gfx/displayN /dev/gfx/renderN]
+#   ./run-tests.sh --igfx-hotplug-wait [seconds]
 #
 
 set -eu
@@ -40,6 +45,8 @@ SYSEVENTD_PID=
 SYSEVENTD_PRIV=
 
 IGFX_MODE=0
+IGFX_HOTPLUG_WAIT=0
+IGFX_HOTPLUG_TIMEOUT=120
 IGFX_DEV_PATH=${IGFX_DEV_PATH:-/devices/pci@0,0/display@2}
 IGFX_PCI_ALIAS=${IGFX_PCI_ALIAS:-pci8086,5912}
 IGFX_RENDER_NODE=${IGFX_RENDER_NODE:-}
@@ -52,6 +59,7 @@ HAVE_PRIV=0
 usage()
 {
 	print "Usage: $0 [--igfx] [--help] [/dev/gfx/displayN /dev/gfx/renderN]"
+	print "       $0 --igfx-hotplug-wait [seconds]"
 	print ""
 	print "Without --igfx, build the tree, load synthetic modules and run the"
 	print "synthetic conformance suite."
@@ -59,6 +67,9 @@ usage()
 	print "With --igfx, also build/load the updated synthetic modules, run the"
 	print "full synthetic suite, temporarily bind igfx for the Gate F hardware"
 	print "tests, and clean up the igfx host state on exit."
+	print ""
+	print "With --igfx-hotplug-wait, bind igfx display-only and run the"
+	print "operator physical disconnect/reconnect hotplug test."
 	print ""
 	print "Environment overrides:"
 	print "  IGFX_DEV_PATH     device path (default $IGFX_DEV_PATH)"
@@ -751,6 +762,19 @@ while [ "$#" -gt 0 ]; do
 		IGFX_MODE=1
 		shift
 		;;
+	--igfx-hotplug-wait)
+		IGFX_MODE=1
+		IGFX_HOTPLUG_WAIT=1
+		shift
+		if [ "$#" -gt 0 ]; then
+			case "$1" in
+			[0-9]*)
+				IGFX_HOTPLUG_TIMEOUT=$1
+				shift
+				;;
+			esac
+		fi
+		;;
 	--help|-h)
 		usage
 		exit 0
@@ -774,7 +798,16 @@ build_tree
 setup_runtime_env
 load_modules
 
-if [ "$IGFX_MODE" -eq 1 ]; then
+if [ "$IGFX_HOTPLUG_WAIT" -eq 1 ]; then
+	if [ "$HAVE_PRIV" -ne 1 ]; then
+		print -u2 "Root or pfexec authority is required for --igfx-hotplug-wait."
+		exit 1
+	fi
+	igfx_setup display-only
+	"$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE" --wait \
+	    "$IGFX_HOTPLUG_TIMEOUT"
+	igfx_cleanup
+elif [ "$IGFX_MODE" -eq 1 ]; then
 	if [ "$HAVE_PRIV" -ne 1 ]; then
 		print -u2 "Root or pfexec authority is required for --igfx."
 		exit 1

@@ -566,9 +566,13 @@ with the same transitions and restore counts. Hotplug polling and connector
 status notifications are hardware-validated for the non-disruptive path:
 `gate-f-igfx-hotplug: ok connectors=4 connected=1 modes=2` passed in both
 cycles of an approved `./run-tests.sh --igfx` run (`rc=0`). Physical
-disconnect/reconnect uses the manual `gate_f_igfx_hotplug --wait` mode. HDMI
-audio is explicitly outside the restricted display-only path (no HDA
-integration); visual console/panel observation remains a manual check. P0.3 display-lifecycle hardening is hardware-validated: an approved
+disconnect/reconnect uses the operator `gate_f_igfx_hotplug --wait` mode
+(`run-tests.sh --igfx-hotplug-wait [seconds]`), which holds an active scanout
+and verifies disconnect events/release/scanout loss/mode clearing/validation
+rejection followed by reconnect event/restored modes/fresh scanout commit;
+physical hardware validation of that path is pending an operator. HDMI audio
+is explicitly outside the restricted display-only path (no HDA integration);
+visual console/panel observation remains a manual check. P0.3 display-lifecycle hardening is hardware-validated: an approved
 `./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only
 cycles, with no render node or accelerator setup in display-only mode,
 repeated enable/disable cycles, controlled replacement-failure rollback
