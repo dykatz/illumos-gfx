@@ -1,13 +1,15 @@
 # Gfx Target Profiles
 
-Status: **PARTIAL** — the Intel integrated target is selected from read-only
-host inspection for preliminary Gate F work. No hardware execution or display
-bring-up has been performed in this repository. NVIDIA, VirtualBox and ARM
-targets remain BLOCKED on unavailable hardware/configuration selection.
+Status: **PARTIAL** — the Intel integrated target is selected for preliminary
+Gate F work and has restricted accelerator runtime validation plus read-only
+VBT/OpRegion topology enumeration on hardware. No display modesetting or
+display-provider validation has been performed in this repository. NVIDIA,
+VirtualBox and ARM targets remain BLOCKED on unavailable
+hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
-| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion, dynamic GGTT allocation, provider-specific default memory-domain selection, restricted persistent per-VM PPGTT execution and provider reset/wedged-role handling verified; full GPUVM isolation/display pending |
+| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion, dynamic GGTT allocation, provider-specific default memory-domain selection, restricted persistent per-VM PPGTT execution, provider reset/wedged-role handling and read-only VBT/OpRegion child enumeration verified; full GPUVM isolation/display pending |
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
 | `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED (no hardware) |
@@ -62,12 +64,15 @@ Observed on the host with read-only commands on 2026-12-31:
 
 ### Display output path
 
-**BLOCKED for display bring-up:** physical connector(s) and the active output
-path are not yet enumerated from the OS. The console is on the legacy VGA text
-path via `vgatext`; the display provider must parse VBT/DDI topology and
-confirm the connected DP/HDMI/other output on hardware before modesetting.
-The accelerator role can begin restricted bring-up independently of display
-output selection.
+**PARTIAL / pending display bring-up:** read-only VBT discovery from the ACPI
+OpRegion (`asls=0xdb809018`, signature at mapped offset `0x18`) now parses
+VBT version 100 and BDB version 209 and enumerates child entries for DPA,
+HDMIB, DPC, DPD and DPE (five non-empty entries of child size 38; see
+`docs/gfx/igfx-kabylake-feasibility.md`). The active connected output and
+DDI/DP/HDMI link state are not yet confirmed, and no display provider or
+modesetting path exists. The console is on the legacy VGA text path via
+`vgatext`; console recovery must be recorded before any hardware modesetting
+test. The accelerator role is independent of display output selection.
 
 ### Documentation sources and provenance
 

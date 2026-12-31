@@ -32,9 +32,12 @@ unbound fails with `EIO`. Restricted accelerator reset, wedged-role rejection
 and engine-fault recovery were added and runtime-validated: provider reset
 cancels jobs, resets the blitter, and reports failure without terminalizing
 core jobs; failed reset marks the role wedged and rejects new work until a
-successful reset. Full GPUVM isolation/security, full fault-containment
-matrices and display programming are not implemented. The host was left
-unbound with `igfx` unloaded and SLiM disabled.
+successful reset. Read-only VBT discovery now maps the ACPI OpRegion
+physical page (honoring the ASLS offset), parses VBT/BDB headers and logs
+the child-device topology without programming display registers or
+publishing a display role. Full GPUVM isolation/security, full
+fault-containment matrices and display programming are not implemented.
+The host was left unbound with `igfx` unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -52,8 +55,10 @@ contracts.
 
 Gate F requires separate evidence for the display-controller and accelerator
 roles. The accelerator role is the first hardware milestone because it does not
-depend on physical connector/VBT enumeration. Display bring-up remains a
-separate milestone and is currently blocked on recording the exact output path.
+depend on physical connector/VBT enumeration. Read-only VBT/OpRegion discovery
+has now enumerated the platform child table on hardware; display bring-up
+remains a separate milestone pending connected-output confirmation, display
+provider/register programming and console recovery.
 
 ## Feasibility findings
 
@@ -87,11 +92,12 @@ separate milestone and is currently blocked on recording the exact output path.
   submission must wait for PPGTT address isolation, command validation,
   buffer clearing and fault-containment evidence (`C08`).
 - **Display:** the display engine has multiple pipes/planes and DDI/DP/HDMI
-  output paths, but the connected output and VBT data are not yet enumerated.
-  The display milestone must parse VBT/DDI topology, identify the connected
-  output, program a linear scanout plane with explicit release-fence
-  completion and record console recovery (`I02`, `C10`). No display capability
-  will be advertised before that path exists.
+  output paths. VBT/OpRegion discovery now parses the VBT/BDB child-device
+  table (including DPA/HDMIB/DPC/DPD/DPE entries), but the connected output and
+  DDI/DP/HDMI link state are not yet confirmed. The display milestone must
+  identify the active output, program a linear scanout plane with explicit
+  release-fence completion and record console recovery (`I02`, `C10`). No
+  display capability will be advertised before that path exists.
 
 ## Proposed provider architecture
 
@@ -503,6 +509,43 @@ removed afterward, leaving the device unbound and `igfx` unloaded. No GPU
 command, interrupt, MMIO register access or display programming was performed.
 This is probe identity/BAR-mapping evidence only, not `I01` or `I02` evidence.
 
+## Read-only VBT/OpRegion result (2026-12-31)
+
+The target has no assigned PCI expansion ROM BAR (`rom=0x0`), so the probe
+falls back to the ACPI OpRegion address in PCI config ASLS
+(`asls=0xdb809018`). The physical mapping path needed two bring-up fixes:
+mapping at the raw ASLS offset (the signature is at offset `0x18` within the
+mapped page) and marking the synthetic PCI regspec relocatable so the PCI
+nexus does not replace the OpRegion physical address with the device's
+reg-property BAR address. The BDB signature comparison uses the 15-byte
+`BIOS_DATA_BLOCK` prefix because the 16-byte field is space-padded.
+
+The observed log from a clean `./run-tests.sh --igfx` cycle was:
+
+```
+igfx: OpRegion signature found phys=0xdb809000 asls=0xdb809018 offset=0x18 size=0x8 version=0x2000000
+igfx: vbt source=opregion rom=0x0 opregion=0xdb809018 off=0x400 vbt_size=0x10d8 version=100 bdb_off=0x30 bdb_found=1 bdb=209 bdb_size=0x10a7 children=8 child_size=38
+igfx: vbt child 0 handle=0x8 type=0x1806 port=DPA(10) wiring=0 ddc=3 i2c=0 slave=0x0 id=..........
+igfx: vbt child 1 handle=0x4 type=0x60d2 port=HDMIB(1) wiring=1 ddc=5 i2c=0 slave=0x0 id=..........
+igfx: vbt child 2 handle=0x40 type=0x60d6 port=DPC(8) wiring=2 ddc=4 i2c=0 slave=0x0 id=..........
+igfx: vbt child 3 handle=0x20 type=0x60d6 port=DPD(9) wiring=3 ddc=6 i2c=0 slave=0x0 id=..........
+igfx: vbt child 4 handle=0x10 type=0x68c6 port=DPE(11) wiring=3 ddc=0 i2c=0 slave=0x0 id=.... .....
+```
+
+The table reports eight entries of size 38, of which five have non-zero
+handles/types and three are empty padding entries. This is read-only VBT
+topology evidence only: no display provider was registered, no display
+register was programmed and no connector was modeset, so it is not `I02` or
+`C10` evidence.
+
+An earlier probe revision passed a NULL mapped base to `memcmp()` and
+panicked during attach; the mapping helper now checks both `ddi_map()` status
+and the returned base. To prevent a crashed validation run from auto-binding
+during the next boot, `igfx_attach()` refuses property-enabled bring-up
+during the first 60 seconds of boot and `run-tests.sh --igfx` removes the
+temporary PCI alias immediately after attach; cleanup also removes the
+canonical `/pci@0,0/display@2` `path_to_inst` entry.
+
 ## Blockers and risks
 
 - **Hardware runtime approval:** loading any kernel module and running hardware
@@ -529,8 +572,10 @@ This is probe identity/BAR-mapping evidence only, not `I01` or `I02` evidence.
   per-VM PPGTT execution and provider reset/wedged-role handling are
   validated, while full GPUVM isolation/security, command validation, full
   fault containment and display programming remain for later stages.
-- **Display output path:** VBT/DDI enumeration and connected connector are not
-  yet recorded, so display bring-up is BLOCKED until that is resolved.
+- **Display output path:** VBT/BDB child topology is now recorded from the
+  OpRegion, but the connected output, DDI/DP/HDMI link state and console
+  recovery path are not yet confirmed. Display provider implementation and
+  modesetting remain BLOCKED until that is resolved.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.

@@ -353,9 +353,15 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   system-memory UMA storage; if firmware becomes necessary its version and
   redistribution terms must be pinned first. Unprivileged render submission
   remains gated on GPUVM isolation and command validation evidence.
-- The display role is BLOCKED on recording the physical output path/VBT
-  enumeration. The current console is `vgatext` on the legacy VGA path; a
-  console recovery procedure is required before hardware modesetting tests.
+- Read-only VBT/OpRegion discovery is implemented: the probe maps the ACPI
+  OpRegion using the raw ASLS offset, marks the synthetic PCI regspec
+  relocatable so the PCI nexus does not substitute the device's BAR address,
+  and parses the VBT/BDB child table (VBT 100, BDB 209, child size 38; DPA,
+  HDMIB, DPC, DPD and DPE entries) on the target. The display role is still
+  pending connected-output confirmation, display provider/register
+  programming and console recovery. The current console is `vgatext` on the
+  legacy VGA path; a console recovery procedure is required before hardware
+  modesetting tests.
 - An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):
   it validates `8086:5912`, maps BAR0/BAR2/BAR4 through DDI, exercises Gen9
   forcewake and status reads, and has a property-gated restricted blitter
@@ -408,6 +414,12 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `./run-tests.sh --igfx`, including multiple mappings, replace, VA reuse,
   read-only rejection, pending-job unmap failing `EIO`, simulated reset
   failure retaining jobs, wedged rejection, and successful reset recovery.
+  VBT/OpRegion discovery is read-only and does not publish a display role.
+  Bring-up safety also includes a NULL mapped-base check in the VBT probe, an
+  early-boot attach refusal when bring-up properties are enabled, removal of
+  the temporary PCI alias immediately after attach, and canonical
+  `path_to_inst` cleanup; these prevent a crashed validation run from causing
+  a boot loop.
   A follow-up hardening test also validated aliased mappings, rejected
   oversized-mapping rollback, independent multi-VM lifecycle, and VM handle
   destruction while a dependent job is pending so provider VM teardown waits

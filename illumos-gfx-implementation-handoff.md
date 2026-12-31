@@ -384,10 +384,15 @@ runtime-validated with simulated reset failure retaining pending work, wedged
 role rejecting new jobs, successful reset terminalizing work and post-reset
 job completion. Persistent-VM hardening additionally validated aliased
 mappings, rejected oversized-mapping rollback, independent multi-VM lifecycle
-and VM handle destruction while a dependent job is pending. This is not yet a
-full core accelerator-role `I01` result;
-full GPUVM isolation/security, full fault containment and display validation
-remain. NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
+and VM handle destruction while a dependent job is pending. Read-only
+VBT/OpRegion discovery was then implemented and runtime-validated: the probe
+maps the ACPI OpRegion at the raw ASLS offset, parses VBT version 100 / BDB
+version 209 and enumerates the child-device table (DPA, HDMIB, DPC, DPD and
+DPE entries) without programming display registers or registering a display
+provider. This is not yet a full core accelerator-role `I01` result or
+display `I02`/`C10` evidence; full GPUVM isolation/security, full fault
+containment, connected-output confirmation and display programming remain.
+NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
 selection. The full Gate F pass criteria below still apply.
 
 Run the common conformance suite and target-specific tests in Section 9. Implement only the exact allowlisted devices. Retain hardware quirks behind providers, and revise common contracts when more than one provider demonstrates a genuine missing abstraction. Report display-controller and accelerator evidence separately for each target; a display-only milestone may pass independently of accelerator bring-up.
@@ -495,9 +500,11 @@ in `docs/gfx/targets.md`, feasibility and staged plan in
 GGTT allocation, provider-specific default memory-domain selection, restricted
 per-job PPGTT execution/reset fallback, restricted persistent per-VM PPGTT
 bind/replace/unbind and restricted provider reset/wedged-role handling) is
-runtime-validated; full GPUVM isolation/security and full fault-containment
-work remain, and display bring-up remains blocked on output-path/VBT
-enumeration. `./run-tests.sh --igfx` encodes the approved
+runtime-validated; read-only VBT/OpRegion child enumeration is also
+runtime-validated. Full GPUVM isolation/security and full fault-containment
+work remain, and display bring-up remains pending connected-output
+confirmation, display provider/register programming and console recovery.
+`./run-tests.sh --igfx` encodes the approved
 synthetic-plus-igfx validation and cleanup workflow. Runtime hardware
 experiments await explicit approval. NVIDIA, VirtualBox and ARM targets remain blocked on
 hardware/configuration selection; Gate G remains blocked on pinned external

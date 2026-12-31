@@ -17,11 +17,13 @@ module reloading may be skipped; ensure the loaded modules match the current
 build.
 
 The `--igfx` flag runs the same build/module/synthetic-suite path, then
-temporarily binds the Intel `igfx` driver with `bringup_selftest=1` and
-`bringup_provider=1`, runs `gate_f_igfx_provider` and `gate_f_igfx_job` on the
-newly attached render node, and cleans up the `igfx` alias, module, config,
-`path_to_inst` entry and test binaries on exit. It requires root or `pfexec`
-authority and loads kernel modules/runs hardware tests:
+temporarily binds the Intel `igfx` driver with `bringup_selftest=1`,
+`bringup_provider=1` and `bringup_display=1` (read-only VBT/OpRegion
+discovery), runs `gate_f_igfx_provider` and `gate_f_igfx_job` on the newly
+attached render node, removes the temporary PCI alias immediately after
+attach, and cleans up the `igfx` module, config, alias, `path_to_inst` entry
+and test binaries on exit. It requires root or `pfexec` authority and loads
+kernel modules/runs hardware tests:
 
 ```sh
 ./run-tests.sh --igfx
