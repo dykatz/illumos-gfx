@@ -141,9 +141,10 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   complete it asynchronously; it polls the restricted blitter batch rather
   than using interrupts yet. `gate_f_igfx_job` runtime-validated this
   restricted data path with core fence synchronization and CPU readback,
-  including fail-closed missing-BO/oversized-BO cases; the first blitter
-  submission still times out and succeeds on the engine-stop retry, and core
-  BO binding requires a multi-cookie DMA attribute plus the 64-bit
+  including fail-closed missing-BO/oversized-BO cases. The first-submission
+  timeout was fixed by writing both Gen8/9 ELSP ports (empty port 1 then port 0
+  descriptor) and flushing scratch DMA with `DDI_DMA_SYNC_FORDEV`; core BO
+  binding also requires a multi-cookie DMA attribute plus the 64-bit
   `dmac_laddress` field.
 - Job execution is therefore asynchronous under provider-certified completion;
   userspace waits on the job's completion fence or queries job state rather
@@ -366,10 +367,10 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   implemented. With the GPU left unbound
   over SSH, temporary binding attached/detached/reloaded cleanly; final state
   was left unbound with `igfx` unloaded and no alias. The package deliberately
-  installs no driver alias so it cannot auto-bind on boot. The first
-  submission after an offline/detach cycle sometimes timed out and succeeded on
-  an engine-stop retry; that reset/reattach behavior remains to be investigated
-  before full `I01`/reset claims.
+  installs no driver alias so it cannot auto-bind on boot. The earlier first-submission timeout after
+  an offline/detach cycle was root-caused to writing only one ELSP descriptor
+  pair; writing both Gen8/9 execlist ports and flushing scratch DMA fixed it,
+  with selftest/job first attempts now succeeding directly.
 - Driver recovery is external, not an in-driver self-unload timer: module
   unload requires userland `modunload` and cannot help if attach wedges the
   kernel or loses the console. Approved hardware probes must be loaded/bound

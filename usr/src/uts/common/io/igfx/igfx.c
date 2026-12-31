@@ -598,6 +598,8 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf, uint32_t dest_ggtt,
 
 		*dest_cpu = 0;
 		membar_producer();
+		(void) ddi_dma_sync(buf->idb_handle, 0, 0,
+		    DDI_DMA_SYNC_FORDEV);
 
 		igfx_mmio_write32(st, IGFX_RING_EIR(base), 0xffffffffU);
 		igfx_mmio_write32(st, IGFX_RING_EMR(base), ~(uint32_t)1);
@@ -615,7 +617,14 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf, uint32_t dest_ggtt,
 		    IGFX_RING_CONTEXT_STATUS_PTR(base));
 		membar_producer();
 
-		/* Submit one context descriptor on the blitter ELSP. */
+		/*
+		 * Submit both execlist ports: port 1 empty, then the port 0
+		 * context descriptor.  Writing only one descriptor pair can be
+		 * consumed as the empty/other port and delay execution until a
+		 * later submission.
+		 */
+		igfx_mmio_write32(st, IGFX_RING_ELSP(base), 0);
+		igfx_mmio_write32(st, IGFX_RING_ELSP(base), 0);
 		igfx_mmio_write32(st, IGFX_RING_ELSP(base), 0x20);
 		igfx_mmio_write32(st, IGFX_RING_ELSP(base),
 		    ctx_ggtt | 0x10dU);

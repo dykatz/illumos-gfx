@@ -12,10 +12,12 @@ on the host. A restricted `gao_submit_job` path maps a core BO into a
 saved/restored GGTT window, runs the blitter store batch on a taskq and
 completes the core job fence; this restricted core-BO data path was
 runtime-validated with `gate_f_igfx_job` (including CPU pattern -> GPU store ->
-core fence wait -> CPU readback and fail-closed negative cases). This is not a
-full `I01` acceptance result yet; no interrupt handler, GPUVM/PPGTT isolation,
-command validation or display programming is implemented, and the observed
-first-submission timeout/retry behavior remains open. The host was left
+core fence wait -> CPU readback and fail-closed negative cases). The earlier
+first-submission timeout was fixed by programming both Gen8/9 ELSP ports
+(empty port 1 followed by the port 0 context descriptor) and flushing scratch
+DMA with `DDI_DMA_SYNC_FORDEV` before ringing the doorbell. This is not a full
+`I01` acceptance result yet; no interrupt handler, GPUVM/PPGTT isolation,
+command validation or display programming is implemented. The host was left
 unbound with `igfx` unloaded and SLiM disabled.
 
 ## Scope and target
@@ -125,8 +127,9 @@ separate milestone and is currently blocked on recording the exact output path.
    render node claims yet. Progress: core provider `gao_submit_job`, restricted
    igfx core-BO GGTT mapping/taskq execution with polling and core fence
    completion, and `gate_f_igfx_job` hardware validation are complete for the
-   restricted data path; interrupt wiring, GPUVM isolation and the
-   first-submission timeout/retry issue remain.
+   restricted data path; interrupt wiring and GPUVM isolation remain. The
+   first-submission timeout was root-caused to single-port ELSP submission and
+   fixed by writing both execlist ports.
 4. **GPUVM and isolation (`C06`, `C07`, `C08`):** add PPGTT-backed GPUVM
    bind/replace/unbind, translation invalidation, command validation, buffer
    clearing, fault containment and reset/timeout handling. Only then advertise
@@ -172,26 +175,32 @@ published `/devices/pseudo/gfx@0:render2` (vgfx roles occupied render0/1) and
 The test mapped a core system-memory BO, submitted two jobs carrying different
 CPU patterns, waited on the core completion fence and verified CPU readback of
 the GPU-written values; missing-BO and oversized-BO jobs failed closed. Typical
-kernel log from a successful run:
+kernel log after the fix shows job workers completing directly and negative
+cases failing closed:
 
 ```
-igfx: job attempt 0 timeout dest=0x0 mi_mode=0x200 head=0x28 tail=0x28 esr=0x0 eir=0x0 acthd=0x28
-igfx: job 8 worker rc=0
+igfx: job 59 worker rc=0
+igfx: job 60 worker rc=0
 igfx: job submit invalid BO kvaddr=0 size=0x0
 igfx: job submit invalid BO kvaddr=fffffe0c0b56a000 size=0xa000
 ```
 
-The first blitter submission for each job still timed out with the ring
-consumed and succeeded on the engine-stop retry, matching the previously
-recorded selftest behavior. Two bring-up fixes were required: bind core BOs
-with a multi-cookie DMA attribute (`sgllen = IGFX_GGTT_JOB_MAX_PAGES`) because
-`ddi_umem_alloc` storage is not guaranteed physically contiguous, and use the
-64-bit `dmac_laddress` field rather than the 32-bit `dmac_address` alias for
-GGTT PTEs. Offlining and unloading removed `render2` cleanly; temporary alias,
-module copy, config and path mapping were removed afterward. This is
-restricted data-path evidence only: no interrupt completion, GPUVM isolation,
-VM-bearing job support, unprivileged submission or display evidence is
-claimed.
+The earlier first-submission timeout was traced to writing only one ELSP
+descriptor pair. On Gen8/9 the submit port expects both execlist ports to be
+written: an empty port 1 pair (`0, 0`) followed by the port 0 context
+descriptor (`ccid`, `lrca | flags`). With only one pair, the first submission
+could be consumed as the empty/other port and the batch did not run until the
+engine-stop retry; the ring appeared consumed to its tail with destination
+unchanged. The fix writes both ports and calls `DDI_DMA_SYNC_FORDEV` on the
+scratch DMA buffer before the doorbell. The earlier core BO binding fixes
+remain required: a multi-cookie DMA attribute (`sgllen =
+IGFX_GGTT_JOB_MAX_PAGES`) because `ddi_umem_alloc` storage is not guaranteed
+physically contiguous, and the 64-bit `dmac_laddress` field rather than the
+32-bit `dmac_address` alias for GGTT PTEs. Offlining and unloading removed
+`render2` cleanly; temporary alias, module copy, config and path mapping were
+removed afterward. This is restricted data-path evidence only: no interrupt
+completion, GPUVM isolation, VM-bearing job support, unprivileged submission
+or display evidence is claimed.
 
 ## Restricted blitter self-test result (2026-12-31)
 
@@ -207,13 +216,13 @@ igfx: gmch=0x1c1 ggtt=0x100000000 thread=0x400b0000 core=0x800000 pwrgt=0x3 stol
 igfx: blitter selftest ok dest=0x5a5a1234 head=0x28 tail=0x28
 ```
 
-In repeated unbound/offline test cycles, the first submission after an
-offline/detach cycle sometimes timed out with the ring consumed
-(`head=0x28 tail=0x28 acthd=0x28`) and `dest=0x0`; stopping the engine and
-retrying the same batch succeeded. That first-attempt behavior is recorded as
-an open bring-up issue to investigate before relying on reset/reattach
-robustness. The self-test stopped the blitter, restored the saved GGTT PTEs,
-invalidated GGTT, released forcewake and freed DMA buffers on success.
+The earlier first-submission timeout observed in repeated unbound/offline
+cycles was fixed by writing both execlist ELSP ports (empty port 1 then port 0
+descriptor) and flushing scratch DMA with `DDI_DMA_SYNC_FORDEV` before the
+doorbell. Post-fix selftest attaches complete on the first submission with
+`dest=0x5a5a1234 head=0x28 tail=0x28` and no timeout/retry warning. The
+self-test stopped the blitter, restored the saved GGTT PTEs, invalidated GGTT,
+released forcewake and freed DMA buffers on success.
 
 ## Runtime probe result (2026-12-31)
 
