@@ -16,11 +16,11 @@ marks the provider published. A combined driver registers two independent role
 records and must keep its own shared private context alive until both role
 unregistrations succeed.
 
-Unregistration marks the provider withdrawn, refuses new opens, removes the
-minor node and drops the record. It returns `EBUSY` while any open file
-description still references the provider. This keeps provider descriptors and
-any owning module pinned until open handles drain. A failed combined-driver
-detach must restore any role already removed so the remaining role stays intact.
+Unregistration marks the provider withdrawn, removes the minor node and drops
+the active registry reference. It does not wait for existing references to
+drain: each open, export, BO and attachment holds an explicit provider
+reference, and the last one frees the record. This lets a provider module
+withdraw while storage is still pinned without leaking or freeing it early.
 
 Each `open(9E)` allocates a per-open record and a unique clone identifier. The
 identifier is encoded in the upper minor bits of `*devp`; `dup(2)`, `fork(2)`
@@ -46,7 +46,8 @@ charges stay active across BOs, mappings, attachments, scanout and jobs until
 that final release. Core object references for those non-FD users are tracked
 separately from the FD/vnode reference. Gate C wires BO export/import to real
 core BOs; fence and lease exports remain descriptor-only prototype objects.
-Runtime proof on a loadable illumos environment is still required.
+Storage/mapping/export/import runtime tests pass; a dedicated provider-
+withdrawal runtime test covers the quarantine path.
 
 BO handles are per-open objects. Each handle, exported FD, devmap mapping and
 provider attachment holds an explicit core BO reference. The BO also holds a
@@ -68,18 +69,20 @@ across `fork`, `munmap` splits and exporter/handle close.
 Attachments are per-open core objects that reference the BO, current provider
 and target memory domain. Same-domain attachments are accepted; cross-domain
 attachments check the target domain's import mask against the source domain
-capabilities. Provider and domain unregistration return `EBUSY` while BOs or
-attachments still pin them. No provider-private pointers or LDI calls are used
-for these cross-role objects.
+capabilities. Provider withdrawal and domain unregistration remove active
+registry entries immediately, but BOs and attachments keep the copied provider
+and domain metadata pinned until final release. No provider-private pointers or
+LDI calls are used for these cross-role objects.
 
 Memory domains are independent registry entries with an owner (`core`,
 `display` or `accelerator`), name, capability set, import-compatibility mask,
 alignment and byte limit. BO creation charges the global pool, creating client
 and domain before allocation; the charge is released only at final BO free.
-Domain unregistration returns `EBUSY` while any BO charge or attachment remains.
-The synthetic `vgfx` driver registers a core system-memory domain plus
-role-owned display and accelerator domains with deliberately asymmetric import
-masks to exercise incompatible cross-role attachments.
+Domain unregistration withdraws the domain from active lookup immediately and
+frees the entry when the last BO or attachment reference drops. The synthetic
+`vgfx` driver registers a core system-memory domain plus role-owned display and
+accelerator domains with deliberately asymmetric import masks to exercise
+incompatible cross-role attachments.
 
 There are no cross-provider callbacks or LDI node opens between provider roles.
 Cross-role operations will be core-mediated through BO, memory-domain, fence,

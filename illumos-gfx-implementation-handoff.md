@@ -283,13 +283,37 @@ Pass tests for duplicate registration per role, independent opens, duplicated de
 
 Prototype implementation status: core-, display- and accelerator-owned memory
 domains, bounded BO allocation/accounting, canonical BO handles, devmap CPU
-mappings, BO export/import and per-provider attachments are implemented with
-`vgfx` constraint injection and a `gate_c_bo` runtime test. The test covers
-create/map/share/import/destroy, mapping inheritance and partial unmap, FD
-exhaustion, copyout rollback, aliases, incompatible attachments, both cross-role
-sharing directions, exporter exit, zeroing and allocation limits. Runtime PASS
-remains pending on illumos; provider-withdrawal/job/scanout references still
-require their later object implementations.
+mappings, BO export/import and per-provider attachments are implemented. The
+`gate_c_bo` runtime test covers create/map/share/import/destroy, mapping
+inheritance and partial unmap, FD exhaustion, copyout rollback, aliases,
+incompatible attachments, both cross-role sharing directions, exporter exit,
+zeroing and allocation limits. It passes on illumos with `gfx`, `gfxcore` and
+`vgfx` loaded.
+
+Remaining Gate C acceptance work:
+
+1. Provider withdrawal and quarantine. This core path is implemented: provider
+   and domain unregistration now withdraw from active lookup while quarantining
+   pinned storage/accounting until references drop. The `gate_c_withdraw` test
+   covers withdrawal with a live attached and mapped BO, rejects new operations
+   with `ENXIO`, reloads the provider module, and drains the old references.
+   Runtime proof for this new test is still pending.
+
+2. Synthetic constraints and failure injection. Extend `vgfx` and the memory
+   domain contract beyond ownership, capabilities, import masks, alignment and
+   byte limits with distinct address/segment/IOMMU constraints and controlled
+   failure injection for allocation, attachment and mapping paths. Test
+   deterministic rejection and rollback for each injected failure.
+
+3. Accounting baseline verification. Expose observable global, per-client and
+   per-domain counters, or add a test that releases every handle, export,
+   mapping and attachment and verifies a subsequent full-limit allocation
+   succeeds with charges returned to baseline.
+
+4. Scanned-out and job-referenced withdrawal cases. These require scanout and
+   job objects from later gates. Either add synthetic hold references in the
+   Gate C test or explicitly record this portion as deferred until Gate D/E
+   objects exist; either way, do not claim these cases as covered now.
 
 Deliver memory domains, BOs, bounded accounting, canonical identity, CPU mappings/access contract, exports/imports and per-provider attachments. Extend the synthetic providers with core-owned, display-owned and accelerator-owned memory domains and distinct address/segment/IOMMU constraints and failure injection.
 

@@ -72,6 +72,7 @@ typedef struct gfx_provider_inst {
 	uint32_t gpi_export_count;
 	uint32_t gpi_bo_count;
 	uint32_t gpi_attachment_count;
+	uint32_t gpi_refcount;
 	boolean_t gpi_published;
 	boolean_t gpi_withdrawn;
 } gfx_provider_inst_t;
@@ -113,6 +114,7 @@ typedef struct gfx_memory_domain_entry {
 	uint64_t gmde_bytes;
 	uint32_t gmde_bo_count;
 	uint32_t gmde_attachment_count;
+	boolean_t gmde_withdrawn;
 } gfx_memory_domain_entry_t;
 
 typedef struct gfx_bo {
@@ -426,6 +428,20 @@ gfx_alloc_instance_locked(gfx_provider_role_t role)
 	return (GFX_INSTANCE_NONE);
 }
 
+static void
+gfx_provider_hold_locked(gfx_provider_inst_t *p)
+{
+	p->gpi_refcount++;
+}
+
+static void
+gfx_provider_release_locked(gfx_provider_inst_t *p)
+{
+	if (--p->gpi_refcount != 0)
+		return;
+	kmem_free(p, sizeof (*p));
+}
+
 static int
 gfx_provider_validate(gfx_provider_role_t role, const void *desc,
     uint32_t size, uint32_t version, uint32_t expected_size,
@@ -494,6 +510,7 @@ gfx_provider_register_common(gfx_provider_role_t role, const void *desc,
 	p->gpi_export_count = 0;
 	p->gpi_bo_count = 0;
 	p->gpi_attachment_count = 0;
+	p->gpi_refcount = 1;
 	p->gpi_published = B_FALSE;
 	p->gpi_withdrawn = B_FALSE;
 	(void) strlcpy(p->gpi_name, name, sizeof (p->gpi_name));
@@ -536,21 +553,26 @@ gfx_provider_unregister_common(gfx_provider_role_t role, const void *desc)
 
 	mutex_enter(&gfx_lock);
 	p = gfx_find_provider_by_desc_locked(role, desc);
-	if (p == NULL) {
+	if (p == NULL || !p->gpi_published) {
 		error = EINVAL;
-	} else if (!p->gpi_published || p->gpi_open_count != 0 ||
-	    p->gpi_export_count != 0 || p->gpi_bo_count != 0 ||
-	    p->gpi_attachment_count != 0) {
-		error = EBUSY;
 	} else {
+		/*
+		 * Withdrawal removes the active role and node immediately, but
+		 * existing opens, exports, BOs and attachments keep the
+		 * provider record pinned until their references drain.  The
+		 * registry reference is transferred through minor-node removal
+		 * and then released; the last reference frees the record.
+		 */
 		p->gpi_withdrawn = B_TRUE;
+		p->gpi_published = B_FALSE;
+		list_remove(list, p);
 		dip = gfx_dip;
 		mutex_exit(&gfx_lock);
-		ddi_remove_minor_node(dip, p->gpi_node_name);
+		if (dip != NULL)
+			ddi_remove_minor_node(dip, p->gpi_node_name);
 		mutex_enter(&gfx_lock);
-		list_remove(list, p);
+		gfx_provider_release_locked(p);
 		mutex_exit(&gfx_lock);
-		kmem_free(p, sizeof (*p));
 		return (0);
 	}
 	mutex_exit(&gfx_lock);
@@ -678,6 +700,7 @@ gfx_memory_domain_register(const gfx_memory_domain_t *domain)
 	mde->gmde_bytes = 0;
 	mde->gmde_bo_count = 0;
 	mde->gmde_attachment_count = 0;
+	mde->gmde_withdrawn = B_FALSE;
 	(void) strlcpy(mde->gmde_name, domain->gmd_name,
 	    sizeof (mde->gmde_name));
 	list_insert_tail(&gfx_memory_domains, mde);
@@ -688,6 +711,14 @@ fail:
 	mutex_exit(&gfx_lock);
 	kmem_free(mde, sizeof (*mde));
 	return (error);
+}
+
+static void
+gfx_memory_domain_maybe_free_locked(gfx_memory_domain_entry_t *mde)
+{
+	if (mde->gmde_withdrawn && mde->gmde_bo_count == 0 &&
+	    mde->gmde_attachment_count == 0 && mde->gmde_bytes == 0)
+		kmem_free(mde, sizeof (*mde));
 }
 
 int
@@ -703,13 +734,17 @@ gfx_memory_domain_unregister(const gfx_memory_domain_t *domain)
 	mde = gfx_find_memory_domain_locked(domain);
 	if (mde == NULL) {
 		error = EINVAL;
-	} else if (mde->gmde_bo_count != 0 ||
-	    mde->gmde_attachment_count != 0 || mde->gmde_bytes != 0) {
-		error = EBUSY;
 	} else {
+		/*
+		 * Withdraw the domain from active lookup immediately.  BOs and
+		 * attachments already using it keep the entry and its copied
+		 * constraint metadata pinned until their references drain, so
+		 * the owning provider module can unload safely.
+		 */
+		mde->gmde_withdrawn = B_TRUE;
 		list_remove(&gfx_memory_domains, mde);
+		gfx_memory_domain_maybe_free_locked(mde);
 		mutex_exit(&gfx_lock);
-		kmem_free(mde, sizeof (*mde));
 		return (0);
 	}
 	mutex_exit(&gfx_lock);
@@ -756,6 +791,7 @@ static void
 gfx_bo_release_locked(gfx_bo_t *bo)
 {
 	gfx_memory_domain_entry_t *domain;
+	gfx_provider_inst_t *provider;
 	gfx_open_t *client;
 
 	if (--bo->gbo_refcount != 0)
@@ -763,16 +799,21 @@ gfx_bo_release_locked(gfx_bo_t *bo)
 
 	list_remove(&gfx_bos, bo);
 	domain = bo->gbo_domain;
+	provider = bo->gbo_provider;
 	client = bo->gbo_client;
 	if (domain->gmde_bo_count > 0)
 		domain->gmde_bo_count--;
 	domain->gmde_bytes -= bo->gbo_size;
-	if (bo->gbo_provider != NULL && bo->gbo_provider->gpi_bo_count > 0)
-		bo->gbo_provider->gpi_bo_count--;
+	if (provider != NULL) {
+		if (provider->gpi_bo_count > 0)
+			provider->gpi_bo_count--;
+		gfx_provider_release_locked(provider);
+	}
 	client->go_bo_bytes -= bo->gbo_size;
 	gfx_bo_bytes -= bo->gbo_size;
 	gfx_open_release_locked(client);
 	ddi_umem_free(bo->gbo_cookie);
+	gfx_memory_domain_maybe_free_locked(domain);
 	kmem_free(bo, sizeof (*bo));
 }
 
@@ -849,14 +890,18 @@ static void
 gfx_bo_attachment_remove_locked(gfx_bo_attachment_t *gba)
 {
 	gfx_bo_t *bo = gba->gba_bo;
+	gfx_provider_inst_t *provider = gba->gba_provider;
+	gfx_memory_domain_entry_t *domain = gba->gba_domain;
 
 	list_remove(&gba->gba_open->go_attachments, gba);
 	if (bo->gbo_attachment_count > 0)
 		bo->gbo_attachment_count--;
-	if (gba->gba_provider->gpi_attachment_count > 0)
-		gba->gba_provider->gpi_attachment_count--;
-	if (gba->gba_domain->gmde_attachment_count > 0)
-		gba->gba_domain->gmde_attachment_count--;
+	if (provider->gpi_attachment_count > 0)
+		provider->gpi_attachment_count--;
+	gfx_provider_release_locked(provider);
+	if (domain->gmde_attachment_count > 0)
+		domain->gmde_attachment_count--;
+	gfx_memory_domain_maybe_free_locked(domain);
 	gfx_bo_release_locked(bo);
 	kmem_free(gba, sizeof (*gba));
 }
@@ -961,7 +1006,8 @@ gfx_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
 
 	mutex_enter(&gfx_lock);
 	op = gfx_open_find_locked(getminor(dev));
-	if (op == NULL || op->go_closed || op->go_provider == NULL) {
+	if (op == NULL || op->go_closed || op->go_provider == NULL ||
+	    op->go_provider->gpi_withdrawn) {
 		mutex_exit(&gfx_lock);
 		error = ENXIO;
 		goto fail;
@@ -1018,7 +1064,7 @@ gfx_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
 	bzero(bo->gbo_kvaddr, alloc_size);
 
 	mutex_enter(&gfx_lock);
-	if (op->go_closed) {
+	if (op->go_closed || op->go_provider->gpi_withdrawn) {
 		gfx_bo_uncharge_locked(op, domain, alloc_size);
 		mutex_exit(&gfx_lock);
 		ddi_umem_free(bo->gbo_cookie);
@@ -1042,12 +1088,13 @@ gfx_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
 	bo->gbo_flags = ent.gbc_flags;
 	bo->gbo_domain = domain;
 	bo->gbo_client = op;
-	if (domain->gmde_owner != GFX_MEMORY_OWNER_CORE)
+	if (domain->gmde_owner != GFX_MEMORY_OWNER_CORE) {
 		bo->gbo_provider = op->go_provider;
+		bo->gbo_provider->gpi_bo_count++;
+		gfx_provider_hold_locked(bo->gbo_provider);
+	}
 	list_insert_tail(&gfx_bos, bo);
 	domain->gmde_bo_count++;
-	if (bo->gbo_provider != NULL)
-		bo->gbo_provider->gpi_bo_count++;
 
 	gbh->gbh_bo = bo;
 	gbh->gbh_open = op;
@@ -1185,7 +1232,8 @@ gfx_ioc_bo_attach(dev_t dev, intptr_t arg, int mode)
 
 	mutex_enter(&gfx_lock);
 	op = gfx_open_find_locked(getminor(dev));
-	if (op == NULL || op->go_closed || op->go_provider == NULL) {
+	if (op == NULL || op->go_closed || op->go_provider == NULL ||
+	    op->go_provider->gpi_withdrawn) {
 		mutex_exit(&gfx_lock);
 		kmem_free(gba, sizeof (*gba));
 		return (ENXIO);
@@ -1229,6 +1277,7 @@ gfx_ioc_bo_attach(dev_t dev, intptr_t arg, int mode)
 	list_insert_tail(&op->go_attachments, gba);
 	bo->gbo_attachment_count++;
 	op->go_provider->gpi_attachment_count++;
+	gfx_provider_hold_locked(op->go_provider);
 	domain->gmde_attachment_count++;
 	gfx_bo_hold_locked(bo);
 	ent.gba_attachment_id = id;
@@ -1319,7 +1368,8 @@ gfx_bo_devmap_map(devmap_cookie_t dhp, dev_t dev, uint_t flags,
 
 	mutex_enter(&gfx_lock);
 	op = gfx_open_find_locked(getminor(dev));
-	if (op == NULL || op->go_closed) {
+	if (op == NULL || op->go_closed || op->go_provider == NULL ||
+	    op->go_provider->gpi_withdrawn) {
 		mutex_exit(&gfx_lock);
 		kmem_free(map, sizeof (*map));
 		return (ENXIO);
@@ -1455,7 +1505,8 @@ gfx_core_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
 	(void) model;
 	mutex_enter(&gfx_lock);
 	op = gfx_open_find_locked(getminor(dev));
-	if (op == NULL || op->go_closed) {
+	if (op == NULL || op->go_closed || op->go_provider == NULL ||
+	    op->go_provider->gpi_withdrawn) {
 		mutex_exit(&gfx_lock);
 		return (ENXIO);
 	}
@@ -1511,9 +1562,11 @@ gfx_export_release_locked(gfx_export_obj_t *obj)
 		return;
 
 	list_remove(&gfx_export_objects, obj);
-	if (obj->geo_provider != NULL &&
-	    obj->geo_provider->gpi_export_count > 0)
-		obj->geo_provider->gpi_export_count--;
+	if (obj->geo_provider != NULL) {
+		if (obj->geo_provider->gpi_export_count > 0)
+			obj->geo_provider->gpi_export_count--;
+		gfx_provider_release_locked(obj->geo_provider);
+	}
 	if (obj->geo_bo != NULL) {
 		if (obj->geo_bo->gbo_export_count > 0)
 			obj->geo_bo->gbo_export_count--;
@@ -1612,6 +1665,7 @@ gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
 	}
 	list_insert_tail(&gfx_export_objects, obj);
 	provider->gpi_export_count++;
+	gfx_provider_hold_locked(provider);
 	mutex_exit(&gfx_lock);
 
 	error = falloc(vp, FREAD | FWRITE, &fp, &fd);
@@ -1620,6 +1674,7 @@ gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
 		list_remove(&gfx_export_objects, obj);
 		if (provider->gpi_export_count > 0)
 			provider->gpi_export_count--;
+		gfx_provider_release_locked(provider);
 		if (bo != NULL) {
 			if (bo->gbo_export_count > 0)
 				bo->gbo_export_count--;
@@ -1677,7 +1732,8 @@ gfx_export_import_info(gfx_open_t *op, int fd, uint32_t req_type,
 	}
 
 	mutex_enter(&gfx_lock);
-	if (op == NULL || op->go_closed)
+	if (op == NULL || op->go_closed || op->go_provider == NULL ||
+	    op->go_provider->gpi_withdrawn)
 		error = ENXIO;
 	else if (req_type != 0 && req_type != obj->geo_type)
 		error = EBADF;
@@ -1851,6 +1907,7 @@ gfx_core_open(dev_t *devp, int flag, int otyp, cred_t *credp)
 	op->go_flags = flag;
 	list_insert_tail(&gfx_opens, op);
 	p->gpi_open_count++;
+	gfx_provider_hold_locked(p);
 	gfx_open_count++;
 	*devp = makedevice(getmajor(*devp),
 	    (minor_t)((clone_id << GFX_CLONE_SHIFT) | node_minor));
@@ -1873,12 +1930,16 @@ gfx_core_close(dev_t dev, int flag, int otyp, cred_t *credp)
 	mutex_enter(&gfx_lock);
 	op = gfx_open_find_locked(getminor(dev));
 	if (op != NULL) {
+		gfx_provider_inst_t *p = op->go_provider;
+
 		list_remove(&gfx_opens, op);
 		op->go_closed = B_TRUE;
 		gfx_open_bo_cleanup_locked(op);
-		if (op->go_provider != NULL &&
-		    op->go_provider->gpi_open_count > 0)
-			op->go_provider->gpi_open_count--;
+		if (p != NULL) {
+			if (p->gpi_open_count > 0)
+				p->gpi_open_count--;
+			gfx_provider_release_locked(p);
+		}
 		if (gfx_open_count > 0)
 			gfx_open_count--;
 		gfx_open_release_locked(op);
@@ -2016,7 +2077,8 @@ gfx_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 
 	mutex_enter(&gfx_lock);
 	op = gfx_open_find_locked(getminor(dev));
-	if (op == NULL || op->go_provider == NULL) {
+	if (op == NULL || op->go_provider == NULL ||
+	    op->go_provider->gpi_withdrawn) {
 		mutex_exit(&gfx_lock);
 		return (ENXIO);
 	}

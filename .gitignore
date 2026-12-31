@@ -31,3 +31,4 @@ pics/
 /usr/src/cmd/gfxinfo/gfxinfo
 /usr/src/test/os-tests/tests/gfx/gate_a_fd
 /usr/src/test/os-tests/tests/gfx/gate_c_bo
+/usr/src/test/os-tests/tests/gfx/gate_c_withdraw

@@ -12,6 +12,7 @@
 #
 # Build the in-tree gfx tree and the Gate A/C tests, then run them with
 # libgfx loaded from the proto area instead of the host's system directories.
+# gate_c_withdraw withdraws/reloads the synthetic provider module.
 #
 # Usage:
 #   ./run-tests.sh [/dev/gfx/displayN /dev/gfx/renderN]
@@ -171,3 +172,4 @@ fi
 
 "$TESTDIR/gate_a_fd" "$@"
 "$TESTDIR/gate_c_bo" "$@"
+"$TESTDIR/gate_c_withdraw" "$@"

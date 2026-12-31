@@ -1,6 +1,8 @@
 # Gfx Decisions
 
-Status: experimental; Gate C code is implemented, runtime proof pending.
+Status: experimental; Gate C storage/quarantine code is implemented; remaining
+acceptance work is fault injection, accounting baselines and later-gate
+scanout/job withdrawal.
 
 ## Initial decisions
 
@@ -41,15 +43,16 @@ Status: experimental; Gate C code is implemented, runtime proof pending.
   mapping and attachment operations; no stable compatibility is claimed.
 - Per-open identity is encoded as a clone identifier in the upper minor bits of
   `dev_t`. Independent opens receive distinct identities; `dup`, `fork` and
-  descriptor passing share the original identity. Provider unregistration fails
-  with `EBUSY` while open handles exist, so module resources remain pinned.
+  descriptor passing share the original identity. Provider withdrawal removes
+  the active role and node immediately while quarantined storage remains pinned
+  by explicit references.
 - Provider names must be unique within a role; the same name may be used by the
   display and accelerator roles of a combined driver. Provider role instances
   and minor nodes are assigned independently per role.
 - Memory-domain names are unique across all owners. Registration validates
   structure size, version, owner, name, capability and import masks, alignment
-  and byte limits. Unregister fails with `EBUSY` while BOs or attachments pin
-  the domain.
+  and byte limits. Unregistration withdraws the domain from active lookup and
+  quarantines it while BOs or attachments pin the domain.
 - Synchronization, submission, VM, KMS, lease semantics and events are not
   implemented or advertised. Gate C implements BO storage, CPU mappings,
   export/import and per-provider attachments; fence and lease FDs remain
@@ -135,9 +138,10 @@ Status: experimental; Gate C code is implemented, runtime proof pending.
 
 ## Open decisions
 
-- The Gate A and Gate C prototype code is in place. Both still require an
-  illumos runtime proof, including devmap inheritance/partial unmap, FD
-  exhaustion, copyout rollback, exporter exit and final accounting release.
+- Gate A and the implemented Gate C prototype pass on illumos. Remaining Gate
+  C acceptance work is runtime proof of provider withdrawal/quarantine, plus
+  synthetic address/segment/IOMMU constraints and fault injection, explicit
+  accounting-baseline verification, and deferred scanout/job withdrawal cases.
 - Minor naming and devfsadm rules for `/dev/gfx/displayN` and `/dev/gfx/renderN`
   require an illumos integration test before this node implementation is
   considered complete.

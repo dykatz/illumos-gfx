@@ -54,6 +54,17 @@ Provider withdrawal with live jobs or scanout references remains pending until
 those object types exist. Runtime execution is still required before Gate C can
 be marked PASS.
 
+## Gate C provider withdrawal
+
+`gate_c_withdraw` covers:
+
+- withdraw the synthetic provider while a BO is attached and mapped;
+- access/write the quarantined mapping after withdrawal;
+- rejection of new query, create, attach and export operations with `ENXIO`;
+- successful BO query, detach, and mapping teardown on the quarantined role;
+- reload of the provider module while old objects are still pinned; and
+- mapping access across detach and BO handle close before final unmap.
+
 ## First-checkpoint contract coverage
 
 The first checkpoint also requires coverage for:
@@ -66,9 +77,9 @@ The first checkpoint also requires coverage for:
   and independent-open isolation;
 - wrong-node `GFX_IOC_DISPLAY_QUERY`/`GFX_IOC_ACCEL_QUERY` rejection with
   `ENOTTY`, unknown ioctl rejection, and missing/withdrawn node `ENXIO`;
-- provider withdrawal failing with `EBUSY` while an open handle exists, then
-  succeeding after close, and combined-driver partial detach preserving the
-  other role;
+- provider withdrawal while an open handle exists now removes the active role
+  and quarantines the provider/domain; failed combined-driver partial detach
+  still preserves the other role;
 - memory-domain registration validation, duplicate rejection, ownership counts
   in `GFX_IOC_QUERY`, and unregister cleanup; and
 - query results for `displayN` and `renderN`: provider name, role/node type,
