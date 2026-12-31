@@ -203,7 +203,7 @@ main(int argc, char *argv[])
 	job = js.gjs_job_handle;
 	job_fence = js.gjs_fence_handle;
 	jd.gjs_flags = GFX_JOB_FLAG_TEST_DELAYED;
-	jd.gjs_signal_delay_ns = 300ULL * 1000ULL * 1000ULL;
+	jd.gjs_signal_delay_ns = 600ULL * 1000ULL * 1000ULL;
 	jd.gjs_token = 79;
 	if (gfx_job_submit(render, &jd) != 0 ||
 	    jd.gjs_state != GFX_JOB_STATE_ACTIVE) {
