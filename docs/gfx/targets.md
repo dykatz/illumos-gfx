@@ -74,10 +74,12 @@ registration path builds up to four connector/head/plane descriptors from
 this table with `UNKNOWN` status and fail-closed commit; it was
 hardware-validated with `gate_f_igfx_display` (display node identity,
 topology query, ownership, power/disable/reset; four connectors exposed with
-one VBT entry truncated). A read-only GMBUS EDID probe has since been
-implemented to mark connectors `CONNECTED` on valid EDID and awaits hardware
-validation. The active connected output and DDI/DP/HDMI link state are not
-yet confirmed, and no scanout/modesetting path exists. The console is on the legacy VGA text path via `vgatext`; console
+one VBT entry truncated). A read-only GMBUS EDID probe was then
+hardware-validated: GMBUS was accessible but all four exposed connectors
+reported `edid=absent rc=-1`, so no connector was marked `CONNECTED` (NAK and
+timeout are not yet distinguished). The active connected output and
+DDI/DP/HDMI link state are not yet confirmed, and no scanout/modesetting path
+exists. The console is on the legacy VGA text path via `vgatext`; console
 recovery must be recorded before any hardware modesetting test. The
 accelerator role is independent of display output selection.
 

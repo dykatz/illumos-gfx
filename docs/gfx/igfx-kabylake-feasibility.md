@@ -41,10 +41,10 @@ Restricted display-provider registration is implemented and
 hardware-validated: with `bringup_display=1`, VBT child entries are turned
 into connector/head/plane descriptors (up to the UAPI limit of four
 connectors), and commit callbacks fail closed with `ENOTSUP` until real
-scanout programming exists. Read-only GMBUS EDID connector probing is now
-implemented to mark a connector `CONNECTED` only when a valid EDID block is
-read; this probe awaits hardware validation. The host was left unbound with
-`igfx` unloaded and SLiM disabled.
+scanout programming exists. Read-only GMBUS EDID connector probing marks a
+connector `CONNECTED` only when a valid EDID block is read; the hardware run
+probed the four exposed connectors and found no EDID, leaving them `UNKNOWN`.
+The host was left unbound with `igfx` unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -589,12 +589,26 @@ The test verified display-node identity, wrong-node rejection, the
 VBT-derived connector/head/plane topology, ownership acquisition/release,
 power off/on, disable and reset; the existing synthetic suite and igfx
 accelerator tests also passed and the host was cleaned back to unbound.
-That run predates the GMBUS EDID probe; the probe is statically validated
-and awaits an approved hardware run. This remains restricted
-display-topology/provider lifecycle evidence only: no connected output was
-confirmed, no display register was programmed for modesetting, no
-scanout/modeset or commit success was exercised, and it is not `I02`/`C10`
-evidence.
+A subsequent approved run exercised the read-only GMBUS EDID probe:
+`./run-tests.sh --igfx` exited `0`, `gate_f_igfx_display` still reported
+`ok connectors=4`, and the kernel log showed GMBUS accessible but no EDID on
+any probed connector:
+
+```
+igfx: connector igfx-DPA port=DPA ddc=3 edid=absent rc=-1
+igfx: connector igfx-HDMIB port=HDMIB ddc=5 edid=absent rc=-1
+igfx: connector igfx-DPC port=DPC ddc=4 edid=absent rc=-1
+igfx: connector igfx-DPD port=DPD ddc=6 edid=absent rc=-1
+igfx: display topology truncated: 1 VBT connector(s) skipped
+igfx: restricted display provider registered; connectors=4
+gate-f-igfx-display: ok connectors=4
+```
+
+The current probe collapses NAK and timeout into `rc=-1` and leaves those
+connectors `UNKNOWN`; no connected output was confirmed. This remains
+restricted display-topology/provider lifecycle evidence only: no display
+register was programmed for modesetting, no scanout/modeset or commit success
+was exercised, and it is not `I02`/`C10` evidence.
 
 ## Blockers and risks
 
@@ -623,11 +637,12 @@ evidence.
   validated, while full GPUVM isolation/security, command validation, full
   fault containment and display programming remain for later stages.
 - **Display output path:** VBT/BDB child topology is recorded from the
-  OpRegion and the restricted display provider exposes it on hardware. A
-  read-only GMBUS EDID probe is implemented but not yet hardware-validated;
-  the connected output, DDI/DP/HDMI link state and console recovery path are
-  not yet confirmed. Real display modesetting remains BLOCKED until that is
-  resolved.
+  OpRegion and the restricted display provider exposes it on hardware. The
+  read-only GMBUS EDID probe ran on hardware and found no EDID on the four
+  exposed connectors (`rc=-1`); GMBUS was accessible, but NAK and timeout are
+  not yet distinguished. The connected output, DDI/DP/HDMI link state and
+  console recovery path are not yet confirmed. Real display modesetting
+  remains BLOCKED until a connected output and path are established.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.

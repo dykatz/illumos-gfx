@@ -363,10 +363,11 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   independent of the accelerator role and was hardware-validated with
   `gate_f_igfx_display` (four connectors exposed; one VBT entry truncated;
   ownership, power/disable/reset and topology query passed). A read-only
-  GMBUS EDID probe now marks connectors `CONNECTED` on valid EDID and is
-  pending hardware validation. The display role is still pending
-  connected-output confirmation, real scanout programming and console
-  recovery. The current console is `vgatext` on the
+  GMBUS EDID probe was hardware-validated: GMBUS was accessible but all four
+  exposed connectors reported `edid=absent rc=-1`, so none was marked
+  `CONNECTED` (NAK and timeout are not yet distinguished). The display role
+  is still pending connected-output confirmation, real scanout programming
+  and console recovery. The current console is `vgatext` on the
   legacy VGA path; a console recovery procedure is required before hardware
   modesetting tests.
 - An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):
