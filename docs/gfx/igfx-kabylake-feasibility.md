@@ -44,7 +44,9 @@ connectors), and commit callbacks fail closed with `ENOTSUP` until real
 scanout programming exists. Read-only GMBUS EDID connector probing marks a
 connector `CONNECTED` only when a valid EDID block is read; the hardware run
 probed the four exposed connectors and found no EDID, leaving them `UNKNOWN`.
-The host was left unbound with `igfx` unloaded and SLiM disabled.
+Distinct NAK/timeout/unavailable/invalid reason reporting was added after that
+run and awaits hardware validation. The host was left unbound with `igfx`
+unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -604,11 +606,15 @@ igfx: restricted display provider registered; connectors=4
 gate-f-igfx-display: ok connectors=4
 ```
 
-The current probe collapses NAK and timeout into `rc=-1` and leaves those
-connectors `UNKNOWN`; no connected output was confirmed. This remains
-restricted display-topology/provider lifecycle evidence only: no display
-register was programmed for modesetting, no scanout/modeset or commit success
-was exercised, and it is not `I02`/`C10` evidence.
+That probe revision collapsed NAK and timeout into `rc=-1` and left those
+connectors `UNKNOWN`; no connected output was confirmed. A follow-up change
+now reports distinct GMBUS reasons (`no-ddc`, `unavailable`, `nak`, `timeout`,
+`invalid`) so the next hardware run can distinguish an unconnected port from
+a GMBUS protocol/mapping failure; this diagnostic change awaits an approved
+hardware run. This remains restricted display-topology/provider lifecycle
+evidence only: no display register was programmed for modesetting, no
+scanout/modeset or commit success was exercised, and it is not `I02`/`C10`
+evidence.
 
 ## Blockers and risks
 
@@ -639,10 +645,10 @@ was exercised, and it is not `I02`/`C10` evidence.
 - **Display output path:** VBT/BDB child topology is recorded from the
   OpRegion and the restricted display provider exposes it on hardware. The
   read-only GMBUS EDID probe ran on hardware and found no EDID on the four
-  exposed connectors (`rc=-1`); GMBUS was accessible, but NAK and timeout are
-  not yet distinguished. The connected output, DDI/DP/HDMI link state and
-  console recovery path are not yet confirmed. Real display modesetting
-  remains BLOCKED until a connected output and path are established.
+  probed the four exposed connectors and found no EDID, leaving them `UNKNOWN`.
+Distinct NAK/timeout/unavailable/invalid reason reporting was added after that
+run and awaits hardware validation. The host was left unbound with `igfx`
+unloaded and SLiM disabled.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.

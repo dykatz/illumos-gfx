@@ -2287,11 +2287,13 @@ igfx_gmbus_wait_status(igfx_state_t *st, uint32_t status, uint32_t irq_en)
 	igfx_mmio_write32(st, IGFX_GMBUS4, irq_en);
 	for (i = 0; i < IGFX_GMBUS_POLL_COUNT; i++) {
 		gmbus2 = igfx_mmio_read32(st, IGFX_GMBUS2);
-		if (gmbus2 == 0xffffffffU)
-			break;
+		if (gmbus2 == 0xffffffffU) {
+			igfx_mmio_write32(st, IGFX_GMBUS4, 0);
+			return (-EIO);
+		}
 		if ((gmbus2 & IGFX_GMBUS_SATOER) != 0) {
 			igfx_mmio_write32(st, IGFX_GMBUS4, 0);
-			return (-1);
+			return (-ENXIO);
 		}
 		if ((gmbus2 & status) != 0) {
 			igfx_mmio_write32(st, IGFX_GMBUS4, 0);
@@ -2300,7 +2302,7 @@ igfx_gmbus_wait_status(igfx_state_t *st, uint32_t status, uint32_t irq_en)
 		drv_usecwait(IGFX_GMBUS_POLL_USECS);
 	}
 	igfx_mmio_write32(st, IGFX_GMBUS4, 0);
-	return (-1);
+	return (-ETIME);
 }
 
 static int
@@ -2312,25 +2314,28 @@ igfx_gmbus_wait_idle(igfx_state_t *st)
 	igfx_mmio_write32(st, IGFX_GMBUS4, IGFX_GMBUS_IDLE_EN);
 	for (i = 0; i < IGFX_GMBUS_POLL_COUNT; i++) {
 		gmbus2 = igfx_mmio_read32(st, IGFX_GMBUS2);
-		if (gmbus2 != 0xffffffffU &&
-		    (gmbus2 & IGFX_GMBUS_ACTIVE) == 0) {
+		if (gmbus2 == 0xffffffffU) {
+			igfx_mmio_write32(st, IGFX_GMBUS4, 0);
+			return (-EIO);
+		}
+		if ((gmbus2 & IGFX_GMBUS_ACTIVE) == 0) {
 			igfx_mmio_write32(st, IGFX_GMBUS4, 0);
 			return (0);
 		}
 		drv_usecwait(IGFX_GMBUS_POLL_USECS);
 	}
 	igfx_mmio_write32(st, IGFX_GMBUS4, 0);
-	return (-1);
+	return (-ETIME);
 }
 
 static int
-igfx_gmbus_clear_error(igfx_state_t *st)
+igfx_gmbus_clear_error(igfx_state_t *st, int rc)
 {
 	(void) igfx_gmbus_wait_idle(st);
 	igfx_mmio_write32(st, IGFX_GMBUS1, IGFX_GMBUS_SW_CLR_INT);
 	igfx_mmio_write32(st, IGFX_GMBUS1, 0);
 	igfx_mmio_write32(st, IGFX_GMBUS0, 0);
-	return (-1);
+	return (rc);
 }
 
 static int
@@ -2340,11 +2345,12 @@ igfx_gmbus_read_edid(igfx_state_t *st, uint8_t ddc_pin, uint8_t *buf)
 	uint32_t val;
 	uint32_t len = IGFX_EDID_BLOCK_SIZE;
 	uint32_t i;
+	int rc;
 
 	if (ddc_pin == 0 || ddc_pin > 7)
-		return (-1);
+		return (-EINVAL);
 	if (igfx_mmio_read32(st, IGFX_GMBUS0) == 0xffffffffU)
-		return (-2);
+		return (-EIO);
 	igfx_mmio_write32(st, IGFX_GMBUS0,
 	    (uint32_t)ddc_pin | IGFX_GMBUS_RATE_100KHZ);
 	gmbus1 = IGFX_GMBUS_CYCLE_INDEX | IGFX_GMBUS_CYCLE_WAIT |
@@ -2353,9 +2359,10 @@ igfx_gmbus_read_edid(igfx_state_t *st, uint8_t ddc_pin, uint8_t *buf)
 	    IGFX_GMBUS_SLAVE_READ | IGFX_GMBUS_SW_RDY;
 	igfx_mmio_write32(st, IGFX_GMBUS1, gmbus1);
 	while (len > 0) {
-		if (igfx_gmbus_wait_status(st, IGFX_GMBUS_HW_RDY,
-		    IGFX_GMBUS_HW_RDY_EN) != 0)
-			return (igfx_gmbus_clear_error(st));
+		rc = igfx_gmbus_wait_status(st, IGFX_GMBUS_HW_RDY,
+		    IGFX_GMBUS_HW_RDY_EN);
+		if (rc != 0)
+			return (igfx_gmbus_clear_error(st, rc));
 		val = igfx_mmio_read32(st, IGFX_GMBUS3);
 		for (i = 0; i < 4 && len > 0; i++) {
 			*buf++ = (uint8_t)(val & 0xff);
@@ -2363,15 +2370,36 @@ igfx_gmbus_read_edid(igfx_state_t *st, uint8_t ddc_pin, uint8_t *buf)
 			len--;
 		}
 	}
-	if (igfx_gmbus_wait_status(st, IGFX_GMBUS_HW_WAIT_PHASE,
-	    IGFX_GMBUS_HW_WAIT_EN) != 0)
-		return (igfx_gmbus_clear_error(st));
+	rc = igfx_gmbus_wait_status(st, IGFX_GMBUS_HW_WAIT_PHASE,
+	    IGFX_GMBUS_HW_WAIT_EN);
+	if (rc != 0)
+		return (igfx_gmbus_clear_error(st, rc));
 	igfx_mmio_write32(st, IGFX_GMBUS1,
 	    IGFX_GMBUS_CYCLE_STOP | IGFX_GMBUS_SW_RDY);
-	if (igfx_gmbus_wait_idle(st) != 0)
-		return (igfx_gmbus_clear_error(st));
+	rc = igfx_gmbus_wait_idle(st);
+	if (rc != 0)
+		return (igfx_gmbus_clear_error(st, rc));
 	igfx_mmio_write32(st, IGFX_GMBUS0, 0);
 	return (0);
+}
+
+static const char *
+igfx_gmbus_reason(int rc)
+{
+	switch (rc) {
+	case 0:
+		return ("ok");
+	case -EINVAL:
+		return ("no-ddc");
+	case -EIO:
+		return ("unavailable");
+	case -ENXIO:
+		return ("nak");
+	case -ETIME:
+		return ("timeout");
+	default:
+		return ("error");
+	}
 }
 
 static boolean_t
@@ -2541,9 +2569,11 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		} else {
 			cmn_err(CE_NOTE,
 			    "igfx: connector %s port=%s ddc=%u edid=absent "
-			    "rc=%d", conn->gdcd_name,
+			    "reason=%s", conn->gdcd_name,
 			    igfx_vbt_port_name(child->ivc_dvo_port),
-			    child->ivc_ddc_pin, edid_rc);
+			    child->ivc_ddc_pin,
+			    edid_rc == 0 ? "invalid" :
+			    igfx_gmbus_reason(edid_rc));
 		}
 		head = &st->is_heads[count];
 		head->gdhd_id = count;

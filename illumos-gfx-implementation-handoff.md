@@ -395,11 +395,12 @@ commits; `gate_f_igfx_display` verified display-node identity, wrong-node
 rejection, topology, ownership, power/disable/reset, and reported four
 connectors with one VBT entry truncated. A read-only GMBUS EDID probe was
 then added and hardware-validated: GMBUS was accessible but all four exposed
-connectors reported `edid=absent rc=-1` (NAK and timeout not yet
-distinguished), leaving connector status `UNKNOWN`. This is not yet a full
-core accelerator-role `I01` result or display `I02`/`C10` evidence; full
-GPUVM isolation/security, full fault containment, connected-output
-confirmation, real scanout/modesetting and console recovery remain.
+connectors reported `edid=absent rc=-1`, leaving connector status `UNKNOWN`.
+Distinct GMBUS reason reporting was added afterward pending hardware
+validation. This is not yet a full core accelerator-role `I01` result or
+display `I02`/`C10` evidence; full GPUVM isolation/security, full fault
+containment, connected-output confirmation, real scanout/modesetting and
+console recovery remain.
 NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
 selection. The full Gate F pass criteria below still apply.
 
@@ -512,8 +513,9 @@ runtime-validated; read-only VBT/OpRegion child enumeration is also
 runtime-validated; restricted display-provider registration/topology is also
 runtime-validated (four VBT-derived connectors, fail-closed commit, no
 scanout), and the read-only GMBUS EDID probe was hardware-validated with no
-EDID found on the exposed connectors. Full GPUVM isolation/security and full
-fault-containment work remain, and display bring-up remains pending
+EDID found on the exposed connectors; distinct GMBUS failure reasons are
+implemented pending hardware validation. Full GPUVM isolation/security and
+full fault-containment work remain, and display bring-up remains pending
 connected-output confirmation, real scanout/modesetting programming and
 console recovery.
 `./run-tests.sh --igfx` encodes the approved
