@@ -75,6 +75,30 @@ attachments are always valid; cross-domain attachments require compatible import
 capabilities and IOMMU requirements. Synthetic scanout/job flags use this same
 path with role checks until first-class Gate D/E objects exist.
 
+## Synchronization objects (Gate D)
+
+Fences, binary sync objects and timelines are core-owned and live in their own
+registry protected by `gfx_lock`. Every per-open handle and export holds an
+explicit sync reference; handle destroy, open teardown and export release drop
+those references independently.
+
+- Waiters block on a single core `gfx_sync_cv` broadcast with `gfx_lock` held.
+  Every state change broadcasts and calls `pollwakeup`; no completion or lock
+  is ever held while blocking on hardware or another subsystem.
+- Delayed test-source fences schedule a `timeout(9F)` callback. The pending
+  timer owns an explicit reference so the fence cannot be freed while a
+  callback may run; the callback clears the pending flag and drops the timer
+  reference. With a live timer the fence is retained (at most the 60s max
+  delay) and blocks module unload, which keeps the callout safe.
+- Userspace signals reset error only binary objects and advance timelines;
+  completion-fence signal, error and reset fail `EACCES` so untrusted clients
+  cannot forge hardware completion. Error status is terminal and propagates
+  `EIO` to waiters and `POLLERR` to pollers.
+- Provider withdrawal walks the sync registry and errors every object bound to
+  the withdrawing role before removing the node, so no waiter can hang on a
+  completion that can no longer arrive. Quarantined objects keep supporting
+  query, wait and destroy under the same reference rules as BOs.
+
 ## Memory domains
 
 Domains are registry entries with owner, name, capability set, import mask,

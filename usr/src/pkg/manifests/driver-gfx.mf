@@ -24,6 +24,7 @@ file path=usr/include/sys/gfx/gfx_display_provider.h
 file path=usr/include/sys/gfx/gfx_export.h
 file path=usr/include/sys/gfx/gfx_memory_provider.h
 file path=usr/include/sys/gfx/gfx_provider.h
+file path=usr/include/sys/gfx/gfx_sync.h
 file path=usr/lib/$(ARCH64)/libgfx.so.1
 file path=usr/lib/libgfx.so.1
 file path=usr/share/man/man1/gfxinfo.1

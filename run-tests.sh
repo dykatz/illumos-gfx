@@ -10,9 +10,10 @@
 # Copyright 2026 Dylan Katz
 
 #
-# Build the in-tree gfx tree and the Gate A/C tests, then run them with
+# Build the in-tree gfx tree and the Gate A/C/D tests, then run them with
 # libgfx loaded from the proto area instead of the host's system directories.
-# gate_c_withdraw withdraws/reloads the synthetic provider module.
+# gate_c_withdraw and gate_d_withdraw withdraw/reload the synthetic provider
+# module.
 #
 # Usage:
 #   ./run-tests.sh [/dev/gfx/displayN /dev/gfx/renderN]
@@ -145,7 +146,8 @@ cd "$REPO"
     "cd usr/src ; make install"
 
 #
-# Build the Gate A and Gate C tests against the proto headers and libgfx.
+# Build the Gate A, Gate C and Gate D tests against the proto headers and
+# libgfx.
 #
 /usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
     "cd usr/src/test/os-tests/tests/gfx ; make"
@@ -175,3 +177,5 @@ fi
 "$TESTDIR/gate_c_withdraw" "$@"
 "$TESTDIR/gate_c_fault" "$@"
 "$TESTDIR/gate_c_baseline" "$@"
+"$TESTDIR/gate_d_sync" "$@"
+"$TESTDIR/gate_d_withdraw" "$@"

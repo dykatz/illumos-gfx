@@ -2,10 +2,12 @@
 
 ## Status
 
-Gate A and Gate C are implemented and runtime-tested on illumos. Gate D and Gate
-E objects—real synchronization, jobs, VM transactions, display ownership and
-first-class scanout objects—remain future work. Physical hardware profiles are
-blocked in `docs/gfx/targets.md`.
+Gate A and Gate C are implemented and runtime-tested on illumos.  The Gate D
+synchronization core is implemented and passes build, `cstyle` and `smatch`
+validation; its runtime tests (`gate_d_sync`, `gate_d_withdraw`) have not yet
+been executed.  Gate D jobs, accelerator VM transactions and scheduler helpers,
+plus Gate E objects (display ownership and first-class scanout), remain future
+work.  Physical hardware profiles are blocked in `docs/gfx/targets.md`.
 
 The full roadmap remains in `illumos-gfx-implementation-handoff.md`. Lifetime
 rationale is in `docs/gfx/lifecycle-locking.md`.
@@ -37,6 +39,36 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - Wrong-node queries return `ENOTTY`; unknown ioctls return `ENOTTY`; missing or
   withdrawn nodes fail open/query/create/attach/export with `ENXIO`.
 - The exposed UAPI revision is 4. No stable compatibility is claimed yet.
+
+## Synchronization
+
+- Fences, binary sync objects and timelines are core-owned. Providers report
+  completion to the core; userspace never signals completion fences.
+- `GFX_SYNC_KIND_FENCE` is one-shot with immutable terminal status
+  (`UNSIGNALED`, `SIGNALED`, `ERROR`). `SIGNAL`, `RESET` and `ERROR` ioctls
+  fail `EACCES` on fences.
+- `GFX_SYNC_KIND_BINARY` is mutable: `SIGNAL` sets, `RESET` clears, `ERROR`
+  terminalizes. `GFX_SYNC_KIND_TIMELINE` accepts strictly increasing signal
+  points; point 0 is the initial satisfied state and re-signalling an equal or
+  lower point fails `EINVAL`.
+- `GFX_SYNC_WAIT` takes a bounded array (max 8) of `(handle, point)` entries
+  with `WAIT_ANY` or `WAIT_ALL`, relative timeout in nanoseconds, or
+  `GFX_SYNC_WAIT_INFINITE`. It is interruptible (`EINTR`), returns `ETIME` on
+  timeout and `EIO` when any waited object has error status. Wait-before-signal
+  is supported; `gsw_index` reports the first satisfied entry for `WAIT_ANY`.
+- Synchronization objects use the same per-open handle namespace and export/
+  import path as BOs, under `GFX_EXPORT_TYPE_FENCE` with the fence rights mask.
+  A zero export handle retains the Gate A descriptor-only prototype path.
+- Exported fence descriptors are pollable: `POLLIN` when signaled, `POLLERR`
+  when errored. Event-loop waiters must hold the exported descriptor open.
+- The controlled Gate D test source is `GFX_SYNC_FLAG_TEST_DELAYED`: the core
+  completes a fence after a bounded delay (max 60s). This is synthetic
+  completion only and must not be presented as hardware evidence. The pending
+  timer holds a reference, so the fence is released when the timer fires.
+- Provider withdrawal terminalizes every sync object bound to the withdrawn
+  role with `ERROR`, wakes waiters and pollers, and rejects new mutations on
+  that role with `ENXIO`. Quarantined objects still support query, wait and
+  destroy.
 
 ## Exported objects and BOs
 
@@ -82,3 +114,7 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - Copy fault with rollback: `EFAULT`
 - Incompatible attachment: `ENOTSUP`
 - Withdrawn provider/node operation: `ENXIO`
+- Synchronization wait timeout: `ETIME`
+- Synchronization wait interrupted: `EINTR`
+- Synchronization object terminal error: `EIO`
+- Userspace signal/error of a completion fence: `EACCES`

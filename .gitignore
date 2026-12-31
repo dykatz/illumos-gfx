@@ -34,3 +34,5 @@ pics/
 /usr/src/test/os-tests/tests/gfx/gate_c_withdraw
 /usr/src/test/os-tests/tests/gfx/gate_c_fault
 /usr/src/test/os-tests/tests/gfx/gate_c_baseline
+/usr/src/test/os-tests/tests/gfx/gate_d_sync
+/usr/src/test/os-tests/tests/gfx/gate_d_withdraw

@@ -16,6 +16,16 @@ SYMBOL_VERSION GFX_1.0 {
         gfx_bo_accounting;
         gfx_bo_export;
         gfx_bo_import;
+        gfx_sync_create;
+        gfx_sync_signal;
+        gfx_sync_reset;
+        gfx_sync_error;
+        gfx_sync_query;
+        gfx_sync_wait;
+        gfx_sync_wait_one;
+        gfx_sync_destroy;
+        gfx_sync_export;
+        gfx_sync_import;
     local:
         *;
 };

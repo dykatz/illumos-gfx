@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <sys/gfx/gfx_export.h>
 #include <sys/gfx/gfx_bo.h>
+#include <sys/gfx/gfx_sync.h>
 
 typedef struct gfx_device_info {
 	uint32_t gdi_version;
@@ -42,6 +43,19 @@ extern int gfx_bo_accounting(int, const char *,
     gfx_ioc_bo_accounting_t *);
 extern int gfx_bo_export(int, uint32_t, uint32_t, uint32_t *, int *);
 extern int gfx_bo_import(int, uint32_t, int, uint32_t *, uint32_t *,
+    uint32_t *);
+extern int gfx_sync_create(int, uint32_t, uint32_t, uint32_t, uint64_t,
+    gfx_ioc_sync_create_t *);
+extern int gfx_sync_signal(int, uint32_t, uint64_t);
+extern int gfx_sync_reset(int, uint32_t);
+extern int gfx_sync_error(int, uint32_t);
+extern int gfx_sync_query(int, uint32_t, gfx_ioc_sync_query_t *);
+extern int gfx_sync_wait(int, uint32_t, const gfx_ioc_sync_wait_ent_t *,
+    uint32_t, uint64_t, uint32_t *);
+extern int gfx_sync_wait_one(int, uint32_t, uint64_t, uint64_t);
+extern int gfx_sync_destroy(int, uint32_t);
+extern int gfx_sync_export(int, uint32_t, uint32_t, uint32_t *, int *);
+extern int gfx_sync_import(int, uint32_t, int, uint32_t *, uint32_t *,
     uint32_t *);
 
 #endif /* _LIBGFX_H */

@@ -393,8 +393,18 @@ Implemented and runtime-tested on illumos:
   injection, accounting baselines and synthetic scanout/job references.
 - `libgfx`, `gfxinfo`, build integration and runtime test harness.
 
-Next implementation gate: Gate D — synchronization, jobs and VM transactions.
-Physical/virtual hardware work remains behind Gate F and `docs/gfx/targets.md`.
+Implemented and build/static-validated (`cstyle`, `smatch`), runtime tests
+pending execution:
+
+- Gate D synchronization core: core-owned completion fences, binary sync
+  objects and timelines; wait-any/all, timeout, interruption and error
+  propagation; pollable exported fence descriptors; cross-role export/import;
+  provider-death fence terminalization; controlled test completion source.
+
+Next implementation work: Gate D jobs, accelerator VM bind/unbind transactions
+and optional scheduler helpers, followed by Gate E display ownership and
+first-class scanout. Physical/virtual hardware work remains behind Gate F and
+`docs/gfx/targets.md`.
 
 Before merging any feature, include its contract, negative tests, ownership
 transitions and teardown behavior.

@@ -11,6 +11,7 @@
 #include <sys/gfx/gfx.h>
 #include <sys/gfx/gfx_export.h>
 #include <sys/gfx/gfx_bo.h>
+#include <sys/gfx/gfx_sync.h>
 #include <sys/ioctl.h>
 #include <errno.h>
 #include <string.h>
@@ -267,6 +268,182 @@ gfx_bo_import(int fd, uint32_t rights, int in_fd, uint32_t *object_id,
 	ent.gii_size = sizeof (ent);
 	ent.gii_version = GFX_EXPORT_VERSION;
 	ent.gii_type = GFX_EXPORT_TYPE_BO;
+	ent.gii_rights = rights;
+	ent.gii_fd = in_fd;
+	if (ioctl(fd, GFX_IOC_IMPORT, &ent) != 0)
+		return (-1);
+	*object_id = ent.gii_object_id;
+	*out_rights = ent.gii_rights;
+	*out_handle = ent.gii_handle;
+	return (0);
+}
+
+int
+gfx_sync_create(int fd, uint32_t kind, uint32_t flags, uint32_t rights,
+    uint64_t delay_ns, gfx_ioc_sync_create_t *out)
+{
+	gfx_ioc_sync_create_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gsc_size = sizeof (ent);
+	ent.gsc_version = GFX_SYNC_VERSION;
+	ent.gsc_kind = kind;
+	ent.gsc_flags = flags;
+	ent.gsc_rights = rights;
+	ent.gsc_signal_delay_ns = delay_ns;
+	if (ioctl(fd, GFX_IOC_SYNC_CREATE, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_sync_signal(int fd, uint32_t handle, uint64_t point)
+{
+	gfx_ioc_sync_signal_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gss_size = sizeof (ent);
+	ent.gss_version = GFX_SYNC_VERSION;
+	ent.gss_handle = handle;
+	ent.gss_point = point;
+	return (ioctl(fd, GFX_IOC_SYNC_SIGNAL, &ent));
+}
+
+int
+gfx_sync_reset(int fd, uint32_t handle)
+{
+	gfx_ioc_sync_signal_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gss_size = sizeof (ent);
+	ent.gss_version = GFX_SYNC_VERSION;
+	ent.gss_handle = handle;
+	return (ioctl(fd, GFX_IOC_SYNC_RESET, &ent));
+}
+
+int
+gfx_sync_error(int fd, uint32_t handle)
+{
+	gfx_ioc_sync_signal_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gss_size = sizeof (ent);
+	ent.gss_version = GFX_SYNC_VERSION;
+	ent.gss_handle = handle;
+	return (ioctl(fd, GFX_IOC_SYNC_ERROR, &ent));
+}
+
+int
+gfx_sync_query(int fd, uint32_t handle, gfx_ioc_sync_query_t *out)
+{
+	gfx_ioc_sync_query_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gsq_size = sizeof (ent);
+	ent.gsq_version = GFX_SYNC_VERSION;
+	ent.gsq_handle = handle;
+	if (ioctl(fd, GFX_IOC_SYNC_QUERY, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_sync_wait(int fd, uint32_t flags, const gfx_ioc_sync_wait_ent_t *entries,
+    uint32_t count, uint64_t timeout_ns, uint32_t *out_index)
+{
+	gfx_ioc_sync_wait_t ent;
+
+	if (count == 0 || count > GFX_SYNC_WAIT_MAX ||
+	    (flags != GFX_SYNC_WAIT_ANY && flags != GFX_SYNC_WAIT_ALL)) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gsw_size = sizeof (ent);
+	ent.gsw_version = GFX_SYNC_VERSION;
+	ent.gsw_flags = flags;
+	ent.gsw_count = count;
+	ent.gsw_timeout_ns = timeout_ns;
+	(void) memcpy(ent.gsw_entries, entries,
+	    count * sizeof (gfx_ioc_sync_wait_ent_t));
+	if (ioctl(fd, GFX_IOC_SYNC_WAIT, &ent) != 0)
+		return (-1);
+	if (out_index != NULL)
+		*out_index = ent.gsw_index;
+	return (0);
+}
+
+int
+gfx_sync_wait_one(int fd, uint32_t handle, uint64_t point, uint64_t timeout_ns)
+{
+	gfx_ioc_sync_wait_ent_t entry;
+
+	(void) memset(&entry, 0, sizeof (entry));
+	entry.gswe_handle = handle;
+	entry.gswe_point = point;
+	return (gfx_sync_wait(fd, GFX_SYNC_WAIT_ANY, &entry, 1, timeout_ns,
+	    NULL));
+}
+
+int
+gfx_sync_destroy(int fd, uint32_t handle)
+{
+	gfx_ioc_sync_destroy_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gsd_size = sizeof (ent);
+	ent.gsd_version = GFX_SYNC_VERSION;
+	ent.gsd_handle = handle;
+	return (ioctl(fd, GFX_IOC_SYNC_DESTROY, &ent));
+}
+
+int
+gfx_sync_export(int fd, uint32_t handle, uint32_t rights,
+    uint32_t *object_id, int *out_fd)
+{
+	gfx_ioc_export_t ent;
+
+	if (object_id == NULL || out_fd == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gie_size = sizeof (ent);
+	ent.gie_version = GFX_EXPORT_VERSION;
+	ent.gie_type = GFX_EXPORT_TYPE_FENCE;
+	ent.gie_rights = rights;
+	ent.gie_handle = handle;
+	if (ioctl(fd, GFX_IOC_EXPORT, &ent) != 0)
+		return (-1);
+	*object_id = ent.gie_object_id;
+	*out_fd = ent.gie_fd;
+	return (0);
+}
+
+int
+gfx_sync_import(int fd, uint32_t rights, int in_fd, uint32_t *object_id,
+    uint32_t *out_rights, uint32_t *out_handle)
+{
+	gfx_ioc_import_t ent;
+
+	if (object_id == NULL || out_rights == NULL || out_handle == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gii_size = sizeof (ent);
+	ent.gii_version = GFX_EXPORT_VERSION;
+	ent.gii_type = GFX_EXPORT_TYPE_FENCE;
 	ent.gii_rights = rights;
 	ent.gii_fd = in_fd;
 	if (ioctl(fd, GFX_IOC_IMPORT, &ent) != 0)

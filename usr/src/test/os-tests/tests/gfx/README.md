@@ -26,6 +26,8 @@ make
 ./gate_c_withdraw /dev/gfx/display0 /dev/gfx/render0
 ./gate_c_fault /dev/gfx/display0 /dev/gfx/render0
 ./gate_c_baseline /dev/gfx/display0 /dev/gfx/render0
+./gate_d_sync /dev/gfx/display0 /dev/gfx/render0
+./gate_d_withdraw /dev/gfx/display0 /dev/gfx/render0
 ```
 
 The tests are not installed by the package.
@@ -68,3 +70,22 @@ mapping constraint/failure cases to userspace as `ENXIO`.
 per-domain counters increment correctly, remain charged while each reference is
 alive, return to baseline after all references drop, and allow a subsequent
 full client-limit allocation.
+
+### Gate D synchronization
+
+`gate_d_sync` covers core-owned completion fences, binary sync objects and
+timelines: unforgeable completion fences (`EACCES` on userspace signal, error
+and reset), delayed and out-of-order completion, wait-any index reporting,
+wait-all, non-blocking probes (`ETIME`), timeouts, interruption (`EINTR`),
+wait-before-signal, error propagation (`EIO`), timeline monotonicity, rights
+enforcement, malformed requests, canonical identity across nodes, `poll(2)` on
+exported fence descriptors, and both cross-role flows
+(render-completion-to-display-wait and display-release-to-accelerator-wait).
+Delayed completion uses the Gate D controlled test source
+(`GFX_SYNC_FLAG_TEST_DELAYED`), not hardware execution.
+
+`gate_d_withdraw` covers provider-death fence terminalization: withdrawing the
+synthetic provider errors fences bound to that role, a blocked waiter returns
+`EIO`, a poll waiter sees `POLLERR`, the quarantined fence reports `ERROR`
+status, new mutations on the withdrawn role fail `ENXIO`, and the provider
+module reloads while the quarantined fence is still live.
