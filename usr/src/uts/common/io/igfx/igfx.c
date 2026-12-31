@@ -123,6 +123,7 @@ struct igfx_state {
 	uint32_t	is_connector_count;
 	uint32_t	is_head_count;
 	uint32_t	is_plane_count;
+	int		is_selected_connector;
 	gfx_memory_domain_t is_memory_domain;
 	boolean_t	is_provider_registered;
 	boolean_t	is_display_registered;
@@ -2534,12 +2535,38 @@ igfx_display_reset(void *priv)
 }
 
 static int
+igfx_display_ddi_index(uint8_t port)
+{
+	switch (port) {
+	case 0:
+	case 10:
+		return (0);
+	case 1:
+	case 7:
+		return (1);
+	case 2:
+	case 8:
+		return (2);
+	case 3:
+	case 9:
+		return (3);
+	case 11:
+		return (4);
+	case 12:
+		return (5);
+	default:
+		return (-1);
+	}
+}
+
+static int
 igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 {
 	uint32_t i;
 	uint32_t count = 0;
 	uint32_t skipped = 0;
 
+	st->is_selected_connector = -1;
 	(void) memset(st->is_connectors, 0, sizeof (st->is_connectors));
 	(void) memset(st->is_heads, 0, sizeof (st->is_heads));
 	(void) memset(st->is_planes, 0, sizeof (st->is_planes));
@@ -2551,7 +2578,10 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		gfx_display_head_desc_t *head;
 		gfx_display_plane_desc_t *plane;
 		uint8_t edid[IGFX_EDID_BLOCK_SIZE];
+		uint32_t ddi_buf;
+		uint32_t ddi_tp;
 		uint32_t type;
+		int ddi;
 		int edid_rc;
 
 		if (child->ivc_handle == 0 && child->ivc_device_type == 0)
@@ -2588,6 +2618,29 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 			    child->ivc_ddc_pin,
 			    edid_rc == 0 ? "invalid" :
 			    igfx_gmbus_reason(edid_rc));
+		}
+		ddi = igfx_display_ddi_index(child->ivc_dvo_port);
+		if (ddi >= 0) {
+			ddi_buf = igfx_mmio_read32(st,
+			    IGFX_DDI_BUF_CTL(ddi));
+			ddi_tp = igfx_mmio_read32(st,
+			    IGFX_DP_TP_CTL(ddi));
+			cmn_err(CE_NOTE,
+			    "igfx: connector %s ddi=%c buf=0x%x tp=0x%x",
+			    conn->gdcd_name, 'A' + ddi, ddi_buf, ddi_tp);
+			if (conn->gdcd_status ==
+			    GFX_DISPLAY_CONNECTOR_CONNECTED &&
+			    st->is_selected_connector < 0) {
+				st->is_selected_connector = (int)count;
+				cmn_err(CE_NOTE,
+				    "igfx: selected display connector %s "
+				    "ddi=%c trans_a=0x%x trans_b=0x%x",
+				    conn->gdcd_name, 'A' + ddi,
+				    igfx_mmio_read32(st,
+				    IGFX_TRANS_DDI_FUNC_CTL_A),
+				    igfx_mmio_read32(st,
+				    IGFX_TRANS_DDI_FUNC_CTL_B));
+			}
 		}
 		head = &st->is_heads[count];
 		head->gdhd_id = count;

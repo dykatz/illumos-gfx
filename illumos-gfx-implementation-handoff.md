@@ -403,10 +403,12 @@ EDID on HDMIB (DPA timeout, DPC NAK, DPD timeout), but the first accelerator
 job failed to observe its BCS user interrupt. Masking GMBUS alone did not fix
 it; masking/clearing display/PCH interrupt status/mask registers around
 restricted GT interrupt setup fixed the regression and was hardware-validated
-with HDMIB `edid=present` and all accelerator jobs completing. This is not yet
-a full core accelerator-role `I01` result or display `I02`/`C10` evidence;
-full GPUVM isolation/security, full fault containment, DDI/HDMI
-modesetting/scanout and console recovery remain.
+with HDMIB `edid=present` and all accelerator jobs completing. A read-only
+DDI/HDMI path probe now logs the selected connector's DDI buffer/transport and
+transcoder state pending hardware validation. This is not yet a full core
+accelerator-role `I01` result or display `I02`/`C10` evidence; full GPUVM
+isolation/security, full fault containment, DDI/HDMI modesetting/scanout and
+console recovery remain.
 NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
 selection. The full Gate F pass criteria below still apply.
 
@@ -523,7 +525,8 @@ EDID found on the exposed connectors; after correcting the GMBUS window to
 PCH offsets, HDMIB reported a valid EDID but exposed a BCS user-interrupt
 regression from GMBUS interrupt masking; masking/clearing display/PCH
 interrupt status/mask registers around restricted GT interrupt setup fixed it
-and was hardware-validated. Full GPUVM isolation/security and full
+and was hardware-validated. A read-only DDI/HDMI path probe is implemented
+pending hardware validation. Full GPUVM isolation/security and full
 fault-containment work remain, and display bring-up remains pending DDI/HDMI
 modesetting/scanout programming and console recovery.
 `./run-tests.sh --igfx` encodes the approved

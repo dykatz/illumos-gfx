@@ -53,8 +53,11 @@ GMBUS interrupts alone was insufficient; masking and clearing display/PCH
 interrupt status/mask registers (`DEIMR/DEIIR/DEIER` and
 `SDEIMR/SDEIIR/SDEIER`) around restricted GT interrupt setup and clearing the
 GMBUS PCH status bit fixed the regression. A final hardware run passed with
-HDMIB EDID present and all accelerator jobs completing; the host was left
-unbound with `igfx` unloaded and SLiM disabled.
+HDMIB EDID present and all accelerator jobs completing. A read-only
+DDI/HDMI path probe was then added to map the selected connector to its DDI
+port and log `DDI_BUF_CTL`, `DP_TP_CTL` and transcoder DDI control state; it
+awaits hardware validation. The host was left unbound with `igfx` unloaded
+and SLiM disabled.
 
 ## Scope and target
 
@@ -655,7 +658,12 @@ shared MSI path; the restricted interrupt setup now masks and clears
 status bit after EDID transactions. A final approved run then exited `0`:
 HDMIB again reported `edid=present`, `gate_f_igfx_display` reported
 `ok connectors=4`, and accelerator jobs `166`/`167`/`169`/`176`/`180` all
-completed with `worker rc=0`. This remains restricted
+completed with `worker rc=0`. A read-only DDI/HDMI path probe was then added:
+for each VBT connector it logs the mapped DDI port's `DDI_BUF_CTL` and
+`DP_TP_CTL` values, and for the first EDID-connected connector (expected
+HDMIB / DDI B) it logs the transcoder DDI function control state and selects
+that connector for the future display path. The probe performs no register
+writes and awaits hardware validation. This remains restricted
 display-topology/provider lifecycle evidence only: no display register was
 programmed for modesetting, no scanout/modeset or commit success was
 exercised, and it is not `I02`/`C10` evidence.
@@ -694,8 +702,10 @@ exercised, and it is not `I02`/`C10` evidence.
   interrupt masking; masking/clearing display/PCH interrupt status/mask
   registers around restricted GT interrupt setup fixed it and was
   hardware-validated with all accelerator jobs completing. HDMIB is the
-  connected HDMI candidate; real display modesetting remains BLOCKED until
-  the DDI/HDMI output path and console recovery are implemented.
+  connected HDMI candidate; a read-only DDI/HDMI path probe now logs the
+  mapped DDI buffer/transport and transcoder state and awaits hardware
+  validation. Real display modesetting remains BLOCKED until DDI/HDMI output
+  programming and console recovery are implemented.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.

@@ -216,4 +216,17 @@
 #define	IGFX_SDE_GMBUS_CPT		(1U << 17)
 #define	IGFX_SDE_GMBUS			(1U << 24)
 
+/*
+ * DDI/HDMI path registers used for read-only connected-output path probing.
+ * DDI ports A..F use a 0x100 stride starting at 0x64000; the transcoder DDI
+ * function control registers are at 0x60400/0x61400 for transcoders A/B.
+ */
+#define	IGFX_DDI_BUF_CTL(port)		(0x64000U + ((uint32_t)(port) * 0x100U))
+#define	IGFX_DDI_BUF_CTL_ENABLE		(1U << 31)
+#define	IGFX_DDI_BUF_IS_IDLE		(1U << 7)
+#define	IGFX_DP_TP_CTL(port)		(0x64040U + ((uint32_t)(port) * 0x100U))
+#define	IGFX_DP_TP_CTL_ENABLE		(1U << 31)
+#define	IGFX_TRANS_DDI_FUNC_CTL_A	0x60400U
+#define	IGFX_TRANS_DDI_FUNC_CTL_B	0x61400U
+
 #endif /* _IGFX_REG_H */
