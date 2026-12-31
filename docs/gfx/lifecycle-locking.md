@@ -33,8 +33,10 @@ Exported BO, fence and lease FDs are private gfx core file descriptions
 representing canonical core-owned objects plus validated rights. They follow the
 native vnode/file lifetime contract: `vop_close` does not destroy the object,
 and `vop_inactive` drops the FD's object reference and frees the vnode when the
-vnode reference count reaches zero. `falloc`, `setf` and `unfalloc` are used
-according to their standard descriptor-installation contract. `dup(2)`,
+vnode reference count reaches zero. `falloc` returns the file with `f_tlock`
+held; `setf` transfers it into the descriptor table and the caller releases
+`f_tlock`. Rollback closes and clears that descriptor with
+`closeandsetf(fd, NULL)`; `unfalloc` must not be called after `setf`. `dup(2)`,
 `fork(2)` and descriptor passing share the same underlying vnode/object
 reference, while a fresh import creates a new client reference to the same
 object. Export must atomically return a close-on-exec FD and roll back cleanly

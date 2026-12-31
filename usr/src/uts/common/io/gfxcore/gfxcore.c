@@ -1565,7 +1565,7 @@ gfx_export_vop_inactive(vnode_t *vp, cred_t *credp, caller_context_t *ct)
 
 static int
 gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
-    uint32_t rights, gfx_bo_t *bo, gfx_ioc_export_t *out, file_t **fpp)
+    uint32_t rights, gfx_bo_t *bo, gfx_ioc_export_t *out)
 {
 	gfx_export_obj_t *obj;
 	vnode_t *vp;
@@ -1631,17 +1631,16 @@ gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
 		return (error);
 	}
 	setf(fd, fp);
-	unfalloc(fp);
+	mutex_exit(&fp->f_tlock);
 
 	error = f_setfd_error(fd, FD_CLOEXEC);
 	if (error != 0) {
-		(void) closef(fp);
+		(void) closeandsetf(fd, NULL);
 		return (error);
 	}
 
 	out->gie_fd = fd;
 	out->gie_object_id = obj->geo_id;
-	*fpp = fp;
 	return (0);
 }
 
@@ -1896,7 +1895,6 @@ gfx_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 	gfx_open_t *op;
 	gfx_bo_handle_t *gbh;
 	gfx_bo_t *bo = NULL;
-	file_t *fp = NULL;
 	int error;
 
 	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
@@ -1934,7 +1932,7 @@ gfx_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 		return (error);
 
 	error = gfx_export_create_fd(provider, ent.gie_type, ent.gie_rights,
-	    bo, &ent, &fp);
+	    bo, &ent);
 	if (bo != NULL) {
 		mutex_enter(&gfx_lock);
 		gfx_bo_release_locked(bo);
@@ -1946,7 +1944,7 @@ gfx_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 	ent.gie_size = sizeof (ent);
 	ent.gie_version = GFX_EXPORT_VERSION;
 	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0) {
-		(void) closef(fp);
+		(void) closeandsetf(ent.gie_fd, NULL);
 		return (EFAULT);
 	}
 	return (0);
@@ -1963,7 +1961,7 @@ gfx_ioc_import_common(dev_t dev, intptr_t arg, int mode)
 		return (EFAULT);
 	if (ent.gii_size != sizeof (ent) ||
 	    ent.gii_version != GFX_EXPORT_VERSION ||
-	    (ent.gii_type != 0 &&
+	    (ent.gii_type != 0 && ent.gii_rights != 0 &&
 	    !gfx_export_type_rights_valid(ent.gii_type, ent.gii_rights)))
 		return (EINVAL);
 

@@ -37,14 +37,16 @@ trap cleanup EXIT INT TERM
 
 load_modules()
 {
-	if [ -e /dev/gfx/display0 ] || [ -e /dev/gfx/render0 ]; then
-		return 0
-	fi
-
 	if [ "$(id -u)" -eq 0 ]; then
 		PRIV=
 	elif [ -x /usr/bin/pfexec ] && /usr/bin/pfexec true >/dev/null 2>&1; then
 		PRIV=/usr/bin/pfexec
+	elif [ -e /dev/gfx/display0 ] || [ -e /dev/gfx/render0 ]; then
+		#
+		# Without privilege we cannot reload the modules. If nodes already
+		# exist, assume the caller loaded a matching module build.
+		#
+		return 0
 	else
 		print -u2 "Root or pfexec authority is required to load the gfx modules."
 		return 1

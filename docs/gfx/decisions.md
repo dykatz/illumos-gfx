@@ -68,7 +68,11 @@ Status: experimental; Gate C code is implemented, runtime proof pending.
   handles per-close state only and does not destroy the exported object. Final
   FD teardown drops the FD's object reference from `vop_inactive` when the
   vnode reference count reaches zero. Descriptor installation follows the
-  standard `falloc`/`setf`/`unfalloc` contract. Core object references for
+  `falloc` creates the file reference with `f_tlock` held, `setf` transfers it
+  to the descriptor table and the caller then releases `f_tlock`, and
+  descriptor rollback uses `closeandsetf(fd, NULL)`. Calling `unfalloc` after
+  `setf` would free the live file while the descriptor table still references
+  it. Core object references for
   mappings, attachments, scanout, jobs and leases remain separate from the
   FD/vnode reference.
 - BO identity is canonical: repeated export/import references the same core BO

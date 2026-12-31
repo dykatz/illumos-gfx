@@ -347,6 +347,7 @@ main(int argc, char *argv[])
 	int noimport_fd = -1;
 	int local_fd = -1;
 	int accel_fd = -1;
+	int limit_node = -1;
 	pid_t pid;
 	size_t i;
 	int rc = EXIT_FAILURE;
@@ -529,22 +530,28 @@ main(int argc, char *argv[])
 		goto out;
 	}
 
-	if (gfx_bo_create(display, GFX_BO_CLIENT_MAX_BYTES, "vgfx-core0",
-	    GFX_EXPORT_BO_RIGHTS, &limit) != 0) {
+	limit_node = open_node(display_path);
+	if (limit_node < 0 ||
+	    gfx_bo_create(limit_node, GFX_BO_CLIENT_MAX_BYTES,
+	    "vgfx-core0", GFX_EXPORT_BO_RIGHTS, &limit) != 0) {
 		(void) fprintf(stderr, "allocation-limit setup: %s\n",
 		    strerror(errno));
 		goto out;
 	}
 	{
 		gfx_ioc_bo_create_t extra;
-		if (gfx_bo_create(display, (uint64_t)page_size, "vgfx-core0",
-		    GFX_EXPORT_BO_RIGHTS, &extra) == 0 || errno != ENOSPC) {
+		if (gfx_bo_create(limit_node, (uint64_t)page_size,
+		    "vgfx-core0", GFX_EXPORT_BO_RIGHTS, &extra) == 0 ||
+		    errno != ENOSPC) {
 			(void) fprintf(stderr, "client allocation limit not "
 			    "enforced\n");
 			goto out;
 		}
 	}
-	(void) gfx_bo_destroy(display, limit.gbc_handle);
+	(void) gfx_bo_destroy(limit_node, limit.gbc_handle);
+	limit.gbc_handle = 0;
+	(void) close(limit_node);
+	limit_node = -1;
 
 	(void) printf("gate-c-bo: ok object=%u\n", bo.gbc_object_id);
 	rc = EXIT_SUCCESS;
@@ -574,6 +581,10 @@ out:
 		(void) munmap(import_map, (size_t)page_size);
 	if (map != MAP_FAILED)
 		(void) munmap(map, (size_t)page_size * 2);
+	if (limit.gbc_handle != 0 && limit_node >= 0)
+		(void) gfx_bo_destroy(limit_node, limit.gbc_handle);
+	if (limit_node >= 0)
+		(void) close(limit_node);
 	if (accel_fd >= 0)
 		(void) close(accel_fd);
 	if (local_fd >= 0)

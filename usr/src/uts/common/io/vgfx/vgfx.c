@@ -120,7 +120,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_display_memory.gmd_name = st->vs_display_mem_name;
 	st->vs_display_memory.gmd_import_capabilities =
 	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_DISPLAY_LOCAL;
-	st->vs_display_memory.gmd_max_bytes = GFX_BO_CLIENT_MAX_BYTES;
+	st->vs_display_memory.gmd_max_bytes = GFX_BO_MAX_BYTES;
 
 	st->vs_accel_memory.gmd_size = sizeof (gfx_memory_domain_t);
 	st->vs_accel_memory.gmd_version = GFX_MEMORY_DOMAIN_VERSION;
@@ -130,7 +130,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_accel_memory.gmd_name = st->vs_accel_mem_name;
 	st->vs_accel_memory.gmd_import_capabilities =
 	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_DEVICE_LOCAL;
-	st->vs_accel_memory.gmd_max_bytes = GFX_BO_CLIENT_MAX_BYTES;
+	st->vs_accel_memory.gmd_max_bytes = GFX_BO_MAX_BYTES;
 
 	st->vs_core_memory.gmd_size = sizeof (gfx_memory_domain_t);
 	st->vs_core_memory.gmd_version = GFX_MEMORY_DOMAIN_VERSION;
@@ -140,7 +140,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_core_memory.gmd_name = st->vs_core_mem_name;
 	st->vs_core_memory.gmd_import_capabilities = GFX_MEMORY_CAP_SYSTEM |
 	    GFX_MEMORY_CAP_DISPLAY_LOCAL | GFX_MEMORY_CAP_DEVICE_LOCAL;
-	st->vs_core_memory.gmd_max_bytes = GFX_BO_CLIENT_MAX_BYTES;
+	st->vs_core_memory.gmd_max_bytes = GFX_BO_MAX_BYTES;
 }
 
 static void
