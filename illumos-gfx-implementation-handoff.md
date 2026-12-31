@@ -324,6 +324,16 @@ Begin restricted Intel and NVIDIA execution experiments as soon as their needed 
 
 ### Gate E — Display and split-provider contract proof
 
+Partial prototype status: display topology snapshots, exclusive ownership with
+explicit revocation/handoff and owner-close release, atomic plane commits with
+provider-certified completion, input fences, completion and scanout-release
+fences, explicit disable/power/reset, bounded framed event queues with poll and
+overflow recovery, and renderer-to-display and display-to-accelerator fence
+flows are implemented and statically validated (`gate_e_display` runtime
+validation pending). Split-provider module topology, independent provider
+withdrawal tests and split-topology stress coverage remain to be implemented
+before this gate can pass.
+
 Deliver atomic display transactions, ownership, event queueing, input/output synchronization and explicit scanout release. Exercise the split in both topologies: (1) a combined driver registering display and accelerator roles against a shared private device context, and (2) separate display and accelerator providers/modules. Neither role may reach into the other's private structures or use LDI node calls for cross-role coordination.
 
 Pass cross-provider sharing through the public core contracts, both attach orders, software rendering with no accelerator, headless accelerator with no display, mismatched DMA/IOMMU/memory-domain constraints, layout rejection, commit races, overflow recovery, independent shutdown/reset/power, display scanout surviving accelerator withdrawal/reset, and renderer storage surviving display disable/withdrawal. Both allocation directions and display-owned/accelerator-owned/core memory domains are exercised for supported combinations.
@@ -423,8 +433,8 @@ Implemented and runtime-tested on illumos:
   `gate_d_race`).
 - `libgfx`, `gfxinfo`, build integration and runtime test harness.
 
-Next implementation work: Gate E display ownership, atomic transactions and
-first-class scanout. Physical/virtual hardware work remains behind Gate F and
+Next implementation work: Gate E split-provider module topology, independent
+role withdrawal/power tests and split-topology stress coverage. Physical/virtual hardware work remains behind Gate F and
 `docs/gfx/targets.md`.
 
 Before merging any feature, include its contract, negative tests, ownership

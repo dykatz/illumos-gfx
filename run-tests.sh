@@ -210,3 +210,4 @@ fi
 "$TESTDIR/gate_d_job" "$@"
 "$TESTDIR/gate_d_sched" "$@"
 "$TESTDIR/gate_d_race" "$@"
+"$TESTDIR/gate_e_display" "$@"

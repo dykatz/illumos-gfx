@@ -20,6 +20,7 @@ file path=usr/include/libgfx.h
 file path=usr/include/sys/gfx/gfx.h
 file path=usr/include/sys/gfx/gfx_accel_provider.h
 file path=usr/include/sys/gfx/gfx_bo.h
+file path=usr/include/sys/gfx/gfx_display.h
 file path=usr/include/sys/gfx/gfx_display_provider.h
 file path=usr/include/sys/gfx/gfx_export.h
 file path=usr/include/sys/gfx/gfx_memory_provider.h

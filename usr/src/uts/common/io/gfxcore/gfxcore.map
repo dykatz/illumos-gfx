@@ -10,6 +10,7 @@ SYMBOL_SCOPE {
 		gfx_accel_provider_register;
 		gfx_accel_provider_unregister;
 		gfx_accel_job_complete;
+		gfx_display_commit_complete;
 		gfx_memory_domain_register;
 		gfx_memory_domain_unregister;
 		gfx_core_open;

@@ -11,21 +11,86 @@
 #define	_SYS_GFX_GFX_DISPLAY_PROVIDER_H
 
 #include <sys/gfx/gfx_provider.h>
+#include <sys/gfx/gfx_display.h>
+#include <sys/gfx/gfx_memory_provider.h>
 
-#define	GFX_DISPLAY_PROVIDER_VERSION	1
+#define	GFX_DISPLAY_PROVIDER_VERSION	2
+#define	GFX_DISPLAY_OPS_VERSION		1
 
-typedef struct gfx_display_provider {
+#define	GFX_DISPLAY_COMPLETE_OK		0U
+#define	GFX_DISPLAY_COMPLETE_ERROR	1U
+
+/*
+ * Validated plane state handed to display provider callbacks.  It contains
+ * core object identity and layout only; providers never receive user handles
+ * or pointers to other providers' private structures.
+ */
+typedef struct gfx_display_state_plane {
+	uint32_t gdsp_plane_id;
+	uint32_t gdsp_head_id;
+	uint32_t gdsp_format;
+	uint32_t gdsp_flags;
+	uint32_t gdsp_bo_id;
+	uint32_t gdsp_width;
+	uint32_t gdsp_height;
+	uint32_t gdsp_reserved0;
+	uint64_t gdsp_stride;
+	uint64_t gdsp_offset;
+	uint64_t gdsp_bo_size;
+	char gdsp_domain[GFX_MEMORY_DOMAIN_NAME_MAX];
+} gfx_display_state_plane_t;
+
+typedef struct gfx_display_state {
+	uint32_t gds_plane_count;
+	uint32_t gds_reserved0;
+	gfx_display_state_plane_t gds_planes[GFX_DISPLAY_MAX_PLANES];
+} gfx_display_state_t;
+
+typedef struct gfx_display_ops gfx_display_ops_t;
+typedef struct gfx_display_provider gfx_display_provider_t;
+
+/*
+ * Display provider callbacks are invoked with the core lock held.  They must
+ * not sleep, allocate blocking memory or call any gfx core entry point.
+ * Commit completion is reported asynchronously through
+ * gfx_display_commit_complete(), which is safe from thread or high-level
+ * interrupt context; late, duplicate or post-reset completions are ignored.
+ */
+struct gfx_display_ops {
+	uint32_t gdo_size;
+	uint32_t gdo_version;
+	int (*gdo_validate)(void *priv, const gfx_display_state_t *state);
+	int (*gdo_commit)(void *priv, uint64_t commit_id,
+	    const gfx_display_state_t *state, uint32_t flags,
+	    uint64_t delay_ns);
+	void (*gdo_cancel)(void *priv, uint64_t commit_id);
+	int (*gdo_disable_scanout)(void *priv);
+	int (*gdo_set_power)(void *priv, uint32_t on);
+	int (*gdo_reset)(void *priv);
+};
+
+struct gfx_display_provider {
 	uint32_t gdp_size;
 	uint32_t gdp_version;
 	const char *gdp_name;
 	uint32_t gdp_capabilities;
-} gfx_display_provider_t;
+	const gfx_display_connector_desc_t *gdp_connectors;
+	uint32_t gdp_connector_count;
+	const gfx_display_head_desc_t *gdp_heads;
+	uint32_t gdp_head_count;
+	const gfx_display_plane_desc_t *gdp_planes;
+	uint32_t gdp_plane_count;
+	const gfx_display_ops_t *gdp_ops;
+	void *gdp_priv;
+};
 
 #ifdef _KERNEL
 extern int gfx_display_provider_register(
     const gfx_display_provider_t *);
 extern int gfx_display_provider_unregister(
     const gfx_display_provider_t *);
+extern int gfx_display_commit_complete(const gfx_display_provider_t *,
+    uint64_t, uint32_t);
 #endif
 
 #endif /* _SYS_GFX_GFX_DISPLAY_PROVIDER_H */

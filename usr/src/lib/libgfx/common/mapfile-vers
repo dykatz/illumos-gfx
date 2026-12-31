@@ -39,6 +39,17 @@ SYMBOL_VERSION GFX_1.0 {
         gfx_queue_create;
         gfx_queue_query;
         gfx_queue_destroy;
+        gfx_display_topology;
+        gfx_display_owner_acquire;
+        gfx_display_owner_release;
+        gfx_display_owner_query;
+        gfx_display_commit;
+        gfx_display_commit_query;
+        gfx_display_commit_destroy;
+        gfx_display_set_power;
+        gfx_display_reset;
+        gfx_display_disable;
+        gfx_display_event_read;
     local:
         *;
 };

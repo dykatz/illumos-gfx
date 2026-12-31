@@ -6,8 +6,11 @@ Gate A, Gate C and Gate D (synchronization, accelerator jobs, VM bind/unbind
 transactions, role-scoped reset, scheduler helpers and provider-certified
 completion) are implemented and runtime-tested on illumos (`gate_d_sync`,
 `gate_d_withdraw`, `gate_d_vm`, `gate_d_job`, `gate_d_sched`, `gate_d_race`).
-Gate E objects (display ownership and first-class scanout) remain future work.
-Physical hardware profiles are blocked in `docs/gfx/targets.md`.
+Gate E display ownership, topology, atomic commits, scanout release and
+bounded display events are implemented and statically validated; runtime
+validation of `gate_e_display` is pending. Split-provider module topology and
+Gate E split-topology stress tests remain future work. Physical hardware
+profiles are blocked in `docs/gfx/targets.md`.
 
 The full roadmap remains in `illumos-gfx-implementation-handoff.md`. Lifetime
 rationale is in `docs/gfx/lifecycle-locking.md`.
@@ -157,6 +160,60 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   Queues are quarantined on provider withdrawal (query/destroy allowed, new
   submission fails `ENXIO`).
 
+## Display ownership, commits and events (Gate E)
+
+- Display providers register topology descriptors (connectors, heads, planes)
+  and display callbacks (`gfx_display_ops_t`, provider KPI version 2).
+  Descriptors are validated and copied at registration; the topology snapshot
+  ioctl returns them with a membership generation that changes on display
+  provider registration/withdrawal. Display nodes reject accelerator-only
+  ioctls and render nodes reject display-only ioctls with `ENOTTY`.
+- Display ownership is exclusive per display provider and tied to the open
+  file description. Acquiring while another open owns fails `EBUSY` unless
+  `GFX_DISPLAY_OWNER_FLAG_REVOKE` is set, which performs an explicit
+  revocation/handoff. Ownership changes increment the ownership generation,
+  emit `OWNER_CHANGED` events and release active scanout (cancelling pending
+  commits). Closing the owner open releases ownership automatically.
+- Commits are atomic transactions over one or more plane states. Core
+  validates handles, rights, topology ids, single-bit formats, dimensions,
+  stride alignment, overflow-safe buffer bounds and memory-domain/IOMMU
+  compatibility before invoking provider validation. Malformed fields or
+  mismatched plane/head pairs return `EINVAL`; unknown plane/head ids return
+  `ENOENT`; invalid handles return `EBADF`; missing READ rights or non-owner
+  submission return `EACCES`; unsupported formats or incompatible domains
+  return `ENOTSUP`; geometry/size constraints return `ENOSPC`.
+- `GFX_DISPLAY_COMMIT_FLAG_VALIDATE` validates without creating objects or
+  changing scanout. `BLOCKING` waits for input dependencies before acceptance
+  and returns `ETIME`/`EINTR`/`EIO` without creating a commit on failure.
+  Nonblocking commits return `PENDING` (dependencies) or `ACTIVE` (provider
+  programming) with core completion and scanout-release fence handles.
+- Each commit holds explicit BO, dependency sync, provider and fence
+  references. Provider callbacks are invoked under the core lock and must not
+  sleep or call core entry points; completion is reported through
+  `gfx_display_commit_complete()`, which is safe from thread or high-level
+  interrupt context and ignores late, duplicate or post-reset completions.
+- On successful completion the committed plane state becomes active scanout:
+  the new BO is pinned and the previous scanout's release fence is signaled.
+  The release fence of the committed buffer remains unsignaled until that
+  buffer is superseded, explicitly disabled, reset or withdrawn. A failed
+  commit after provider programming begins errors both its completion and
+  release fences and leaves previous scanout intact.
+- `GFX_IOC_DISPLAY_DISABLE` explicitly stops scanout and releases its BO after
+  signalling the release fence. `GFX_IOC_DISPLAY_SET_POWER` off stops scanout,
+  cancels pending/active commits and rejects new commits with `EIO` until
+  powered on. `GFX_IOC_DISPLAY_RESET` with `TEST_FAIL` returns `EIO` without
+  changing commits or scanout; successful reset terminalizes commits and
+  releases scanout. Controlled `TEST_DELAYED`/`TEST_FAIL`/`TEST_STUCK` commit
+  flags are synthetic and not hardware evidence.
+- Display events use framed records with size, version, type, per-open
+  monotonic sequence and `gethrtime` timestamps. Queues are bounded per open
+  (`GFX_DISPLAY_EVENT_QUEUE_MAX`); overflow drops new events, increments the
+  dropped counter and leaves sequence gaps for recovery. Reads are
+  nonblocking and drain up to 16 records; the display node is pollable with
+  `POLLIN` for queued events and `POLLERR` after provider withdrawal. Provider
+  withdrawal terminalizes commits, releases scanout, clears ownership and
+  posts `OWNER_CHANGED`/`DISPLAY_LOST` events.
+
 ## Exported objects and BOs
 
 - Exportable prototype types are BOs plus descriptor-only fence/lease
@@ -211,3 +268,8 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - Simulated failed accelerator reset: `EIO`
 - Unknown accelerator engine: `ENOENT`
 - Queue depth or queue admission limit: `ENOSPC`
+- Display ownership held by another open: `EBUSY`
+- Display operation without ownership: `EACCES`
+- Display commit while powered off: `EIO`
+- Display layout/format unsupported or incompatible memory domain: `ENOTSUP`
+- Display geometry/stride/buffer bound exceeded: `ENOSPC`

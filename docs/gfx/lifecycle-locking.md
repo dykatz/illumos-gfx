@@ -165,6 +165,40 @@ entering the core KPI, so there is no reverse lock order. Provider detach
 unregisters the role (which cancels bound jobs), drains any in-flight
 completion callbacks, and only then frees provider state.
 
+## Display ownership, commits and events (Gate E)
+
+Display provider descriptors and topology are copied at registration. A
+provider record also carries display ownership (an open reference held while
+an open owns the display), the ownership generation, power state, active
+scanout entries and display callback table. Display commits are core objects
+with an active execution reference plus one reference per handle, and hold
+explicit references to every committed BO, every input sync object, their
+provider, and their completion and release fences. Terminalization drops the
+execution reference and BO/dependency references; the commit is freed when
+its last handle and temporary progress reference drop.
+
+Active scanout entries hold their own BO reference and release-fence
+reference, independent of the commit handle. Superseding a plane, disabling
+scanout, reset, ownership loss or provider withdrawal signals the release
+fence and drops the scanout BO reference. Failed reset or failed disable
+callback leaves scanout and commits pinned instead of pretending quiescence.
+Provider withdrawal is required to quiesce display scanout before unregistering
+so core can release scanout safely; renderer storage remains alive through its
+own handles, exports or jobs.
+
+Display provider callbacks (`gdo_validate`, `gdo_commit`, `gdo_cancel`,
+`gdo_disable_scanout`, `gdo_set_power`, `gdo_reset`) run under `gfx_lock` and
+must not sleep or call core entry points. `gfx_display_commit_complete()` takes
+`gfx_lock` and safely ignores completions for withdrawn providers, reset
+commits or already-terminal commits. Provider completion bookkeeping uses its
+own lock after `gfx_lock`, and provider detach drains in-flight display and job
+completion callbacks before freeing state.
+
+Display event queues are fixed per-open ring buffers, so event posting under
+`gfx_lock` cannot allocate or sleep. Overflow drops new records, increments
+the open's dropped counter and preserves sequence gaps. Poll waiters register
+on the per-open pollhead; event posting and provider withdrawal wake them.
+
 ## Memory domains
 
 Domains are registry entries with owner, name, capability set, import mask,

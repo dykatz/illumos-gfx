@@ -669,3 +669,175 @@ gfx_queue_destroy(int fd, uint32_t handle)
 	ent.gqd_handle = handle;
 	return (ioctl(fd, GFX_IOC_QUEUE_DESTROY, &ent));
 }
+
+int
+gfx_display_topology(int fd, gfx_ioc_display_topology_t *out)
+{
+	gfx_ioc_display_topology_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdt_size = sizeof (ent);
+	ent.gdt_version = GFX_DISPLAY_VERSION;
+	if (ioctl(fd, GFX_IOC_DISPLAY_TOPOLOGY, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_display_owner_acquire(int fd, uint32_t flags,
+    gfx_ioc_display_owner_t *out)
+{
+	gfx_ioc_display_owner_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdo_size = sizeof (ent);
+	ent.gdo_version = GFX_DISPLAY_OWNER_VERSION;
+	ent.gdo_flags = flags;
+	if (ioctl(fd, GFX_IOC_DISPLAY_OWNER_ACQUIRE, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_display_owner_release(int fd, gfx_ioc_display_owner_t *out)
+{
+	gfx_ioc_display_owner_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdo_size = sizeof (ent);
+	ent.gdo_version = GFX_DISPLAY_OWNER_VERSION;
+	if (ioctl(fd, GFX_IOC_DISPLAY_OWNER_RELEASE, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_display_owner_query(int fd, gfx_ioc_display_owner_t *out)
+{
+	gfx_ioc_display_owner_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdo_size = sizeof (ent);
+	ent.gdo_version = GFX_DISPLAY_OWNER_VERSION;
+	if (ioctl(fd, GFX_IOC_DISPLAY_OWNER_QUERY, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_display_commit(int fd, gfx_ioc_display_commit_t *ent)
+{
+	if (ent == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	ent->gdc_size = sizeof (*ent);
+	ent->gdc_version = GFX_DISPLAY_COMMIT_VERSION;
+	return (ioctl(fd, GFX_IOC_DISPLAY_COMMIT, ent));
+}
+
+int
+gfx_display_commit_query(int fd, uint32_t handle,
+    gfx_ioc_display_commit_query_t *out)
+{
+	gfx_ioc_display_commit_query_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdcq_size = sizeof (ent);
+	ent.gdcq_version = GFX_DISPLAY_COMMIT_VERSION;
+	ent.gdcq_handle = handle;
+	if (ioctl(fd, GFX_IOC_DISPLAY_COMMIT_QUERY, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_display_commit_destroy(int fd, uint32_t handle)
+{
+	gfx_ioc_display_commit_destroy_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gcd_size = sizeof (ent);
+	ent.gcd_version = GFX_DISPLAY_COMMIT_VERSION;
+	ent.gcd_handle = handle;
+	return (ioctl(fd, GFX_IOC_DISPLAY_COMMIT_DESTROY, &ent));
+}
+
+int
+gfx_display_set_power(int fd, uint32_t on)
+{
+	gfx_ioc_display_power_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdw_size = sizeof (ent);
+	ent.gdw_version = GFX_DISPLAY_VERSION;
+	ent.gdw_on = on;
+	return (ioctl(fd, GFX_IOC_DISPLAY_SET_POWER, &ent));
+}
+
+int
+gfx_display_reset(int fd, uint32_t flags)
+{
+	gfx_ioc_display_reset_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdr_size = sizeof (ent);
+	ent.gdr_version = GFX_DISPLAY_RESET_VERSION;
+	ent.gdr_flags = flags;
+	return (ioctl(fd, GFX_IOC_DISPLAY_RESET, &ent));
+}
+
+int
+gfx_display_disable(int fd)
+{
+	gfx_ioc_display_disable_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdd_size = sizeof (ent);
+	ent.gdd_version = GFX_DISPLAY_VERSION;
+	return (ioctl(fd, GFX_IOC_DISPLAY_DISABLE, &ent));
+}
+
+int
+gfx_display_event_read(int fd, gfx_ioc_display_event_read_t *out)
+{
+	gfx_ioc_display_event_read_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.ger_size = sizeof (ent);
+	ent.ger_version = GFX_DISPLAY_EVENT_VERSION;
+	ent.ger_count = GFX_DISPLAY_EVENT_READ_MAX;
+	if (ioctl(fd, GFX_IOC_DISPLAY_EVENT_READ, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}

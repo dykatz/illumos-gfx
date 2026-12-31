@@ -22,6 +22,8 @@ extern int gfx_core_devmap(dev_t, devmap_cookie_t, offset_t, size_t, size_t *,
 extern int gfx_core_attach(dev_info_t *);
 extern int gfx_core_detach(void);
 extern int gfx_core_getinfo(ddi_info_cmd_t, void *, void **);
+extern int gfx_core_poll(dev_t, short, int, short *,
+    struct pollhead **);
 
 static int gfx_attach(dev_info_t *, ddi_attach_cmd_t);
 static int gfx_detach(dev_info_t *, ddi_detach_cmd_t);
@@ -29,8 +31,9 @@ static int gfx_getinfo(dev_info_t *, ddi_info_cmd_t, void *, void **);
 
 static struct cb_ops gfx_cb_ops = {
 	gfx_core_open, gfx_core_close, nodev, nodev, nodev, nodev, nodev,
-	gfx_core_ioctl, gfx_core_devmap, nodev, ddi_devmap_segmap, nochpoll,
-	ddi_prop_op, NULL, D_NEW | D_MP | D_DEVMAP, CB_REV, nodev, nodev
+	gfx_core_ioctl, gfx_core_devmap, nodev, ddi_devmap_segmap,
+	gfx_core_poll, ddi_prop_op, NULL, D_NEW | D_MP | D_DEVMAP, CB_REV,
+	nodev, nodev
 };
 
 static struct dev_ops gfx_ops = {

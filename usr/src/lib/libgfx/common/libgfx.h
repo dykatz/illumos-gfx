@@ -15,6 +15,7 @@
 #include <sys/gfx/gfx_bo.h>
 #include <sys/gfx/gfx_sync.h>
 #include <sys/gfx/gfx_accel.h>
+#include <sys/gfx/gfx_display.h>
 
 typedef struct gfx_device_info {
 	uint32_t gdi_version;
@@ -73,5 +74,18 @@ extern int gfx_queue_create(int, uint32_t, uint32_t, uint32_t,
     gfx_ioc_queue_create_t *);
 extern int gfx_queue_query(int, uint32_t, gfx_ioc_queue_query_t *);
 extern int gfx_queue_destroy(int, uint32_t);
+extern int gfx_display_topology(int, gfx_ioc_display_topology_t *);
+extern int gfx_display_owner_acquire(int, uint32_t,
+    gfx_ioc_display_owner_t *);
+extern int gfx_display_owner_release(int, gfx_ioc_display_owner_t *);
+extern int gfx_display_owner_query(int, gfx_ioc_display_owner_t *);
+extern int gfx_display_commit(int, gfx_ioc_display_commit_t *);
+extern int gfx_display_commit_query(int, uint32_t,
+    gfx_ioc_display_commit_query_t *);
+extern int gfx_display_commit_destroy(int, uint32_t);
+extern int gfx_display_set_power(int, uint32_t);
+extern int gfx_display_reset(int, uint32_t);
+extern int gfx_display_disable(int);
+extern int gfx_display_event_read(int, gfx_ioc_display_event_read_t *);
 
 #endif /* _LIBGFX_H */

@@ -16,6 +16,7 @@
 #include <sys/cmn_err.h>
 #include <sys/gfx/gfx.h>
 #include <sys/gfx/gfx_provider.h>
+#include <sys/gfx/gfx_display.h>
 #include <sys/gfx/gfx_display_provider.h>
 #include <sys/gfx/gfx_accel_provider.h>
 #include <sys/gfx/gfx_memory_provider.h>
@@ -48,12 +49,27 @@ typedef struct vgfx_completion {
 	void *vc_statep;
 } vgfx_completion_t;
 
+#define	VGFX_MAX_DCOMPLETIONS	GFX_DISPLAY_MAX_COMMITS_GLOBAL
+
+typedef struct vgfx_dcompletion {
+	uint32_t vdc_state;
+	uint32_t vdc_fail;
+	uint64_t vdc_commit_id;
+	timeout_id_t vdc_timer;
+	void *vdc_statep;
+} vgfx_dcompletion_t;
+
 typedef struct vgfx_state {
 	dev_info_t *vs_dip;
 	kmutex_t vs_lock;
 	kcondvar_t vs_cv;
 	gfx_accel_ops_t vs_ops;
 	vgfx_completion_t vs_completions[VGFX_MAX_COMPLETIONS];
+	gfx_display_ops_t vs_display_ops;
+	vgfx_dcompletion_t vs_dcompletions[VGFX_MAX_DCOMPLETIONS];
+	gfx_display_connector_desc_t vs_connectors[GFX_DISPLAY_MAX_CONNECTORS];
+	gfx_display_head_desc_t vs_heads[GFX_DISPLAY_MAX_HEADS];
+	gfx_display_plane_desc_t vs_planes[GFX_DISPLAY_MAX_PLANES];
 	char vs_name[GFX_PROVIDER_NAME_MAX];
 	char vs_core_mem_name[GFX_MEMORY_DOMAIN_NAME_MAX];
 	char vs_display_mem_name[GFX_MEMORY_DOMAIN_NAME_MAX];
@@ -251,6 +267,176 @@ vgfx_drain_completions(vgfx_state_t *st)
 }
 
 static void
+vgfx_display_timeout(void *arg)
+{
+	vgfx_dcompletion_t *vdc = arg;
+	vgfx_state_t *st = vdc->vdc_statep;
+	uint64_t commit_id;
+	uint32_t status;
+
+	mutex_enter(&st->vs_lock);
+	if (vdc->vdc_state != VGFX_SLOT_PENDING) {
+		if (vdc->vdc_state == VGFX_SLOT_CANCELED) {
+			vdc->vdc_state = VGFX_SLOT_FREE;
+			vdc->vdc_timer = NULL;
+			cv_broadcast(&st->vs_cv);
+		}
+		mutex_exit(&st->vs_lock);
+		return;
+	}
+	vdc->vdc_state = VGFX_SLOT_RUNNING;
+	vdc->vdc_timer = NULL;
+	commit_id = vdc->vdc_commit_id;
+	status = vdc->vdc_fail ? GFX_DISPLAY_COMPLETE_ERROR :
+	    GFX_DISPLAY_COMPLETE_OK;
+	mutex_exit(&st->vs_lock);
+
+	(void) gfx_display_commit_complete(&st->vs_display_provider,
+	    commit_id, status);
+
+	mutex_enter(&st->vs_lock);
+	vdc->vdc_state = VGFX_SLOT_FREE;
+	cv_broadcast(&st->vs_cv);
+	mutex_exit(&st->vs_lock);
+}
+
+static int
+vgfx_display_validate(void *arg, const gfx_display_state_t *state)
+{
+	vgfx_state_t *st = arg;
+	uint32_t i;
+
+	(void) st;
+	if (state == NULL || state->gds_plane_count == 0 ||
+	    state->gds_plane_count > GFX_DISPLAY_MAX_PLANES)
+		return (EINVAL);
+	for (i = 0; i < state->gds_plane_count; i++) {
+		if (state->gds_planes[i].gdsp_bo_id == 0)
+			return (EINVAL);
+	}
+	return (0);
+}
+
+static int
+vgfx_display_commit(void *arg, uint64_t commit_id,
+    const gfx_display_state_t *state, uint32_t flags, uint64_t delay_ns)
+{
+	vgfx_state_t *st = arg;
+	vgfx_dcompletion_t *vdc;
+	uint32_t i;
+	uint64_t us;
+	clock_t ticks;
+
+	(void) state;
+	mutex_enter(&st->vs_lock);
+	vdc = NULL;
+	for (i = 0; i < VGFX_MAX_DCOMPLETIONS; i++) {
+		if (st->vs_dcompletions[i].vdc_state == VGFX_SLOT_FREE) {
+			vdc = &st->vs_dcompletions[i];
+			break;
+		}
+	}
+	if (vdc == NULL) {
+		mutex_exit(&st->vs_lock);
+		return (ENOSPC);
+	}
+	vdc->vdc_state = VGFX_SLOT_PENDING;
+	vdc->vdc_fail = (flags & GFX_DISPLAY_COMMIT_FLAG_TEST_FAIL) != 0;
+	vdc->vdc_commit_id = commit_id;
+	vdc->vdc_timer = NULL;
+	vdc->vdc_statep = st;
+	if ((flags & GFX_DISPLAY_COMMIT_FLAG_TEST_STUCK) == 0) {
+		if ((flags & GFX_DISPLAY_COMMIT_FLAG_TEST_DELAYED) != 0) {
+			us = (delay_ns + 999ULL) / 1000ULL;
+			if (us == 0)
+				us = 1;
+		} else {
+			us = 1;
+		}
+		ticks = drv_usectohz((clock_t)us);
+		if (ticks <= 0)
+			ticks = 1;
+		vdc->vdc_timer = timeout(vgfx_display_timeout, vdc, ticks);
+	}
+	mutex_exit(&st->vs_lock);
+	return (0);
+}
+
+static void
+vgfx_display_cancel(void *arg, uint64_t commit_id)
+{
+	vgfx_state_t *st = arg;
+	vgfx_dcompletion_t *vdc;
+	uint32_t i;
+
+	mutex_enter(&st->vs_lock);
+	for (i = 0; i < VGFX_MAX_DCOMPLETIONS; i++) {
+		vdc = &st->vs_dcompletions[i];
+		if (vdc->vdc_state == VGFX_SLOT_FREE ||
+		    vdc->vdc_commit_id != commit_id)
+			continue;
+		if (vdc->vdc_state == VGFX_SLOT_PENDING) {
+			vdc->vdc_state = VGFX_SLOT_CANCELED;
+			if (vdc->vdc_timer == NULL ||
+			    untimeout(vdc->vdc_timer) != -1) {
+				vdc->vdc_state = VGFX_SLOT_FREE;
+			}
+			vdc->vdc_timer = NULL;
+		}
+		break;
+	}
+	mutex_exit(&st->vs_lock);
+}
+
+static void
+vgfx_drain_dcompletions(vgfx_state_t *st)
+{
+	vgfx_dcompletion_t *vdc;
+	uint32_t i;
+
+	mutex_enter(&st->vs_lock);
+	for (i = 0; i < VGFX_MAX_DCOMPLETIONS; i++) {
+		vdc = &st->vs_dcompletions[i];
+		while (vdc->vdc_state != VGFX_SLOT_FREE) {
+			if (vdc->vdc_state == VGFX_SLOT_PENDING) {
+				vdc->vdc_state = VGFX_SLOT_CANCELED;
+				if (vdc->vdc_timer == NULL ||
+				    untimeout(vdc->vdc_timer) != -1) {
+					vdc->vdc_state = VGFX_SLOT_FREE;
+					vdc->vdc_timer = NULL;
+					break;
+				}
+				vdc->vdc_timer = NULL;
+			}
+			cv_wait(&st->vs_cv, &st->vs_lock);
+		}
+	}
+	mutex_exit(&st->vs_lock);
+}
+
+static int
+vgfx_display_disable_scanout(void *arg)
+{
+	(void) arg;
+	return (0);
+}
+
+static int
+vgfx_display_set_power(void *arg, uint32_t on)
+{
+	(void) arg;
+	(void) on;
+	return (0);
+}
+
+static int
+vgfx_display_reset(void *arg)
+{
+	(void) arg;
+	return (0);
+}
+
+static void
 vgfx_init_domain(gfx_memory_domain_t *domain, const char *name,
     uint32_t owner, uint32_t capabilities, uint32_t import_capabilities,
     uint64_t max_bytes, uint64_t max_address, uint64_t segment_limit,
@@ -289,10 +475,49 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	(void) snprintf(st->vs_core_mem_name,
 	    sizeof (st->vs_core_mem_name), "vgfx-core%u", instance);
 
+	(void) memset(st->vs_connectors, 0, sizeof (st->vs_connectors));
+	(void) memset(st->vs_heads, 0, sizeof (st->vs_heads));
+	(void) memset(st->vs_planes, 0, sizeof (st->vs_planes));
+	st->vs_connectors[0].gdcd_id = 0;
+	st->vs_connectors[0].gdcd_type = GFX_DISPLAY_CONNECTOR_VIRTUAL;
+	st->vs_connectors[0].gdcd_status =
+	    GFX_DISPLAY_CONNECTOR_CONNECTED;
+	(void) strlcpy(st->vs_connectors[0].gdcd_name, "vgfx-out0",
+	    sizeof (st->vs_connectors[0].gdcd_name));
+	st->vs_heads[0].gdhd_id = 0;
+	st->vs_heads[0].gdhd_connector_id = 0;
+	st->vs_heads[0].gdhd_max_width = 4096;
+	st->vs_heads[0].gdhd_max_height = 4096;
+	st->vs_planes[0].gdpd_id = 0;
+	st->vs_planes[0].gdpd_head_id = 0;
+	st->vs_planes[0].gdpd_formats = GFX_FORMAT_XRGB8888 |
+	    GFX_FORMAT_ARGB8888 | GFX_FORMAT_XBGR8888;
+	st->vs_planes[0].gdpd_max_width = 4096;
+	st->vs_planes[0].gdpd_max_height = 4096;
+	st->vs_planes[0].gdpd_stride_align = 64;
+
+	(void) memset(&st->vs_display_ops, 0, sizeof (st->vs_display_ops));
+	st->vs_display_ops.gdo_size = sizeof (gfx_display_ops_t);
+	st->vs_display_ops.gdo_version = GFX_DISPLAY_OPS_VERSION;
+	st->vs_display_ops.gdo_validate = vgfx_display_validate;
+	st->vs_display_ops.gdo_commit = vgfx_display_commit;
+	st->vs_display_ops.gdo_cancel = vgfx_display_cancel;
+	st->vs_display_ops.gdo_disable_scanout = vgfx_display_disable_scanout;
+	st->vs_display_ops.gdo_set_power = vgfx_display_set_power;
+	st->vs_display_ops.gdo_reset = vgfx_display_reset;
+
 	st->vs_display_provider.gdp_size = sizeof (gfx_display_provider_t);
 	st->vs_display_provider.gdp_version = GFX_DISPLAY_PROVIDER_VERSION;
 	st->vs_display_provider.gdp_name = st->vs_name;
 	st->vs_display_provider.gdp_capabilities = GFX_CAP_DISPLAY;
+	st->vs_display_provider.gdp_connectors = st->vs_connectors;
+	st->vs_display_provider.gdp_connector_count = 1;
+	st->vs_display_provider.gdp_heads = st->vs_heads;
+	st->vs_display_provider.gdp_head_count = 1;
+	st->vs_display_provider.gdp_planes = st->vs_planes;
+	st->vs_display_provider.gdp_plane_count = 1;
+	st->vs_display_provider.gdp_ops = &st->vs_display_ops;
+	st->vs_display_provider.gdp_priv = st;
 
 	(void) memset(&st->vs_engine, 0, sizeof (st->vs_engine));
 	st->vs_engine.ged_size = sizeof (gfx_engine_desc_t);
@@ -466,6 +691,8 @@ vgfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	mutex_init(&st->vs_lock, NULL, MUTEX_DRIVER, NULL);
 	cv_init(&st->vs_cv, NULL, CV_DEFAULT, NULL);
 	(void) memset(st->vs_completions, 0, sizeof (st->vs_completions));
+	(void) memset(st->vs_dcompletions, 0,
+	    sizeof (st->vs_dcompletions));
 	vgfx_init_descriptors(st, instance);
 
 	if (vgfx_register_domain(&st->vs_core_memory,
@@ -514,6 +741,7 @@ vgfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 fail:
 	vgfx_cleanup_state(st);
 	vgfx_drain_completions(st);
+	vgfx_drain_dcompletions(st);
 	cv_destroy(&st->vs_cv);
 	mutex_destroy(&st->vs_lock);
 	ddi_soft_state_free(vgfx_state, instance);
@@ -536,6 +764,7 @@ vgfx_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 
 	vgfx_cleanup_state(st);
 	vgfx_drain_completions(st);
+	vgfx_drain_dcompletions(st);
 	cv_destroy(&st->vs_cv);
 	mutex_destroy(&st->vs_lock);
 	ddi_soft_state_free(vgfx_state, instance);

@@ -32,6 +32,7 @@ make
 ./gate_d_job /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_sched /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_race /dev/gfx/display0 /dev/gfx/render0
+./gate_e_display /dev/gfx/display0 /dev/gfx/render0
 ```
 
 The tests are not installed by the package.
@@ -105,6 +106,19 @@ VA range and alignment validation, rights, overlap (`EEXIST`), missing unbind
 display-node rejection (`ENOTTY`), VM binding pinning BO storage until final
 release, open-close cleanup, and concurrent bind/unbind contention from two
 processes.
+
+### Gate E display ownership and commits
+
+`gate_e_display` covers display topology snapshots, exclusive ownership,
+explicit revocation/handoff, owner-close release, wrong-node rejection,
+validate-only commits, layout/format/domain rejection, renderer-to-display
+fence input, display-release-to-accelerator-wait output, blocking commit
+dependency waits and timeouts, controlled failure after programming begins,
+failed and successful display reset, power-off storage survival, event framing
+and poll behavior, and bounded event-queue overflow recovery. Controlled
+`TEST_DELAYED`/`TEST_FAIL`/`TEST_STUCK` display flags are synthetic and are
+not hardware evidence. Split-provider module topologies remain future Gate E
+work.
 
 ### Gate D reset and concurrency races
 
