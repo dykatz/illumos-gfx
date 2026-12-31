@@ -149,15 +149,19 @@ terminalization so freeing cannot invalidate a scan.
 
 ## Provider completion callbacks (Gate D)
 
-`gao_submit` and `gao_cancel` execute with `gfx_lock` held. They must not
-sleep, allocate blocking memory, call any gfx core entry point, or invoke
-another provider. A provider that needs deferred work schedules its own timer
-or interrupt and later calls `gfx_accel_job_complete(provider, job_id, status)`
-from thread or high-level interrupt context; that KPI takes `gfx_lock`, looks
-up the provider and job, and terminalizes the job if it is still active and
+`gao_submit_job` (or the older `gao_submit` fallback) and `gao_cancel`
+execute with `gfx_lock` held. They must not sleep, allocate blocking memory,
+call any gfx core entry point, or invoke another provider. A provider that
+needs deferred work schedules its own taskq, timer or interrupt and later
+calls `gfx_accel_job_complete(provider, job_id, status)` from thread or
+high-level interrupt context; that KPI takes `gfx_lock`, looks up the
+provider and job, and terminalizes the job if it is still active and
 provider-owned. If the provider withdrew, the job was reset, or the job is
 already terminal, the completion is ignored and returns success, so late DMA
 or timer completion cannot double-release storage or change terminal state.
+The restricted `igfx` provider dispatches BO jobs to a single-thread DDI taskq
+from `gao_submit_job`, marks jobs canceled from `gao_cancel`, and drains and
+destroys the taskq during provider unregister/teardown before freeing state.
 
 Provider callback bookkeeping uses its own lock (for vgfx, `vs_lock`), always
 acquired after `gfx_lock`. Callback paths release their own lock before

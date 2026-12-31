@@ -38,12 +38,13 @@ make
 ./gate_e_authority /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/render1
 ```
 
-`gate_f_igfx_provider` requires an attached igfx device with
-`bringup_provider=1`; pass its render node explicitly and it is not part of
-`run-tests.sh`:
+`gate_f_igfx_provider` and `gate_f_igfx_job` require an attached igfx device
+with `bringup_provider=1`; pass its render node explicitly and they are not
+part of `run-tests.sh`:
 
 ```sh
 ./gate_f_igfx_provider /dev/gfx/render0
+./gate_f_igfx_job /dev/gfx/render0
 ```
 
 The tests are not installed by the package.
@@ -202,3 +203,12 @@ identity, blitter engine discovery, accelerator-owned system-memory BO
 accounting, queue lifecycle, and clean job failure until BO/VM/job execution is
 wired. It requires hardware and `bringup_provider=1`; it is not synthetic
 hardware-execution evidence and does not test the internal blitter self-test.
+
+### Gate F igfx restricted BO job execution
+
+`gate_f_igfx_job` maps a core system-memory BO, submits two restricted igfx
+jobs with different CPU-provided patterns, waits on the core completion fence,
+and verifies the GPU-written values by CPU readback. It also verifies that
+missing-BO and oversized-BO jobs fail closed. It requires hardware and
+`bringup_provider=1`; it does not test GPUVM isolation, interrupts, display or
+unprivileged submission.

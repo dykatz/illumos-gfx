@@ -121,18 +121,25 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   jobs active and storage pinned so failure is never mistaken for reclamation.
   VM bindings remain valid across reset; provider translation invalidation is
   internal.
-- Accelerator provider KPI version 3 adds optional `gfx_accel_ops_t`
-  callbacks. `gao_submit(priv, job_id, engine, flags, delay_ns)` is called with
-  the core lock held when a job is dispatched; it must not sleep or call any
-  gfx core entry point and returns 0 to accept execution or an error to
-  terminalize the job with `ERROR`. `gao_cancel(priv, job_id)` is called with
-  the core lock held when an active provider-dispatched job is terminalized by
-  reset, withdrawal or dependency error. Providers report completion later
-  through `gfx_accel_job_complete(provider, job_id, status)`, which is safe
-  from thread or high-level interrupt context; late, duplicate or post-reset
+- Accelerator provider KPI version 4 adds `gfx_accel_job_desc_t` and
+  `gao_submit_job(priv, desc)` to `gfx_accel_ops_t` (ops version 2). The core
+  passes a size/version-tagged descriptor containing the job id, engine,
+  flags, optional job BO id/size/kernel virtual address and optional VM id
+  while holding the core lock. `gao_submit_job` is preferred when non-NULL;
+  the older `gao_submit(priv, job_id, engine, flags, delay_ns)` remains a
+  fallback. Submission callbacks must not sleep or call any gfx core entry
+  point and return 0 to accept execution or an error to terminalize the job
+  with `ERROR`. `gao_cancel(priv, job_id)` is called with the core lock held
+  when an active provider-dispatched job is terminalized by reset, withdrawal
+  or dependency error. Providers report completion later through
+  `gfx_accel_job_complete(provider, job_id, status)`, which is safe from
+  thread or high-level interrupt context; late, duplicate or post-reset
   completions are ignored without changing terminal state or reclaiming
   storage early. Providers without callbacks keep the core controlled test
-  completion source.
+  completion source. The restricted `igfx` provider uses `gao_submit_job` and
+  a single-thread taskq to execute a core BO job through the blitter and
+  complete it asynchronously; it polls the restricted blitter batch rather
+  than using interrupts yet.
 - Job execution is therefore asynchronous under provider-certified completion;
   userspace waits on the job's completion fence or queries job state rather
   than expecting immediate completion from submission.
@@ -345,9 +352,12 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   readback of `0x5a5a1234`. With `bringup_provider=1` it registers a
   restricted accelerator provider, one blitter engine descriptor and an
   accelerator-owned system-memory domain; registration and teardown were
-  runtime-tested with `gate_f_igfx_provider`, while the core submit callback
-  fails `ENOTSUP` until BO/VM/job execution is wired. Requests no interrupts
-  and makes no unprivileged submission claim. With the GPU left unbound
+  runtime-tested with `gate_f_igfx_provider`. Its restricted `gao_submit_job`
+  path maps a core BO through the saved/restored GGTT test window, executes a
+  blitter store batch on a taskq and reports completion through the core job
+  fence; it rejects missing-BO, oversized-BO, VM-bearing and test-flag jobs.
+  Interrupt wiring, GPUVM isolation and unprivileged submission are not
+  implemented. With the GPU left unbound
   over SSH, temporary binding attached/detached/reloaded cleanly; final state
   was left unbound with `igfx` unloaded and no alias. The package deliberately
   installs no driver alias so it cannot auto-bind on boot. The first

@@ -935,7 +935,7 @@ gfx_accel_ops_validate(const gfx_accel_ops_t *ops, void *priv)
 		return (EINVAL);
 	if (ops->gao_size != sizeof (*ops) ||
 	    ops->gao_version != GFX_ACCEL_OPS_VERSION ||
-	    ops->gao_submit == NULL)
+	    (ops->gao_submit == NULL && ops->gao_submit_job == NULL))
 		return (EINVAL);
 	return (0);
 }
@@ -3771,9 +3771,32 @@ gfx_job_activate_locked(gfx_job_t *job)
 			engine_id =
 			    job->gjb_provider->gpi_engines[0].ged_id;
 		job->gjb_provider_active = B_TRUE;
-		error = job->gjb_provider->gpi_ops.gao_submit(
-		    job->gjb_provider->gpi_priv, (uint64_t)job->gjb_id,
-		    engine_id, job->gjb_flags, job->gjb_delay_ns);
+		if (job->gjb_provider->gpi_ops.gao_submit_job != NULL) {
+			gfx_accel_job_desc_t desc;
+
+			(void) memset(&desc, 0, sizeof (desc));
+			desc.gajd_size = sizeof (desc);
+			desc.gajd_version = GFX_ACCEL_JOB_DESC_VERSION;
+			desc.gajd_job_id = (uint64_t)job->gjb_id;
+			desc.gajd_engine = engine_id;
+			desc.gajd_flags = job->gjb_flags;
+			desc.gajd_delay_ns = job->gjb_delay_ns;
+			if (job->gjb_bo != NULL) {
+				desc.gajd_bo_id = job->gjb_bo->gbo_id;
+				desc.gajd_bo_size = job->gjb_bo->gbo_size;
+				desc.gajd_bo_kvaddr =
+				    job->gjb_bo->gbo_kvaddr;
+			}
+			if (job->gjb_vm != NULL)
+				desc.gajd_vm_id = job->gjb_vm->gvm_id;
+			error = job->gjb_provider->gpi_ops.gao_submit_job(
+			    job->gjb_provider->gpi_priv, &desc);
+		} else {
+			error = job->gjb_provider->gpi_ops.gao_submit(
+			    job->gjb_provider->gpi_priv,
+			    (uint64_t)job->gjb_id, engine_id,
+			    job->gjb_flags, job->gjb_delay_ns);
+		}
 		if (error == 0)
 			return;
 		job->gjb_provider_active = B_FALSE;

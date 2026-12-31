@@ -31,6 +31,8 @@
 #include <sys/cmn_err.h>
 #include <sys/pci.h>
 #include <sys/atomic.h>
+#include <sys/list.h>
+#include <sys/stddef.h>
 
 #include <sys/gfx/gfx.h>
 #include <sys/gfx/gfx_provider.h>
@@ -49,7 +51,22 @@
 #define	IGFX_PROBE_MAP_LEN	4096
 #define	IGFX_BAR0_MAP_LEN	0x01000000
 
-typedef struct igfx_state {
+typedef struct igfx_state igfx_state_t;
+
+typedef struct igfx_job {
+	list_node_t	ij_link;
+	igfx_state_t	*ij_state;
+	uint64_t	ij_job_id;
+	uint64_t	ij_bo_id;
+	uint64_t	ij_bo_size;
+	uint64_t	ij_vm_id;
+	caddr_t		ij_bo_kvaddr;
+	uint32_t	ij_engine;
+	uint32_t	ij_flags;
+	boolean_t	ij_canceled;
+} igfx_job_t;
+
+struct igfx_state {
 	dev_info_t	*is_dip;
 	ddi_acc_handle_t is_cfg;
 	ddi_acc_handle_t is_bar[IGFX_BAR_COUNT];
@@ -71,7 +88,10 @@ typedef struct igfx_state {
 	gfx_memory_domain_t is_memory_domain;
 	boolean_t	is_provider_registered;
 	boolean_t	is_memory_registered;
-} igfx_state_t;
+	ddi_taskq_t	*is_taskq;
+	kmutex_t	is_job_lock;
+	list_t		is_jobs;
+};
 
 static void *igfx_state;
 
@@ -101,9 +121,9 @@ static const igfx_fw_domain_t igfx_fw_domains[] = {
 #define	IGFX_FW_DOMAIN_COUNT	\
 	(sizeof (igfx_fw_domains) / sizeof (igfx_fw_domains[0]))
 
-static int igfx_accel_submit(void *, uint64_t, uint32_t, uint32_t,
-    uint64_t);
+static int igfx_accel_submit_job(void *, const gfx_accel_job_desc_t *);
 static void igfx_accel_cancel(void *, uint64_t);
+static void igfx_job_worker(void *);
 static int igfx_attach(dev_info_t *, ddi_attach_cmd_t);
 static int igfx_detach(dev_info_t *, ddi_detach_cmd_t);
 
@@ -381,67 +401,139 @@ igfx_engine_stop(igfx_state_t *st)
 	return (-1);
 }
 
-static int
-igfx_selftest(igfx_state_t *st)
+typedef struct igfx_dma_map {
+	ddi_dma_handle_t idm_handle;
+	boolean_t	idm_bound;
+} igfx_dma_map_t;
+
+static void
+igfx_dma_map_free(igfx_dma_map_t *map)
 {
-	igfx_dma_buf_t buf;
+	if (map->idm_bound) {
+		(void) ddi_dma_unbind_handle(map->idm_handle);
+		map->idm_bound = B_FALSE;
+	}
+	if (map->idm_handle != NULL) {
+		ddi_dma_free_handle(&map->idm_handle);
+		map->idm_handle = NULL;
+	}
+}
+
+static int
+igfx_dma_bind_pages(igfx_state_t *st, caddr_t vaddr, size_t size,
+    igfx_dma_map_t *map, uint64_t *pages, uint32_t *page_count)
+{
+	const ddi_dma_cookie_t *cookie;
+	uint64_t off;
+	uint32_t want;
+	uint32_t idx = 0;
+	int nc;
+	int i;
+	int rc;
+
+	(void) memset(map, 0, sizeof (*map));
+	if (vaddr == NULL || size == 0 || (size & (PAGESIZE - 1)) != 0)
+		return (-1);
+	want = (uint32_t)(size / PAGESIZE);
+	if (want == 0 || want > IGFX_GGTT_JOB_MAX_PAGES)
+		return (-1);
+	rc = ddi_dma_alloc_handle(st->is_dip, &igfx_dma_attr,
+	    DDI_DMA_SLEEP, NULL, &map->idm_handle);
+	if (rc != DDI_SUCCESS)
+		return (-1);
+	rc = ddi_dma_addr_bind_handle(map->idm_handle, NULL, vaddr, size,
+	    DDI_DMA_RDWR | DDI_DMA_CONSISTENT, DDI_DMA_SLEEP, NULL,
+	    NULL, NULL);
+	if (rc != DDI_DMA_MAPPED) {
+		igfx_dma_map_free(map);
+		return (-1);
+	}
+	map->idm_bound = B_TRUE;
+	nc = ddi_dma_ncookies(map->idm_handle);
+	if (nc <= 0)
+		goto fail;
+	for (i = 0; i < nc; i++) {
+		cookie = ddi_dma_cookie_get(map->idm_handle, i);
+		if (cookie == NULL ||
+		    (cookie->dmac_address & (PAGESIZE - 1)) != 0 ||
+		    (cookie->dmac_size & (PAGESIZE - 1)) != 0)
+			goto fail;
+		for (off = 0; off < cookie->dmac_size; off += PAGESIZE) {
+			if (idx >= want)
+				goto fail;
+			pages[idx++] =
+			    (uint64_t)cookie->dmac_address + off;
+		}
+	}
+	if (idx != want)
+		goto fail;
+	*page_count = want;
+	return (0);
+fail:
+	igfx_dma_map_free(map);
+	return (-1);
+}
+
+static void
+igfx_ggtt_map_pages(igfx_state_t *st, uint32_t base, const uint64_t *pages,
+    uint32_t count, uint64_t *old)
+{
+	uint32_t pte_index = base / 4096;
+	uint32_t i;
+
+	for (i = 0; i < count; i++) {
+		uint32_t off = IGFX_GGTT_PTE_OFFSET +
+		    (pte_index + i) * sizeof (uint64_t);
+
+		old[i] = igfx_ggtt_read64(st, off);
+		igfx_ggtt_write64(st, off,
+		    pages[i] | IGFX_GGTT_PAGE_PRESENT);
+	}
+}
+
+static void
+igfx_ggtt_restore_pages(igfx_state_t *st, uint32_t base, uint32_t count,
+    const uint64_t *old)
+{
+	uint32_t pte_index = base / 4096;
+	uint32_t i;
+
+	for (i = 0; i < count; i++) {
+		uint32_t off = IGFX_GGTT_PTE_OFFSET +
+		    (pte_index + i) * sizeof (uint64_t);
+
+		igfx_ggtt_write64(st, off, old[i]);
+	}
+}
+
+static int
+igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf, uint32_t dest_ggtt,
+    volatile uint32_t *dest_cpu, uint32_t pattern, const char *label)
+{
 	uint32_t *hws;
 	uint32_t *ctx;
 	uint32_t *ring;
 	uint32_t *batch;
-	volatile uint32_t *dest;
 	uint32_t base = IGFX_BLT_MMIO_BASE;
-	uint32_t ring_ggtt;
-	uint32_t ctx_ggtt;
-	uint32_t batch_ggtt;
-	uint32_t dest_ggtt;
+	uint32_t ring_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_RING_OFF;
+	uint32_t ctx_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_CTX_OFF;
+	uint32_t batch_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_BATCH_OFF;
 	uint32_t ring_tail;
-	uint32_t pte_index;
-	uint64_t old_ptes[IGFX_GGTT_TEST_PAGES];
 	uint32_t i;
 	int attempt;
-	int fw_held = 0;
-	int stopped = 0;
-	int rc = -1;
 
-	(void) memset(&buf, 0, sizeof (buf));
-	if (igfx_dma_alloc(st, IGFX_SELFTEST_SIZE, &buf) != 0)
+	if (igfx_engine_stop(st) != 0)
 		return (-1);
 
-	pte_index = (IGFX_GGTT_TEST_BASE / 4096);
-	for (i = 0; i < IGFX_GGTT_TEST_PAGES; i++) {
-		uint32_t off = IGFX_GGTT_PTE_OFFSET +
-		    (pte_index + i) * sizeof (uint64_t);
-
-		old_ptes[i] = igfx_ggtt_read64(st, off);
-		igfx_ggtt_write64(st, off,
-		    (buf.idb_cookie.dmac_laddress +
-		    (uint64_t)i * 4096) | IGFX_GGTT_PAGE_PRESENT);
-	}
-	igfx_ggtt_invalidate(st);
-
-	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
-		if (igfx_fw_get(st, i) != 0)
-			goto out;
-		fw_held = 1;
-	}
-	if (igfx_engine_stop(st) != 0)
-		goto out;
-
-	ring_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_RING_OFF;
-	ctx_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_CTX_OFF;
-	batch_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_BATCH_OFF;
-	dest_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_DEST_OFF;
-
 	for (attempt = 0; attempt < 2; attempt++) {
-		(void) memset(buf.idb_vaddr, 0, IGFX_SELFTEST_SIZE);
+		(void) memset(buf->idb_vaddr, 0, IGFX_SELFTEST_SIZE);
 
-		hws = (uint32_t *)(buf.idb_vaddr + IGFX_SELFTEST_HWS_OFF);
+		hws = (uint32_t *)(buf->idb_vaddr + IGFX_SELFTEST_HWS_OFF);
 		for (i = 0; i < 12; i++)
 			hws[0x10 + i] = 0xffffffffU;
 		hws[0x1f] = 5;
 
-		ring = (uint32_t *)(buf.idb_vaddr +
+		ring = (uint32_t *)(buf->idb_vaddr +
 		    IGFX_SELFTEST_RING_OFF);
 		*ring++ = IGFX_MI_ARB_ON_OFF | IGFX_MI_ARB_ENABLE;
 		*ring++ = IGFX_MI_BATCH_BUFFER_START_GEN8;
@@ -454,9 +546,9 @@ igfx_selftest(igfx_state_t *st)
 		*ring++ = IGFX_MI_ARB_CHECK;
 		*ring++ = IGFX_MI_NOOP;
 		ring_tail = (uint32_t)((uint8_t *)ring -
-		    (uint8_t *)(buf.idb_vaddr + IGFX_SELFTEST_RING_OFF));
+		    (uint8_t *)(buf->idb_vaddr + IGFX_SELFTEST_RING_OFF));
 
-		ctx = (uint32_t *)(buf.idb_vaddr +
+		ctx = (uint32_t *)(buf->idb_vaddr +
 		    IGFX_SELFTEST_CTX_OFF + 4096);
 		*ctx++ = IGFX_MI_NOOP;
 		*ctx++ = IGFX_MI_LOAD_REGISTER_IMM(6);
@@ -475,18 +567,16 @@ igfx_selftest(igfx_state_t *st)
 		*ctx++ = IGFX_MASKED_DISABLE(IGFX_RING_STOP);
 		*ctx++ = IGFX_MI_BATCH_BUFFER_END;
 
-		batch = (uint32_t *)(buf.idb_vaddr +
+		batch = (uint32_t *)(buf->idb_vaddr +
 		    IGFX_SELFTEST_BATCH_OFF);
 		*batch++ = IGFX_MI_STORE_DWORD_IMM_GEN4 |
 		    IGFX_MI_USE_GGTT;
 		*batch++ = dest_ggtt;
 		*batch++ = 0;
-		*batch++ = IGFX_SELFTEST_PATTERN;
+		*batch++ = pattern;
 		*batch++ = IGFX_MI_BATCH_BUFFER_END;
 
-		dest = (volatile uint32_t *)(buf.idb_vaddr +
-		    IGFX_SELFTEST_DEST_OFF);
-		*dest = 0;
+		*dest_cpu = 0;
 		membar_producer();
 
 		igfx_mmio_write32(st, IGFX_RING_EIR(base), 0xffffffffU);
@@ -511,17 +601,17 @@ igfx_selftest(igfx_state_t *st)
 		    ctx_ggtt | 0x10dU);
 
 		for (i = 0; i < 100000; i++) {
-			if (*dest == IGFX_SELFTEST_PATTERN)
+			if (*dest_cpu == pattern)
 				break;
 			drv_usecwait(10);
 		}
-		if (*dest == IGFX_SELFTEST_PATTERN)
+		if (*dest_cpu == pattern)
 			break;
 		cmn_err(CE_WARN,
-		    "igfx: selftest attempt %d timeout dest=0x%x "
+		    "igfx: %s attempt %d timeout dest=0x%x "
 		    "mi_mode=0x%x head=0x%x tail=0x%x esr=0x%x eir=0x%x "
 		    "acthd=0x%x",
-		    attempt, *dest,
+		    label, attempt, *dest_cpu,
 		    igfx_mmio_read32(st, IGFX_RING_MI_MODE(base)),
 		    igfx_mmio_read32(st, IGFX_RING_HEAD(base)),
 		    igfx_mmio_read32(st, IGFX_RING_TAIL(base)),
@@ -529,15 +619,56 @@ igfx_selftest(igfx_state_t *st)
 		    igfx_mmio_read32(st, IGFX_RING_EIR(base)),
 		    igfx_mmio_read32(st, IGFX_RING_ACTHD(base)));
 		if (igfx_engine_stop(st) != 0)
-			goto out;
+			return (-1);
 	}
 	if (attempt == 2)
+		return (-1);
+	if (igfx_engine_stop(st) != 0)
+		return (-1);
+	return (0);
+}
+
+static int
+igfx_selftest(igfx_state_t *st)
+{
+	igfx_dma_buf_t buf;
+	volatile uint32_t *dest;
+	uint32_t dest_ggtt;
+	uint64_t old_ptes[IGFX_GGTT_TEST_PAGES];
+	uint64_t scratch_pages[IGFX_GGTT_TEST_PAGES];
+	uint32_t i;
+	int fw_held = 0;
+	int stopped = 0;
+	int rc = -1;
+
+	(void) memset(&buf, 0, sizeof (buf));
+	if (igfx_dma_alloc(st, IGFX_SELFTEST_SIZE, &buf) != 0)
+		return (-1);
+
+	for (i = 0; i < IGFX_GGTT_TEST_PAGES; i++)
+		scratch_pages[i] = buf.idb_cookie.dmac_laddress +
+		    (uint64_t)i * 4096;
+	igfx_ggtt_map_pages(st, IGFX_GGTT_TEST_BASE, scratch_pages,
+	    IGFX_GGTT_TEST_PAGES, old_ptes);
+	igfx_ggtt_invalidate(st);
+
+	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
+		if (igfx_fw_get(st, i) != 0)
+			goto out;
+		fw_held = 1;
+	}
+
+	dest_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_DEST_OFF;
+	dest = (volatile uint32_t *)(buf.idb_vaddr +
+	    IGFX_SELFTEST_DEST_OFF);
+	if (igfx_blitter_exec(st, &buf, dest_ggtt, dest,
+	    IGFX_SELFTEST_PATTERN, "selftest") != 0)
 		goto out;
 
 	cmn_err(CE_NOTE,
 	    "igfx: blitter selftest ok dest=0x%x head=0x%x tail=0x%x",
-	    *dest, igfx_mmio_read32(st, IGFX_RING_HEAD(base)),
-	    igfx_mmio_read32(st, IGFX_RING_TAIL(base)));
+	    *dest, igfx_mmio_read32(st, IGFX_RING_HEAD(IGFX_BLT_MMIO_BASE)),
+	    igfx_mmio_read32(st, IGFX_RING_TAIL(IGFX_BLT_MMIO_BASE)));
 	rc = 0;
 
 out:
@@ -548,11 +679,8 @@ out:
 			igfx_fw_put(st, i);
 	}
 	if (stopped) {
-		for (i = 0; i < IGFX_GGTT_TEST_PAGES; i++) {
-			uint32_t off = IGFX_GGTT_PTE_OFFSET +
-			    (pte_index + i) * sizeof (uint64_t);
-			igfx_ggtt_write64(st, off, old_ptes[i]);
-		}
+		igfx_ggtt_restore_pages(st, IGFX_GGTT_TEST_BASE,
+		    IGFX_GGTT_TEST_PAGES, old_ptes);
 		igfx_ggtt_invalidate(st);
 		igfx_dma_free(&buf);
 	} else {
@@ -564,27 +692,203 @@ out:
 }
 
 static int
-igfx_accel_submit(void *arg, uint64_t job_id, uint32_t engine,
-    uint32_t flags, uint64_t delay_ns)
+igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 {
-	(void) arg;
-	(void) job_id;
-	(void) flags;
-	(void) delay_ns;
+	igfx_dma_buf_t buf;
+	igfx_dma_map_t bo_map;
+	volatile uint32_t *dest;
+	uint32_t pattern;
+	uint32_t dest_ggtt = IGFX_GGTT_JOB_BASE + sizeof (uint32_t);
+	uint64_t scratch_pages[IGFX_GGTT_TEST_PAGES];
+	uint64_t scratch_old[IGFX_GGTT_TEST_PAGES];
+	uint64_t bo_pages[IGFX_GGTT_JOB_MAX_PAGES];
+	uint64_t bo_old[IGFX_GGTT_JOB_MAX_PAGES];
+	uint32_t bo_page_count = 0;
+	uint32_t i;
+	int fw_held = 0;
+	int safe;
+	int rc = -1;
 
-	/*
-	 * Core job execution is not wired to BO/VM state yet.  Reject rather
-	 * than synthesizing completion so registered jobs fail closed.
-	 */
-	return (engine == 0 ? ENOTSUP : EINVAL);
+	if (job->ij_bo_kvaddr == NULL ||
+	    job->ij_bo_size < 2 * sizeof (uint32_t))
+		return (-1);
+	pattern = *(volatile uint32_t *)(job->ij_bo_kvaddr);
+	dest = (volatile uint32_t *)(job->ij_bo_kvaddr +
+	    sizeof (uint32_t));
+
+	(void) memset(&buf, 0, sizeof (buf));
+	if (igfx_dma_alloc(st, IGFX_SELFTEST_SIZE, &buf) != 0)
+		return (-1);
+	for (i = 0; i < IGFX_GGTT_TEST_PAGES; i++)
+		scratch_pages[i] = buf.idb_cookie.dmac_laddress +
+		    (uint64_t)i * 4096;
+	igfx_ggtt_map_pages(st, IGFX_GGTT_TEST_BASE, scratch_pages,
+	    IGFX_GGTT_TEST_PAGES, scratch_old);
+	if (igfx_dma_bind_pages(st, job->ij_bo_kvaddr, job->ij_bo_size,
+	    &bo_map, bo_pages, &bo_page_count) != 0) {
+		igfx_ggtt_restore_pages(st, IGFX_GGTT_TEST_BASE,
+		    IGFX_GGTT_TEST_PAGES, scratch_old);
+		igfx_ggtt_invalidate(st);
+		igfx_dma_free(&buf);
+		return (-1);
+	}
+	igfx_ggtt_map_pages(st, IGFX_GGTT_JOB_BASE, bo_pages, bo_page_count,
+	    bo_old);
+	igfx_ggtt_invalidate(st);
+
+	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
+		if (igfx_fw_get(st, i) != 0)
+			goto out;
+		fw_held = 1;
+	}
+	if (igfx_blitter_exec(st, &buf, dest_ggtt, dest, pattern,
+	    "job") != 0)
+		goto out;
+	rc = 0;
+
+out:
+	safe = 1;
+	if (fw_held) {
+		safe = igfx_engine_stop(st) == 0;
+		for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++)
+			igfx_fw_put(st, i);
+	}
+	if (!safe) {
+		cmn_err(CE_WARN,
+		    "igfx: leaving job mappings pinned; engine stop failed");
+		return (-2);
+	}
+	igfx_ggtt_restore_pages(st, IGFX_GGTT_JOB_BASE, bo_page_count,
+	    bo_old);
+	igfx_ggtt_restore_pages(st, IGFX_GGTT_TEST_BASE,
+	    IGFX_GGTT_TEST_PAGES, scratch_old);
+	igfx_ggtt_invalidate(st);
+	if (bo_map.idm_bound) {
+		(void) ddi_dma_sync(bo_map.idm_handle, 0, 0,
+		    DDI_DMA_SYNC_FORKERNEL);
+	}
+	igfx_dma_map_free(&bo_map);
+	igfx_dma_free(&buf);
+	return (rc);
+}
+
+static void
+igfx_job_worker(void *arg)
+{
+	igfx_job_t *job = arg;
+	igfx_state_t *st = job->ij_state;
+	boolean_t canceled;
+	int rc = -1;
+
+	mutex_enter(&st->is_job_lock);
+	canceled = job->ij_canceled;
+	mutex_exit(&st->is_job_lock);
+	if (!canceled)
+		rc = igfx_run_job(st, job);
+
+	mutex_enter(&st->is_job_lock);
+	canceled = job->ij_canceled;
+	list_remove(&st->is_jobs, job);
+	mutex_exit(&st->is_job_lock);
+
+	if (!canceled && rc != -2) {
+		(void) gfx_accel_job_complete(&st->is_accel_provider,
+		    job->ij_job_id, rc == 0 ? GFX_ACCEL_COMPLETE_OK :
+		    GFX_ACCEL_COMPLETE_ERROR);
+	}
+	kmem_free(job, sizeof (*job));
+}
+
+static int
+igfx_accel_submit_job(void *arg, const gfx_accel_job_desc_t *desc)
+{
+	igfx_state_t *st = arg;
+	igfx_job_t *job;
+
+	if (desc == NULL || desc->gajd_size != sizeof (*desc) ||
+	    desc->gajd_version != GFX_ACCEL_JOB_DESC_VERSION ||
+	    desc->gajd_reserved != 0)
+		return (EINVAL);
+	if (desc->gajd_engine != 0 ||
+	    desc->gajd_flags != GFX_JOB_FLAG_NONE ||
+	    desc->gajd_vm_id != 0)
+		return (EINVAL);
+	if (desc->gajd_bo_kvaddr == NULL || desc->gajd_bo_size == 0 ||
+	    desc->gajd_bo_size < 2 * sizeof (uint32_t) ||
+	    desc->gajd_bo_size >
+	    (uint64_t)IGFX_GGTT_JOB_MAX_PAGES * PAGESIZE ||
+	    (desc->gajd_bo_size & (PAGESIZE - 1)) != 0 ||
+	    ((uintptr_t)desc->gajd_bo_kvaddr & (PAGESIZE - 1)) != 0)
+		return (EINVAL);
+	if (st->is_taskq == NULL)
+		return (ENXIO);
+	job = kmem_zalloc(sizeof (*job), KM_NOSLEEP);
+	if (job == NULL)
+		return (ENOMEM);
+	list_link_init(&job->ij_link);
+	job->ij_state = st;
+	job->ij_job_id = desc->gajd_job_id;
+	job->ij_bo_id = desc->gajd_bo_id;
+	job->ij_bo_size = desc->gajd_bo_size;
+	job->ij_vm_id = desc->gajd_vm_id;
+	job->ij_bo_kvaddr = (caddr_t)desc->gajd_bo_kvaddr;
+	job->ij_engine = desc->gajd_engine;
+	job->ij_flags = desc->gajd_flags;
+
+	mutex_enter(&st->is_job_lock);
+	list_insert_tail(&st->is_jobs, job);
+	mutex_exit(&st->is_job_lock);
+	if (ddi_taskq_dispatch(st->is_taskq, igfx_job_worker, job,
+	    DDI_NOSLEEP) != DDI_SUCCESS) {
+		mutex_enter(&st->is_job_lock);
+		list_remove(&st->is_jobs, job);
+		mutex_exit(&st->is_job_lock);
+		kmem_free(job, sizeof (*job));
+		return (ENOMEM);
+	}
+	return (0);
 }
 
 /*ARGSUSED*/
 static void
 igfx_accel_cancel(void *arg, uint64_t job_id)
 {
-	(void) arg;
-	(void) job_id;
+	igfx_state_t *st = arg;
+	igfx_job_t *job;
+
+	mutex_enter(&st->is_job_lock);
+	for (job = list_head(&st->is_jobs); job != NULL;
+	    job = list_next(&st->is_jobs, job)) {
+		if (job->ij_job_id == job_id) {
+			job->ij_canceled = B_TRUE;
+			break;
+		}
+	}
+	mutex_exit(&st->is_job_lock);
+}
+
+static void
+igfx_init_jobs(igfx_state_t *st)
+{
+	mutex_init(&st->is_job_lock, NULL, MUTEX_DRIVER, NULL);
+	list_create(&st->is_jobs, sizeof (igfx_job_t),
+	    offsetof(igfx_job_t, ij_link));
+	st->is_taskq = NULL;
+}
+
+static void
+igfx_cleanup_jobs(igfx_state_t *st)
+{
+	igfx_job_t *job;
+
+	mutex_enter(&st->is_job_lock);
+	while ((job = list_head(&st->is_jobs)) != NULL) {
+		list_remove(&st->is_jobs, job);
+		kmem_free(job, sizeof (*job));
+	}
+	mutex_exit(&st->is_job_lock);
+	list_destroy(&st->is_jobs);
+	mutex_destroy(&st->is_job_lock);
 }
 
 static void
@@ -609,7 +913,7 @@ igfx_init_provider(igfx_state_t *st, int instance)
 	(void) memset(&st->is_accel_ops, 0, sizeof (st->is_accel_ops));
 	st->is_accel_ops.gao_size = sizeof (gfx_accel_ops_t);
 	st->is_accel_ops.gao_version = GFX_ACCEL_OPS_VERSION;
-	st->is_accel_ops.gao_submit = igfx_accel_submit;
+	st->is_accel_ops.gao_submit_job = igfx_accel_submit_job;
 	st->is_accel_ops.gao_cancel = igfx_accel_cancel;
 
 	(void) memset(&st->is_accel_provider, 0,
@@ -652,6 +956,11 @@ igfx_cleanup_registration(igfx_state_t *st)
 	if (st->is_provider_registered) {
 		(void) gfx_accel_provider_unregister(&st->is_accel_provider);
 		st->is_provider_registered = B_FALSE;
+	}
+	if (st->is_taskq != NULL) {
+		ddi_taskq_wait(st->is_taskq);
+		ddi_taskq_destroy(st->is_taskq);
+		st->is_taskq = NULL;
 	}
 	if (st->is_memory_registered) {
 		(void) gfx_memory_domain_unregister(&st->is_memory_domain);
@@ -728,6 +1037,7 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	}
 	st->is_dip = dip;
 	igfx_init_provider(st, instance);
+	igfx_init_jobs(st);
 
 	if (pci_config_setup(dip, &st->is_cfg) != DDI_SUCCESS) {
 		cmn_err(CE_WARN, "igfx: pci_config_setup failed");
@@ -842,20 +1152,31 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 
 	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_provider", 0) != 0) {
+		char tqname[32];
+
+		(void) snprintf(tqname, sizeof (tqname), "igfx%u_jobs",
+		    instance);
+		st->is_taskq = ddi_taskq_create(dip, tqname, 1,
+		    TASKQ_DEFAULTPRI, 0);
+		if (st->is_taskq == NULL) {
+			cmn_err(CE_WARN, "igfx: cannot create job taskq");
+			goto fail;
+		}
 		if (igfx_register_provider(st) != 0) {
 			cmn_err(CE_WARN,
 			    "igfx: accelerator provider registration failed");
 			goto fail;
 		}
 		cmn_err(CE_NOTE,
-		    "igfx: accelerator provider registered; core job "
-		    "execution is not implemented yet");
+		    "igfx: accelerator provider registered; restricted "
+		    "core BO job execution enabled");
 	}
 
 	return (DDI_SUCCESS);
 
 fail:
 	igfx_cleanup_registration(st);
+	igfx_cleanup_jobs(st);
 	igfx_release(st);
 	ddi_soft_state_free(igfx_state, instance);
 	return (DDI_FAILURE);
@@ -876,6 +1197,7 @@ igfx_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 		return (DDI_FAILURE);
 
 	igfx_cleanup_registration(st);
+	igfx_cleanup_jobs(st);
 	igfx_release(st);
 	ddi_soft_state_free(igfx_state, instance);
 	return (DDI_SUCCESS);

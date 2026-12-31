@@ -8,8 +8,10 @@ writes a known pattern through GGTT to system memory and reads it back from
 the CPU. With `bringup_provider=1` it also registers a restricted accelerator
 provider role, one blitter engine descriptor and an accelerator-owned
 system-memory domain with core; registration and teardown were runtime-tested
-on the host, but core job execution is not wired to BO/VM state yet and fails
-closed. This is not a full `I01` acceptance result yet; no interrupt handler,
+on the host. A restricted `gao_submit_job` path maps a core BO into a
+saved/restored GGTT window, runs the blitter store batch on a taskq and
+completes the core job fence; it is implemented but not yet runtime-validated.
+This is not a full `I01` acceptance result yet; no interrupt handler,
 GPUVM/PPGTT isolation, command validation or display programming is
 implemented. The host was left unbound with `igfx` unloaded and SLiM disabled.
 
@@ -117,7 +119,10 @@ separate milestone and is currently blocked on recording the exact output path.
    mapping of a core system-memory BO, engine ring/command submission,
    interrupt/fence completion and CPU readback of a deterministic GPU result.
    Keep submission restricted to the test/privileged path; no unprivileged
-   render node claims yet.
+   render node claims yet. Progress: core provider `gao_submit_job` and
+   restricted igfx core-BO GGTT mapping/taskq execution with polling and core
+   fence completion are implemented; interrupt wiring and runtime validation
+   remain.
 4. **GPUVM and isolation (`C06`, `C07`, `C08`):** add PPGTT-backed GPUVM
    bind/replace/unbind, translation invalidation, command validation, buffer
    clearing, fault containment and reset/timeout handling. Only then advertise
@@ -147,8 +152,8 @@ igfx: accelerator provider registered; core job execution is not implemented yet
 
 `gate_f_igfx_provider /devices/pseudo/gfx@0:render2` exited 0, verifying the
 render-node identity, `igfx-bcs0` engine descriptor, accelerator-owned BO
-accounting, queue lifecycle, and that core job submission fails closed with
-job state `ERROR` until BO/VM/job execution exists. Detaching/offlining
+accounting, queue lifecycle, and that a no-BO core job submission fails
+closed with job state `ERROR`. Detaching/offlining
 `/pci@0,0/display@2` and unloading `igfx` removed the render node cleanly; the
 temporary alias, module copy, configuration and path mapping were then
 removed and the device left unbound. The test binary is hardware-only and is
@@ -235,8 +240,11 @@ This is probe identity/BAR-mapping evidence only, not `I01` or `I02` evidence.
 
 Read-only target inspection is listed in `docs/gfx/targets.md`. With
 `bringup_provider=1`, the dedicated provider-registration contract is
-`gate_f_igfx_provider <render-node>`; it is not part of the default synthetic
-suite because it requires the attached hardware. After the probe module and
+`gate_f_igfx_provider <render-node>` and `gate_f_igfx_job <render-node>`;
+they are not part of the default synthetic suite because they require the
+attached hardware. The job test is the planned restricted I01 data-path
+contract (CPU pattern in a core BO, GPU blitter store, core fence wait, CPU
+readback) and its runtime result is still pending. After the probe module and
 hardware test exist, runtime commands will be added here and
 in the test harness (for example a dedicated Gate F Intel test invoked with
 the exact device and output arguments). Each hardware result must record:
