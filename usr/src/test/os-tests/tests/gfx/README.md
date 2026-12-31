@@ -34,7 +34,7 @@ make
 ./gate_d_race /dev/gfx/display0 /dev/gfx/render0
 ./gate_e_display /dev/gfx/display0 /dev/gfx/render0
 ./gate_e_split /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1 /dev/gfx/render1
-./gate_h_leases /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1
+./gate_e_leases /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1
 ```
 
 The tests are not installed by the package.
@@ -136,9 +136,9 @@ ownership-revocation stress. The test unloads and reloads `vgfxd`/`vgfxa` and
 therefore needs the same privilege and paused-syseventd environment as the
 withdrawal tests.
 
-### Gate H display leases
+### Gate E display leases
 
-`gate_h_leases` covers owner-only lease creation, lease FD export/import,
+`gate_e_leases` covers owner-only lease creation, lease FD export/import,
 wrong-node and cross-provider rejection, lease-mediated ownership handoff,
 revocation terminalizing pending/active commits and releasing scanout,
 revocation while the lessee is not owner, creator-death revocation, lessee

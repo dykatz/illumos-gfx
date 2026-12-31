@@ -2216,6 +2216,8 @@ gfx_sync_error_locked(gfx_sync_t *s)
 {
 	if (s->gsy_error)
 		return;
+	if (s->gsy_kind == GFX_SYNC_KIND_FENCE && s->gsy_signaled)
+		return;
 	s->gsy_error = B_TRUE;
 	gfx_sync_notify_locked(s);
 }

@@ -248,4 +248,4 @@ fi
 "$TESTDIR/gate_d_race" "$@"
 "$TESTDIR/gate_e_display" "$@"
 "$TESTDIR/gate_e_split" "$@"
-"$TESTDIR/gate_h_leases" "$@"
+"$TESTDIR/gate_e_leases" "$@"

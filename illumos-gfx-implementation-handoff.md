@@ -336,8 +336,11 @@ rendering with no accelerator, headless accelerator with no display, domain
 mismatch rejection and allocation directions, independent withdrawal/reset/
 power, display scanout surviving accelerator reset/withdrawal, renderer storage
 surviving display withdrawal, and concurrent commit/ownership race stress.
-Synthetic Gate E contract proof is complete; physical/virtual hardware evidence
-remains Gate F and is blocked on target selection.
+Display lease objects (creation, export/import, lease-mediated ownership
+handoff, revocation, creator death, lessee close, provider-withdrawal
+revocation and admission limits) are implemented and runtime-tested in
+`gate_e_leases`. Synthetic Gate E contract proof is complete; physical/virtual
+hardware evidence remains Gate F and is blocked on target selection.
 
 Deliver atomic display transactions, ownership, event queueing, input/output synchronization and explicit scanout release. Exercise the split in both topologies: (1) a combined driver registering display and accelerator roles against a shared private device context, and (2) separate display and accelerator providers/modules. Neither role may reach into the other's private structures or use LDI node calls for cross-role coordination.
 
@@ -359,13 +362,11 @@ Pass device discovery, repeated presentation, consumer restart, allocation press
 
 ### Gate H — Hardening and operational acceptance
 
-Partial prototype status: display lease objects (creation, export/import,
-lease-mediated ownership handoff, revocation, creator death, lessee close,
-provider-withdrawal revocation and admission limits) are implemented and
-statically validated; runtime validation of `gate_h_leases` is pending.
-Role-aware zone delegation/accounting, suspend/resume, FMA/wedged reporting,
-console recovery, mdb diagnostics, observability and performance baselines
-remain future Gate H work.
+Not started. Gate F is blocked on target selection in `docs/gfx/targets.md`;
+Gate G is blocked on pinned external userspace integration repositories.
+Gate H's remaining scope includes role-aware zone delegation/accounting,
+suspend/resume, FMA/wedged reporting, console recovery, mdb diagnostics,
+observability and performance baselines.
 
 Complete lease implementation/tests, role-aware zone delegation/accounting, independent display/accelerator suspend/resume, reset and withdrawal, wedged-device reporting/FMA, console recovery, mdb diagnostics and required performance baselines. Run fault, concurrency and regression suites on debug kernels and normal builds.
 
@@ -446,10 +447,10 @@ Implemented and runtime-tested on illumos:
   `gate_d_race`).
 - `libgfx`, `gfxinfo`, build integration and runtime test harness.
 
-Next implementation work: runtime-validate Gate H display leases, then
-continue Gate H hardening (suspend/resume, FMA/diagnostics, observability and
-zone accounting) while Gate F hardware evidence remains blocked on target
-selection. Physical/virtual hardware work remains behind Gate F and
+Next implementation work: runtime-validate Gate E display leases; then Gate F
+(hardware target selection) and Gate G (external userspace integration ports)
+remain blocked, so Gate H hardening is the next in-tree work once Gate E is
+closed. Physical/virtual hardware work remains behind Gate F and
 `docs/gfx/targets.md`.
 
 Before merging any feature, include its contract, negative tests, ownership

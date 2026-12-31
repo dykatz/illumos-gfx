@@ -213,7 +213,7 @@ teardown or complete. Module reload attaches a fresh role instance and new
 opens see only the new provider; quarantined handles remain bound to the old
 role record until their final references drop.
 
-## Display leases (Gate H)
+## Display leases (Gate E)
 
 Lease objects live in their own core list under `gfx_lock`. Each lease holds
 an explicit provider reference and creator-open reference; each per-open lease

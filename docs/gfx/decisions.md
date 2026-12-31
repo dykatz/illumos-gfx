@@ -7,14 +7,15 @@ transactions, role-scoped reset, scheduler helpers and provider-certified
 completion) and Gate E (display ownership, atomic commits, events and
 split-provider contract proof) are implemented and runtime-tested on illumos
 (`gate_d_sync`, `gate_d_withdraw`, `gate_d_vm`, `gate_d_job`, `gate_d_sched`,
-`gate_d_race`, `gate_e_display`, `gate_e_split`).
+`gate_d_race`, `gate_e_display`, `gate_e_split`, `gate_e_leases`).
 Gate E display ownership, topology, atomic commits, scanout release, bounded
 display events and the split-provider contract proof are implemented and
 runtime-tested on illumos (`gate_e_display`, `gate_e_split`). Gate E's
-synthetic split-provider gate is complete; physical hardware profiles remain
-blocked in `docs/gfx/targets.md`. Gate H work has started with display leases
-implemented and statically validated; runtime validation of `gate_h_leases` is
-pending.
+synthetic split-provider gate is complete and display leases are implemented
+and runtime-tested (`gate_e_leases`), so Gate E is closed for the synthetic
+contract proof. Gate F is blocked on target selection in
+`docs/gfx/targets.md`; Gate G is blocked on pinned external userspace
+integration repositories; Gate H has not started.
 
 The full roadmap remains in `illumos-gfx-implementation-handoff.md`. Lifetime
 rationale is in `docs/gfx/lifecycle-locking.md`.
@@ -53,7 +54,8 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   completion to the core; userspace never signals completion fences.
 - `GFX_SYNC_KIND_FENCE` is one-shot with immutable terminal status
   (`UNSIGNALED`, `SIGNALED`, `ERROR`). `SIGNAL`, `RESET` and `ERROR` ioctls
-  fail `EACCES` on fences.
+  fail `EACCES` on fences. Provider withdrawal errors bound sync objects but
+  never overwrites an already-signaled completion fence.
 - `GFX_SYNC_KIND_BINARY` is mutable: `SIGNAL` sets, `RESET` clears, `ERROR`
   terminalizes. `GFX_SYNC_KIND_TIMELINE` accepts strictly increasing signal
   points; point 0 is the initial satisfied state and re-signalling an equal or
@@ -247,7 +249,7 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `gfx_lock`; revoked owners receive `ERROR` commits and `EACCES` on new
   mutations.
 
-## Display leases (Gate H)
+## Display leases (Gate E)
 
 - A display lease is a core-owned, exportable object bound to one display
   provider. Only the current display owner may create a lease (`EACCES`

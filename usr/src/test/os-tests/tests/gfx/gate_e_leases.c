@@ -539,7 +539,7 @@ main(int argc, char *argv[])
 	    gfx_display_owner_query(b, &owner) != 0 ||
 	    owner.gdo_present != 0 || owner.gdo_active_scanouts != 0 ||
 	    gfx_display_commit_query(b, commit5, &cq) != 0 ||
-	    cq.gdcq_state != GFX_DISPLAY_STATE_ERROR ||
+	    cq.gdcq_state != GFX_DISPLAY_STATE_COMPLETED ||
 	    gfx_sync_query(b, rfence5, &sq) != 0 ||
 	    sq.gsq_status != GFX_SYNC_STATUS_SIGNALED) {
 		(void) fprintf(stderr, "withdrawal lease state mismatch\n");
@@ -611,7 +611,7 @@ main(int argc, char *argv[])
 		    (unsigned long long)now, (unsigned long long)base);
 		goto out;
 	}
-	(void) printf("gate-h-leases: ok\n");
+	(void) printf("gate-e-leases: ok\n");
 	rc = EXIT_SUCCESS;
 
 out:
