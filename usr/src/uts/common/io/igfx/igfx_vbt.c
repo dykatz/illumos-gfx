@@ -31,11 +31,14 @@
 #define	IGFX_VBT_ROM_MAX_SIZE		(16U * 1024U * 1024U)
 #define	IGFX_VBT_HEADER_MIN		48U
 #define	IGFX_VBT_BDB_HEADER_MIN		22U
+#define	IGFX_VBT_BDB_SIG		"BIOS_DATA_BLOCK"
+#define	IGFX_VBT_BDB_SIG_LEN		15U
 #define	IGFX_VBT_SECTION_GENERAL_DEFS	2U
 #define	IGFX_VBT_CHILD_MIN		33U
 #define	IGFX_PCI_ASLS			0xfc
-#define	IGFX_OPREGION_SIZE		8192U
-#define	IGFX_OPREGION_VBT_OFFSET	0x400U
+#define	IGFX_OPREGION_SIZE		32768U
+#define	IGFX_OPREGION_SIG		"IntelGraphicsMem"
+#define	IGFX_OPREGION_SIG_LEN		16U
 
 typedef struct igfx_phys_map {
 	pci_regspec_t	ipm_rs;
@@ -82,7 +85,12 @@ igfx_vbt_map_phys(dev_info_t *dip, uint64_t phys, size_t len,
 	bdfr &= ~(uint32_t)PCI_REG_REG_M;
 	ddi_prop_free(regs);
 
-	map->ipm_rs.pci_phys_hi = PCI_ADDR_MEM32 | bdfr;
+	/*
+	 * Mark the address relocatable so the PCI nexus does not substitute
+	 * the device's reg-property BAR address for the physical OpRegion
+	 * address.  We are mapping firmware system memory, not a device BAR.
+	 */
+	map->ipm_rs.pci_phys_hi = PCI_ADDR_MEM32 | PCI_REG_REL_M | bdfr;
 	map->ipm_rs.pci_phys_mid = 0;
 	map->ipm_rs.pci_phys_low = (uint_t)phys;
 	map->ipm_rs.pci_size_hi = 0;
@@ -221,16 +229,33 @@ igfx_vbt_find_parse(igfx_vbt_info_t *info, const uint8_t *base,
 	info->ivi_vbt_version = igfx_vbt_rd16(base + off + 20);
 	vbt_size = igfx_vbt_rd16(base + off + 24);
 	info->ivi_vbt_size = vbt_size;
-	if (vbt_size < IGFX_VBT_HEADER_MIN || vbt_size > len - off)
+	if (vbt_size < IGFX_VBT_HEADER_MIN || vbt_size > len - off) {
+		cmn_err(CE_WARN,
+		    "igfx: vbt invalid size off=0x%x version=%u "
+		    "size=0x%x len=0x%x", off, info->ivi_vbt_version,
+		    vbt_size, len);
 		return (-1);
+	}
 	bdb_offset = igfx_vbt_rd32(base + off + 28);
 	info->ivi_bdb_offset = bdb_offset;
 	if (bdb_offset < IGFX_VBT_HEADER_MIN ||
-	    bdb_offset + IGFX_VBT_BDB_HEADER_MIN > vbt_size)
+	    bdb_offset + IGFX_VBT_BDB_HEADER_MIN > vbt_size) {
+		cmn_err(CE_WARN,
+		    "igfx: vbt invalid bdb offset off=0x%x "
+		    "bdb_off=0x%x size=0x%x", off, bdb_offset,
+		    vbt_size);
 		return (-1);
+	}
 	bdb = base + off + bdb_offset;
-	if (memcmp(bdb, "BIOS_DATA_BLOCK", 16) != 0)
+	if (memcmp(bdb, IGFX_VBT_BDB_SIG, IGFX_VBT_BDB_SIG_LEN) != 0) {
+		cmn_err(CE_WARN,
+		    "igfx: vbt invalid bdb signature off=0x%x "
+		    "bdb_off=0x%x head=%08x %08x %08x %08x",
+		    off, bdb_offset, igfx_vbt_rd32(bdb),
+		    igfx_vbt_rd32(bdb + 4), igfx_vbt_rd32(bdb + 8),
+		    igfx_vbt_rd32(bdb + 12));
 		return (-1);
+	}
 	info->ivi_bdb_found = B_TRUE;
 	info->ivi_bdb_version = igfx_vbt_rd16(bdb + 16);
 	bdb_header_size = igfx_vbt_rd16(bdb + 18);
@@ -253,6 +278,11 @@ igfx_vbt_probe(dev_info_t *dip, ddi_acc_handle_t cfg, igfx_vbt_info_t *info)
 	uint32_t rom_size;
 	uint32_t asls;
 	uint32_t opregion_addr;
+	uint32_t opregion_off;
+	uint32_t map_len;
+	uint32_t region_len;
+	uint32_t i;
+	const uint8_t *region;
 	int rc = -1;
 
 	if (info == NULL)
@@ -293,28 +323,51 @@ igfx_vbt_probe(dev_info_t *dip, ddi_acc_handle_t cfg, igfx_vbt_info_t *info)
 	}
 
 	asls = pci_config_get32(cfg, IGFX_PCI_ASLS);
-	opregion_addr = asls & ~(uint32_t)(PAGESIZE - 1);
+	opregion_off = asls & (uint32_t)(PAGESIZE - 1);
+	opregion_addr = asls - opregion_off;
 	if (opregion_addr == 0)
 		return (-1);
-	info->ivi_opregion_addr = opregion_addr;
-	if (igfx_vbt_map_phys(dip, opregion_addr, IGFX_OPREGION_SIZE,
-	    &map) != 0) {
+	info->ivi_opregion_addr = asls;
+	map_len = opregion_off + IGFX_OPREGION_SIZE;
+	if (igfx_vbt_map_phys(dip, opregion_addr, map_len, &map) != 0) {
 		cmn_err(CE_WARN,
 		    "igfx: vbt cannot map OpRegion phys=0x%x size=0x%x",
-		    opregion_addr, IGFX_OPREGION_SIZE);
+		    opregion_addr, map_len);
 		return (-1);
 	}
-	if (memcmp(map.ipm_base, "IntelGraphicsMem", 16) == 0) {
-		cmn_err(CE_NOTE,
-		    "igfx: OpRegion signature found phys=0x%x",
-		    opregion_addr);
-	} else {
-		cmn_err(CE_WARN,
-		    "igfx: OpRegion signature missing phys=0x%x",
-		    opregion_addr);
+	region = (const uint8_t *)map.ipm_base;
+	region_len = (uint32_t)map.ipm_len;
+	for (i = 0; i + IGFX_OPREGION_SIG_LEN <= region_len; i++) {
+		if (memcmp(region + i, IGFX_OPREGION_SIG,
+		    IGFX_OPREGION_SIG_LEN) == 0)
+			break;
 	}
-	rc = igfx_vbt_find_parse(info, (const uint8_t *)map.ipm_base,
-	    IGFX_OPREGION_SIZE, B_TRUE);
+	if (i + IGFX_OPREGION_SIG_LEN > region_len) {
+		cmn_err(CE_WARN,
+		    "igfx: OpRegion signature missing phys=0x%x "
+		    "asls=0x%x", opregion_addr, asls);
+		cmn_err(CE_WARN,
+		    "igfx: OpRegion head[0] %08x %08x %08x %08x",
+		    igfx_vbt_rd32(region), igfx_vbt_rd32(region + 4),
+		    igfx_vbt_rd32(region + 8),
+		    igfx_vbt_rd32(region + 12));
+		cmn_err(CE_WARN,
+		    "igfx: OpRegion head[1] %08x %08x %08x %08x",
+		    igfx_vbt_rd32(region + 16),
+		    igfx_vbt_rd32(region + 20),
+		    igfx_vbt_rd32(region + 24),
+		    igfx_vbt_rd32(region + 28));
+		igfx_vbt_unmap_phys(dip, &map);
+		return (-1);
+	}
+	region += i;
+	region_len -= i;
+	cmn_err(CE_NOTE,
+	    "igfx: OpRegion signature found phys=0x%x asls=0x%x "
+	    "offset=0x%x size=0x%x version=0x%x",
+	    opregion_addr, asls, i, igfx_vbt_rd32(region + 16),
+	    igfx_vbt_rd32(region + 20));
+	rc = igfx_vbt_find_parse(info, region, region_len, B_TRUE);
 	igfx_vbt_unmap_phys(dip, &map);
 	return (rc);
 }
@@ -351,12 +404,15 @@ igfx_vbt_log(const igfx_vbt_info_t *info)
 	}
 	cmn_err(CE_NOTE,
 	    "igfx: vbt source=%s rom=0x%x opregion=0x%x off=0x%x "
-	    "version=%u bdb=%u bdb_size=0x%x children=%u child_size=%u",
+	    "vbt_size=0x%x version=%u bdb_off=0x%x bdb_found=%u "
+	    "bdb=%u bdb_size=0x%x children=%u child_size=%u",
 	    info->ivi_from_opregion ? "opregion" : "rom",
 	    info->ivi_rom_addr, info->ivi_opregion_addr,
-	    info->ivi_vbt_offset, info->ivi_vbt_version,
-	    info->ivi_bdb_version, info->ivi_bdb_size,
-	    info->ivi_child_count, info->ivi_child_size);
+	    info->ivi_vbt_offset, info->ivi_vbt_size,
+	    info->ivi_vbt_version, info->ivi_bdb_offset,
+	    info->ivi_bdb_found, info->ivi_bdb_version,
+	    info->ivi_bdb_size, info->ivi_child_count,
+	    info->ivi_child_size);
 	for (i = 0; i < info->ivi_child_count; i++) {
 		const igfx_vbt_child_t *c = &info->ivi_children[i];
 
