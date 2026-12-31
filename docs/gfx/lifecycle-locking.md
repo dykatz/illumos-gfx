@@ -199,6 +199,20 @@ Display event queues are fixed per-open ring buffers, so event posting under
 the open's dropped counter and preserves sequence gaps. Poll waiters register
 on the per-open pollhead; event posting and provider withdrawal wake them.
 
+## Split provider modules (Gate E)
+
+`vgfxd` and `vgfxa` are separate kernel modules built from the synthetic
+provider implementation with compile-time role and name-prefix selection. Each
+module owns its own soft state, provider record, memory-domain entries and
+completion pools; neither calls the other. The combined `vgfx` module continues
+to register both roles against one shared context. Role records and domain
+entries are still core-owned registrations pinned by opens, BOs, exports,
+attachments, commits and scanout references, so module unload withdraws only
+that role and its nodes while existing core objects remain safe to query,
+teardown or complete. Module reload attaches a fresh role instance and new
+opens see only the new provider; quarantined handles remain bound to the old
+role record until their final references drop.
+
 ## Memory domains
 
 Domains are registry entries with owner, name, capability set, import mask,

@@ -9,9 +9,10 @@ runtime-tested on illumos (`gate_d_sync`, `gate_d_withdraw`, `gate_d_vm`,
 `gate_d_job`, `gate_d_sched`, `gate_d_race`, `gate_e_display`).
 Gate E display ownership, topology, atomic commits, scanout release and
 bounded display events are implemented and runtime-tested on illumos
-(`gate_e_display`). Split-provider module topology and Gate E split-topology
-stress tests remain future work. Physical hardware profiles are blocked in
-`docs/gfx/targets.md`.
+(`gate_e_display`). Separate display-only (`vgfxd`) and accelerator-only
+(`vgfxa`) provider modules and split-topology tests (`gate_e_split`) are
+implemented and statically validated; runtime validation of the split phase is
+pending. Physical hardware profiles are blocked in `docs/gfx/targets.md`.
 
 The full roadmap remains in `illumos-gfx-implementation-handoff.md`. Lifetime
 rationale is in `docs/gfx/lifecycle-locking.md`.
@@ -214,6 +215,35 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `POLLIN` for queued events and `POLLERR` after provider withdrawal. Provider
   withdrawal terminalizes commits, releases scanout, clears ownership and
   posts `OWNER_CHANGED`/`DISPLAY_LOST` events.
+
+## Split-provider topology (Gate E)
+
+- Synthetic providers are available in both required topologies: the combined
+  `vgfx` module registers display and accelerator roles against one private
+  context (`display0`/`render0`), while `vgfxd` and `vgfxa` are separate
+  display-only and accelerator-only modules (`display1`/`render1`) with
+  distinct provider names, memory-domain namespaces and independent module
+  lifetimes. The role-specific modules reuse the synthetic provider
+  implementation with compile-time role/prefix selection; the core still sees
+  ordinary independent role providers.
+- Provider registration allocates role instances independently, so split
+  providers attach in either order (display before accelerator or accelerator
+  before display) and withdraw independently. Software rendering on the
+  display-only provider works with the accelerator module unloaded; headless
+  BO/VM/job/reset work on the accelerator-only provider works with the display
+  module unloaded.
+- Cross-provider sharing uses only core BOs, exports/imports, fences and
+  memory-domain compatibility checks. Core-owned domains registered by either
+  module are usable by both roles when constraints match; display-local and
+  accelerator-local domains reject incompatible scanout/attachment with
+  `ENOTSUP`.
+- Accelerator reset or withdrawal leaves active display scanout pinned and its
+  release fence unsignaled until explicit disable/supersession. Display
+  withdrawal terminalizes display commits and releases scanout while renderer
+  BOs, exports, VM bindings and jobs remain valid through their own
+  references. Concurrent commits and ownership revocation are serialized under
+  `gfx_lock`; revoked owners receive `ERROR` commits and `EACCES` on new
+  mutations.
 
 ## Exported objects and BOs
 

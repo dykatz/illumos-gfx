@@ -59,6 +59,8 @@ GENSTUBS_OBJS += $(COMMON_GENSTUBS_OBJS) $($(MACH)_GENSTUBS_OBJS)
 GFXCORE_OBJS += gfxcore.o
 GFX_OBJS += gfx.o
 VGFX_OBJS += vgfx.o
+VGFXD_OBJS += vgfxd.o
+VGFXA_OBJS += vgfxa.o
 
 
 

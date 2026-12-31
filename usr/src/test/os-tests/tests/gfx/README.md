@@ -33,6 +33,7 @@ make
 ./gate_d_sched /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_race /dev/gfx/display0 /dev/gfx/render0
 ./gate_e_display /dev/gfx/display0 /dev/gfx/render0
+./gate_e_split /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1 /dev/gfx/render1
 ```
 
 The tests are not installed by the package.
@@ -119,6 +120,20 @@ and poll behavior, and bounded event-queue overflow recovery. Controlled
 `TEST_DELAYED`/`TEST_FAIL`/`TEST_STUCK` display flags are synthetic and are
 not hardware evidence. Split-provider module topologies remain future Gate E
 work.
+
+### Gate E split-provider topology
+
+`gate_e_split` runs against combined `vgfx` (`display0`/`render0`) and separate
+`vgfxd`/`vgfxa` (`display1`/`render1`) providers. It covers provider identity
+and role separation, display-local/accelerator-local/core memory-domain
+mismatch rejection and allocation directions, software rendering with the
+accelerator module unloaded, headless accelerator operation with the display
+module unloaded, both provider attach orders through module reload, display
+scanout surviving accelerator reset and withdrawal, renderer storage surviving
+display withdrawal, independent provider reload, and concurrent commit and
+ownership-revocation stress. The test unloads and reloads `vgfxd`/`vgfxa` and
+therefore needs the same privilege and paused-syseventd environment as the
+withdrawal tests.
 
 ### Gate D reset and concurrency races
 

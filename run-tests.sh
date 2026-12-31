@@ -98,14 +98,20 @@ load_modules()
 	}
 
 	unload_module vgfx || return 1
+	unload_module vgfxd || return 1
+	unload_module vgfxa || return 1
 	unload_module gfx || return 1
 	unload_module gfxcore || return 1
 
 	$PRIV cp -f "$MODDIR/gfx" "/kernel/drv/$MACH64/gfx"
 	$PRIV cp -f "$MODDIR/vgfx" "/kernel/drv/$MACH64/vgfx"
+	$PRIV cp -f "$MODDIR/vgfxd" "/kernel/drv/$MACH64/vgfxd"
+	$PRIV cp -f "$MODDIR/vgfxa" "/kernel/drv/$MACH64/vgfxa"
 	$PRIV cp -f "$MISCDIR/gfxcore" "/kernel/misc/$MACH64/gfxcore"
 	$PRIV cp -f "$CONFDIR/gfx.conf" /kernel/drv/gfx.conf
 	$PRIV cp -f "$CONFDIR/vgfx.conf" /kernel/drv/vgfx.conf
+	$PRIV cp -f "$CONFDIR/vgfxd.conf" /kernel/drv/vgfxd.conf
+	$PRIV cp -f "$CONFDIR/vgfxa.conf" /kernel/drv/vgfxa.conf
 
 	$PRIV /usr/sbin/modload "/kernel/misc/$MACH64/gfxcore"
 
@@ -119,6 +125,18 @@ load_modules()
 		$PRIV /usr/sbin/modload "/kernel/drv/$MACH64/vgfx"
 	else
 		$PRIV /usr/sbin/add_drv vgfx
+	fi
+
+	if grep -q '^vgfxd[[:space:]]' /etc/name_to_major; then
+		$PRIV /usr/sbin/modload "/kernel/drv/$MACH64/vgfxd"
+	else
+		$PRIV /usr/sbin/add_drv vgfxd
+	fi
+
+	if grep -q '^vgfxa[[:space:]]' /etc/name_to_major; then
+		$PRIV /usr/sbin/modload "/kernel/drv/$MACH64/vgfxa"
+	else
+		$PRIV /usr/sbin/add_drv vgfxa
 	fi
 
 	$PRIV /usr/sbin/devfsadm -i gfx
@@ -145,6 +163,24 @@ load_modules()
 	fi
 	if [ -e /devices/pseudo/gfx@0:render0 ]; then
 		$PRIV chmod 0666 /devices/pseudo/gfx@0:render0
+	fi
+	if [ -e /devices/pseudo/gfx@0:display1 ] &&
+	    [ ! -e /dev/gfx/display1 ]; then
+		$PRIV mkdir -p /dev/gfx
+		$PRIV ln -sf ../../devices/pseudo/gfx@0:display1 \
+		    /dev/gfx/display1
+	fi
+	if [ -e /devices/pseudo/gfx@0:render1 ] &&
+	    [ ! -e /dev/gfx/render1 ]; then
+		$PRIV mkdir -p /dev/gfx
+		$PRIV ln -sf ../../devices/pseudo/gfx@0:render1 \
+		    /dev/gfx/render1
+	fi
+	if [ -e /devices/pseudo/gfx@0:display1 ]; then
+		$PRIV chmod 0666 /devices/pseudo/gfx@0:display1
+	fi
+	if [ -e /devices/pseudo/gfx@0:render1 ]; then
+		$PRIV chmod 0666 /devices/pseudo/gfx@0:render1
 	fi
 }
 
@@ -211,3 +247,4 @@ fi
 "$TESTDIR/gate_d_sched" "$@"
 "$TESTDIR/gate_d_race" "$@"
 "$TESTDIR/gate_e_display" "$@"
+"$TESTDIR/gate_e_split" "$@"

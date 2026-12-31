@@ -22,6 +22,18 @@
 #include <sys/gfx/gfx_memory_provider.h>
 #include <sys/gfx/gfx_bo.h>
 
+#ifndef VGFX_PROVIDER_PREFIX
+#define	VGFX_PROVIDER_PREFIX	"vgfx"
+#endif
+
+#ifndef VGFX_ROLE_MASK
+#define	VGFX_ROLE_MASK		GFX_CAP_ALL
+#endif
+
+#ifndef VGFX_DESCRIPTION
+#define	VGFX_DESCRIPTION	"synthetic gfx provider"
+#endif
+
 #define	VGFX_EXTRA_FAIL_ALLOC	0
 #define	VGFX_EXTRA_FAIL_ATTACH	1
 #define	VGFX_EXTRA_FAIL_MAP	2
@@ -99,7 +111,7 @@ static struct dev_ops vgfx_ops = {
 };
 
 static struct modldrv modldrv = {
-	&mod_driverops, "synthetic gfx provider", &vgfx_ops
+	&mod_driverops, VGFX_DESCRIPTION, &vgfx_ops
 };
 
 static struct modlinkage modlinkage = {
@@ -463,17 +475,22 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 {
 	vgfx_extra_domain_t *extra;
 
-	if (instance == 0)
-		(void) strlcpy(st->vs_name, "vgfx", sizeof (st->vs_name));
-	else
-		(void) snprintf(st->vs_name, sizeof (st->vs_name), "vgfx%u",
-		    instance);
+	if (instance == 0) {
+		(void) strlcpy(st->vs_name, VGFX_PROVIDER_PREFIX,
+		    sizeof (st->vs_name));
+	} else {
+		(void) snprintf(st->vs_name, sizeof (st->vs_name), "%s%u",
+		    VGFX_PROVIDER_PREFIX, instance);
+	}
 	(void) snprintf(st->vs_display_mem_name,
-	    sizeof (st->vs_display_mem_name), "vgfx-display%u", instance);
+	    sizeof (st->vs_display_mem_name), "%s-display%u",
+	    VGFX_PROVIDER_PREFIX, instance);
 	(void) snprintf(st->vs_accel_mem_name,
-	    sizeof (st->vs_accel_mem_name), "vgfx-accel%u", instance);
+	    sizeof (st->vs_accel_mem_name), "%s-accel%u",
+	    VGFX_PROVIDER_PREFIX, instance);
 	(void) snprintf(st->vs_core_mem_name,
-	    sizeof (st->vs_core_mem_name), "vgfx-core%u", instance);
+	    sizeof (st->vs_core_mem_name), "%s-core%u",
+	    VGFX_PROVIDER_PREFIX, instance);
 
 	(void) memset(st->vs_connectors, 0, sizeof (st->vs_connectors));
 	(void) memset(st->vs_heads, 0, sizeof (st->vs_heads));
@@ -574,7 +591,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 
 	extra = &st->vs_extra[VGFX_EXTRA_FAIL_ALLOC];
 	(void) snprintf(extra->ved_name, sizeof (extra->ved_name),
-	    "vgfx-fail-alloc%u", instance);
+	    "%s-fail-alloc%u", VGFX_PROVIDER_PREFIX, instance);
 	vgfx_init_domain(&extra->ved_domain, extra->ved_name,
 	    GFX_MEMORY_OWNER_CORE,
 	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_CPU_MAPPABLE |
@@ -588,7 +605,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 
 	extra = &st->vs_extra[VGFX_EXTRA_FAIL_ATTACH];
 	(void) snprintf(extra->ved_name, sizeof (extra->ved_name),
-	    "vgfx-fail-attach%u", instance);
+	    "%s-fail-attach%u", VGFX_PROVIDER_PREFIX, instance);
 	vgfx_init_domain(&extra->ved_domain, extra->ved_name,
 	    GFX_MEMORY_OWNER_DISPLAY,
 	    GFX_MEMORY_CAP_DISPLAY_LOCAL | GFX_MEMORY_CAP_CPU_MAPPABLE,
@@ -600,7 +617,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 
 	extra = &st->vs_extra[VGFX_EXTRA_FAIL_MAP];
 	(void) snprintf(extra->ved_name, sizeof (extra->ved_name),
-	    "vgfx-fail-map%u", instance);
+	    "%s-fail-map%u", VGFX_PROVIDER_PREFIX, instance);
 	vgfx_init_domain(&extra->ved_domain, extra->ved_name,
 	    GFX_MEMORY_OWNER_CORE,
 	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_CPU_MAPPABLE |
@@ -614,7 +631,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 
 	extra = &st->vs_extra[VGFX_EXTRA_IOMMU];
 	(void) snprintf(extra->ved_name, sizeof (extra->ved_name),
-	    "vgfx-iommu%u", instance);
+	    "%s-iommu%u", VGFX_PROVIDER_PREFIX, instance);
 	vgfx_init_domain(&extra->ved_domain, extra->ved_name,
 	    GFX_MEMORY_OWNER_ACCEL,
 	    GFX_MEMORY_CAP_DEVICE_LOCAL | GFX_MEMORY_CAP_CPU_MAPPABLE,
@@ -706,7 +723,8 @@ vgfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		goto fail;
 
 	roles = ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
-	    "roles", GFX_CAP_DISPLAY | GFX_CAP_RENDER);
+	    "roles", VGFX_ROLE_MASK);
+	roles &= VGFX_ROLE_MASK;
 	if (roles == 0 || (roles & ~GFX_CAP_ALL) != 0)
 		goto fail;
 
