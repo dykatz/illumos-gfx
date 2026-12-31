@@ -2279,29 +2279,21 @@ igfx_cleanup_jobs(igfx_state_t *st)
 }
 
 static int
-igfx_gmbus_wait_status(igfx_state_t *st, uint32_t status, uint32_t irq_en)
+igfx_gmbus_wait_status(igfx_state_t *st, uint32_t status)
 {
 	uint32_t gmbus2;
 	int i;
 
-	igfx_mmio_write32(st, IGFX_GMBUS4, irq_en);
 	for (i = 0; i < IGFX_GMBUS_POLL_COUNT; i++) {
 		gmbus2 = igfx_mmio_read32(st, IGFX_GMBUS2);
-		if (gmbus2 == 0xffffffffU) {
-			igfx_mmio_write32(st, IGFX_GMBUS4, 0);
+		if (gmbus2 == 0xffffffffU)
 			return (-EIO);
-		}
-		if ((gmbus2 & IGFX_GMBUS_SATOER) != 0) {
-			igfx_mmio_write32(st, IGFX_GMBUS4, 0);
+		if ((gmbus2 & IGFX_GMBUS_SATOER) != 0)
 			return (-ENXIO);
-		}
-		if ((gmbus2 & status) != 0) {
-			igfx_mmio_write32(st, IGFX_GMBUS4, 0);
+		if ((gmbus2 & status) != 0)
 			return (0);
-		}
 		drv_usecwait(IGFX_GMBUS_POLL_USECS);
 	}
-	igfx_mmio_write32(st, IGFX_GMBUS4, 0);
 	return (-ETIME);
 }
 
@@ -2311,20 +2303,14 @@ igfx_gmbus_wait_idle(igfx_state_t *st)
 	uint32_t gmbus2;
 	int i;
 
-	igfx_mmio_write32(st, IGFX_GMBUS4, IGFX_GMBUS_IDLE_EN);
 	for (i = 0; i < IGFX_GMBUS_POLL_COUNT; i++) {
 		gmbus2 = igfx_mmio_read32(st, IGFX_GMBUS2);
-		if (gmbus2 == 0xffffffffU) {
-			igfx_mmio_write32(st, IGFX_GMBUS4, 0);
+		if (gmbus2 == 0xffffffffU)
 			return (-EIO);
-		}
-		if ((gmbus2 & IGFX_GMBUS_ACTIVE) == 0) {
-			igfx_mmio_write32(st, IGFX_GMBUS4, 0);
+		if ((gmbus2 & IGFX_GMBUS_ACTIVE) == 0)
 			return (0);
-		}
 		drv_usecwait(IGFX_GMBUS_POLL_USECS);
 	}
-	igfx_mmio_write32(st, IGFX_GMBUS4, 0);
 	return (-ETIME);
 }
 
@@ -2351,6 +2337,14 @@ igfx_gmbus_read_edid(igfx_state_t *st, uint8_t ddc_pin, uint8_t *buf)
 		return (-EINVAL);
 	if (igfx_mmio_read32(st, IGFX_GMBUS0) == 0xffffffffU)
 		return (-EIO);
+	/*
+	 * Keep GMBUS interrupts masked and clear any stale controller state.
+	 * GMBUS shares the GPU interrupt path; leaving its interrupt enabled
+	 * or pending can interfere with GT/BCS user-interrupt delivery.
+	 */
+	igfx_mmio_write32(st, IGFX_GMBUS4, 0);
+	igfx_mmio_write32(st, IGFX_GMBUS1, IGFX_GMBUS_SW_CLR_INT);
+	igfx_mmio_write32(st, IGFX_GMBUS1, 0);
 	igfx_mmio_write32(st, IGFX_GMBUS0,
 	    (uint32_t)ddc_pin | IGFX_GMBUS_RATE_100KHZ);
 	gmbus1 = IGFX_GMBUS_CYCLE_INDEX | IGFX_GMBUS_CYCLE_WAIT |
@@ -2359,8 +2353,7 @@ igfx_gmbus_read_edid(igfx_state_t *st, uint8_t ddc_pin, uint8_t *buf)
 	    IGFX_GMBUS_SLAVE_READ | IGFX_GMBUS_SW_RDY;
 	igfx_mmio_write32(st, IGFX_GMBUS1, gmbus1);
 	while (len > 0) {
-		rc = igfx_gmbus_wait_status(st, IGFX_GMBUS_HW_RDY,
-		    IGFX_GMBUS_HW_RDY_EN);
+		rc = igfx_gmbus_wait_status(st, IGFX_GMBUS_HW_RDY);
 		if (rc != 0)
 			return (igfx_gmbus_clear_error(st, rc));
 		val = igfx_mmio_read32(st, IGFX_GMBUS3);
@@ -2370,8 +2363,7 @@ igfx_gmbus_read_edid(igfx_state_t *st, uint8_t ddc_pin, uint8_t *buf)
 			len--;
 		}
 	}
-	rc = igfx_gmbus_wait_status(st, IGFX_GMBUS_HW_WAIT_PHASE,
-	    IGFX_GMBUS_HW_WAIT_EN);
+	rc = igfx_gmbus_wait_status(st, IGFX_GMBUS_HW_WAIT_PHASE);
 	if (rc != 0)
 		return (igfx_gmbus_clear_error(st, rc));
 	igfx_mmio_write32(st, IGFX_GMBUS1,
@@ -2379,6 +2371,8 @@ igfx_gmbus_read_edid(igfx_state_t *st, uint8_t ddc_pin, uint8_t *buf)
 	rc = igfx_gmbus_wait_idle(st);
 	if (rc != 0)
 		return (igfx_gmbus_clear_error(st, rc));
+	igfx_mmio_write32(st, IGFX_GMBUS1, IGFX_GMBUS_SW_CLR_INT);
+	igfx_mmio_write32(st, IGFX_GMBUS1, 0);
 	igfx_mmio_write32(st, IGFX_GMBUS0, 0);
 	return (0);
 }

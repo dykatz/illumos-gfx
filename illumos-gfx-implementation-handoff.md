@@ -398,11 +398,13 @@ then added and hardware-validated: GMBUS was accessible but all four exposed
 connectors reported `edid=absent rc=-1`, leaving connector status `UNKNOWN`.
 Distinct GMBUS reason reporting was added afterward; a further run reported
 `reason=timeout` on all four connectors, so the GMBUS register window was
-corrected to PCH offsets (`0xc5100`..`0xc5120`), pending hardware validation.
+corrected to PCH offsets (`0xc5100`..`0xc5120`). The next run found a valid
+EDID on HDMIB (DPA timeout, DPC NAK, DPD timeout), but the first accelerator
+job failed to observe its BCS user interrupt; the probe now keeps GMBUS
+interrupts masked and clears controller state, pending hardware validation.
 This is not yet a full core accelerator-role `I01` result or display
 `I02`/`C10` evidence; full GPUVM isolation/security, full fault containment,
-connected-output confirmation, real scanout/modesetting and console recovery
-remain.
+real scanout/modesetting and console recovery remain.
 NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
 selection. The full Gate F pass criteria below still apply.
 
@@ -515,11 +517,13 @@ runtime-validated; read-only VBT/OpRegion child enumeration is also
 runtime-validated; restricted display-provider registration/topology is also
 runtime-validated (four VBT-derived connectors, fail-closed commit, no
 scanout), and the read-only GMBUS EDID probe was hardware-validated with no
-EDID found on the exposed connectors; distinct GMBUS failure reasons showed
-uniform timeouts, and the GMBUS window was corrected to PCH offsets pending
-hardware validation. Full GPUVM isolation/security and full fault-containment
-work remain, and display bring-up remains pending connected-output
-confirmation, real scanout/modesetting programming and console recovery.
+EDID found on the exposed connectors; after correcting the GMBUS window to
+PCH offsets, HDMIB reported a valid EDID but exposed a BCS user-interrupt
+regression from GMBUS interrupt masking. The probe now keeps GMBUS interrupts
+masked and clears controller state pending hardware validation. Full GPUVM
+isolation/security and full fault-containment work remain, and display
+bring-up remains pending real scanout/modesetting programming and console
+recovery.
 `./run-tests.sh --igfx` encodes the approved
 synthetic-plus-igfx validation and cleanup workflow. Runtime hardware
 experiments await explicit approval. NVIDIA, VirtualBox and ARM targets remain blocked on

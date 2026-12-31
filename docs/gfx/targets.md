@@ -79,9 +79,12 @@ hardware-validated: GMBUS was accessible but all four exposed connectors
 reported `edid=absent rc=-1`, so no connector was marked `CONNECTED`.
 Distinct GMBUS reason reporting was added afterward; a further hardware run
 reported `reason=timeout` on all four connectors, leading to correcting the
-GMBUS register window to PCH offsets (`0xc5100`..`0xc5120`), which awaits
-hardware validation. The active connected output and DDI/DP/HDMI link state
-are not yet confirmed, and no scanout/modesetting path exists. The console is on the legacy VGA text path via `vgatext`; console
+GMBUS register window to PCH offsets (`0xc5100`..`0xc5120`). The next run
+found a valid EDID on HDMIB (`DPA` timeout, `DPC` NAK, `DPD` timeout),
+identifying an HDMI-connected output candidate, but the first accelerator job
+failed to observe its BCS user interrupt. The probe now keeps GMBUS
+interrupts masked and clears controller state, pending hardware validation.
+No scanout/modesetting path exists yet. The console is on the legacy VGA text path via `vgatext`; console
 recovery must be recorded before any hardware modesetting test. The
 accelerator role is independent of display output selection.
 

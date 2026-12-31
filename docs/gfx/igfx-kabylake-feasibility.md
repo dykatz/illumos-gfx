@@ -46,8 +46,12 @@ connector `CONNECTED` only when a valid EDID block is read; hardware runs
 probed the four exposed connectors and found no EDID, leaving them `UNKNOWN`.
 Distinct NAK/timeout/unavailable/invalid reason reporting then showed uniform
 timeouts, so the GMBUS register window was corrected to PCH offsets
-(`0xc5100`..`0xc5120`), pending hardware validation. The host was left unbound
-with `igfx` unloaded and SLiM disabled.
+(`0xc5100`..`0xc5120`). A further hardware run found a valid EDID on HDMIB
+(the other exposed connectors reported timeout/NAK), but the first accelerator
+job then failed because the BCS user interrupt was not observed. The GMBUS
+probe was changed to keep GMBUS interrupts masked and clear controller state;
+that fix awaits hardware validation. The host was left unbound with `igfx`
+unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -622,11 +626,28 @@ igfx: connector igfx-DPD port=DPD ddc=6 edid=absent reason=timeout
 The uniform timeouts pointed to the register window: on PCH-split display
 platforms GMBUS lives at the PCH offset (`0xc5100`), not the CPU offset
 (`0x5100`) used by the probe. The GMBUS register offsets were corrected to
-the PCH window (`0xc5100`..`0xc5120`) and statically validated; this fix
-awaits an approved hardware run. This remains restricted
-display-topology/provider lifecycle evidence only: no display register was
-programmed for modesetting, no scanout/modeset or commit success was
-exercised, and it is not `I02`/`C10` evidence.
+the PCH window (`0xc5100`..`0xc5120`). An approved run then produced:
+
+```
+igfx: connector igfx-DPA port=DPA ddc=3 edid=absent reason=timeout
+igfx: connector igfx-HDMIB port=HDMIB ddc=5 edid=present
+igfx: connector igfx-DPC port=DPC ddc=4 edid=absent reason=nak
+igfx: connector igfx-DPD port=DPD ddc=6 edid=absent reason=timeout
+igfx: restricted display provider registered; connectors=4
+gate-f-igfx-display: ok connectors=4
+```
+
+The display provider test passed and HDMIB was detected as connected via a
+valid EDID. However the first accelerator job then failed with
+`job fence wait: I/O error`: the engine wrote the expected destination value,
+but the BCS user interrupt was not observed. The GMBUS probe had enabled
+GMBUS interrupt masks while sharing the GPU interrupt path; it was changed to
+keep GMBUS interrupts masked and to clear GMBUS controller state before and
+after each transaction. This fix is statically validated and awaits hardware
+validation. This remains restricted display-topology/provider lifecycle
+evidence only: no display register was programmed for modesetting, no
+scanout/modeset or commit success was exercised, and it is not `I02`/`C10`
+evidence.
 
 ## Blockers and risks
 
@@ -655,13 +676,14 @@ exercised, and it is not `I02`/`C10` evidence.
   validated, while full GPUVM isolation/security, command validation, full
   fault containment and display programming remain for later stages.
 - **Display output path:** VBT/BDB child topology is recorded from the
-  OpRegion and the restricted display provider exposes it on hardware. The
-  read-only GMBUS EDID probe ran on hardware and found no EDID on the exposed
-  connectors; distinct reason reporting showed uniform timeouts, leading to
-  correcting the GMBUS window to PCH offsets (`0xc5100`..`0xc5120`), which
-  awaits hardware validation. The connected output, DDI/DP/HDMI link state
-  and console recovery path are not yet confirmed. Real display modesetting
-  remains BLOCKED until a connected output and path are established.
+  OpRegion and the restricted display provider exposes it on hardware. After
+  correcting GMBUS to PCH offsets, a valid EDID was detected on HDMIB (DPA
+  timeout, DPC NAK, DPD timeout), confirming a connected HDMI path candidate.
+  That run also exposed an accelerator BCS-interrupt regression from GMBUS
+  interrupt masking; the probe now keeps GMBUS interrupts masked and clears
+  controller state, pending hardware validation. Real display modesetting
+  remains BLOCKED until the regression fix is validated and a connected
+  output path/console recovery is established.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.
