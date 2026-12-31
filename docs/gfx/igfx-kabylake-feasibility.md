@@ -811,8 +811,10 @@ alternate -> preferred: 148.5 MHz used DPLL1 CFGCR1/2
 firmware restores (2025 PTEs matching, no restore mismatch/failure),
 including live withdrawal. An initial run completed all tests but its
 restore delta failed because the kernel ring wrapped between snapshots; the
-harness now compares the latest restore counters. Hotplug, HDMI audio and
-visual console/panel observation remain open.
+harness now compares the latest restore counters. A second approved run also
+passed (`rc=0`) with the same preferred/alternate transitions and 17
+successful restores per cycle. Hotplug, HDMI audio and visual console/panel
+observation remain open.
 
 P0.3 display lifecycle hardening is implemented and hardware-validated:
 `run-tests.sh --igfx` runs a second display-only attach (`bringup_display=1`

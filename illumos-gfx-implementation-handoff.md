@@ -561,8 +561,9 @@ for the full and display-only cycles, switching explicit EDID modes
 1920x1080@60 -> 1366x768@60 -> 1920x1080@60 with DPLL1/DDI/pipe/plane
 programming, AVI/GCP infoframes, rollback snapshots and successful
 replacement/disable release fences; each cycle logged 17 successful firmware
-restores with no mismatch/failure. Hotplug, HDMI audio and visual console
-observation remain open. P0.3 display-lifecycle hardening is hardware-validated: an approved
+restores with no mismatch/failure; a second approved run repeated `rc=0`
+with the same transitions and restore counts. Hotplug, HDMI audio and visual
+console observation remain open. P0.3 display-lifecycle hardening is hardware-validated: an approved
 `./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only
 cycles, with no render node or accelerator setup in display-only mode,
 repeated enable/disable cycles, controlled replacement-failure rollback

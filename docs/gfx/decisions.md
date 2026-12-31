@@ -428,8 +428,9 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   restores with matching 2025 PTEs and no mismatch/failure. The first run
   completed all tests but the withdrawal restore delta failed because the
   kernel log ring wrapped; the harness now compares latest restore counters
-  and the rerun passed (`rc=0`). Hotplug, HDMI audio and visual
-  console/panel observation remain open. An approved
+  and the rerun passed (`rc=0`); a subsequent repeat run also passed
+  (`rc=0`) with the same modeset transitions and restore counts. Hotplug,
+  HDMI audio and visual console/panel observation remain open. An approved
   `./run-tests.sh --igfx` run passed (`rc=0`) with
   `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB
   EDID detailed timings are 1920x1080@60 (148.5 MHz, htotal 2200, vtotal
