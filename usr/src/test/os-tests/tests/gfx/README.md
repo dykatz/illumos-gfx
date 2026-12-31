@@ -221,10 +221,13 @@ hardware-execution evidence and does not test the internal blitter self-test.
 
 ### Gate F igfx restricted BO job execution
 
-`gate_f_igfx_job` maps a core system-memory BO, submits two restricted igfx
-jobs with different CPU-provided patterns, waits on the core completion fence,
-and verifies the GPU-written values by CPU readback. It also verifies that
-missing-BO and oversized-BO jobs fail closed. With the provider interrupt path
-enabled, the job waits for the BCS user interrupt before completion. It requires
-hardware and `bringup_provider=1`; it does not test GPUVM isolation, display or
-unprivileged submission.
+`gate_f_igfx_job` maps a core system-memory BO, submits restricted igfx jobs
+with different CPU-provided patterns, waits on the core completion fence, and
+verifies the GPU-written values by CPU readback. It also verifies that
+missing-BO and oversized-BO jobs fail closed, and exercises persistent per-VM
+PPGTT mappings: multiple mappings across 2 MiB regions, a 2-page mapping
+crossing a 2 MiB boundary, overlapping replace, unbind/VA reuse, read-only
+mapping rejection and unmap while a dependent job is pending. With the provider
+interrupt path enabled, jobs wait for the BCS user interrupt before completion.
+It requires hardware and `bringup_provider=1`; it does not test full GPUVM
+isolation/fault containment, display or unprivileged submission.

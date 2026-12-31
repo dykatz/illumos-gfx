@@ -21,12 +21,16 @@ job wait were runtime-validated (`using MSI interrupt`, jobs completed through
 the BCS user interrupt). The fixed GGTT test/job windows were replaced by a
 locked bitmap allocator derived from the BAR0 PTE region; selftest and
 1/2/9-page BO jobs passed with dynamically allocated GGTT bases and repeated
-reuse. A restricted per-job 3-level PPGTT path was runtime-validated for a
-2-page mapping crossing a 2 MiB boundary, with missing VM mappings rejected
-and a blitter reset fallback recovering a hung engine. Full persistent
-GPUVM bind/replace/unbind isolation, fault containment and display
-programming are not implemented. The host was left unbound with `igfx`
-unloaded and SLiM disabled.
+reuse. Restricted per-job 3-level PPGTT execution and a blitter reset
+fallback were runtime-validated for a 2-page mapping crossing a 2 MiB
+boundary, with missing VM mappings rejected. Persistent per-VM 3-level PPGTT
+page tables, provider VM create/destroy/bind/replace/unbind callbacks,
+translation invalidation, VA reuse and active-job mutation rejection were
+then runtime-validated with `gate_f_igfx_job`; VM mutations fail closed with
+`EBUSY` while provider jobs are active, and a pending job whose mapping is
+unbound fails with `EIO`. Full GPUVM isolation/security and fault-containment
+matrices and display programming are not implemented. The host was left
+unbound with `igfx` unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -137,16 +141,17 @@ separate milestone and is currently blocked on recording the exact output path.
    core fence completion, and `gate_f_igfx_job` hardware validation are
    complete for the restricted data path; dynamic GGTT allocation was
    runtime-validated, provider-specific default memory-domain selection was
-   runtime-validated, and GPUVM isolation remains. The first-submission timeout
-   was root-caused to single-port ELSP submission and fixed by writing both
-   execlist ports.
+   runtime-validated, and persistent per-VM PPGTT execution was
+   runtime-validated. Full isolation/fault containment remains. The
+   first-submission timeout was root-caused to single-port ELSP submission and
+   fixed by writing both execlist ports.
 4. **GPUVM and isolation (`C06`, `C07`, `C08`):** add PPGTT-backed GPUVM
    bind/replace/unbind, translation invalidation, command validation, buffer
    clearing, fault containment and reset/timeout handling. Only then advertise
-   unprivileged accelerator submission. Progress: restricted per-job 3-level
-   PPGTT execution and a blitter reset fallback are runtime-validated; full
-   persistent GPUVM isolation, fault containment and unprivileged submission
-   remain unimplemented.
+   unprivileged accelerator submission. Progress: restricted per-job and
+   persistent per-VM 3-level PPGTT execution plus a blitter reset fallback are
+   runtime-validated; full isolation/fault-containment matrices and
+   unprivileged submission remain unimplemented.
 5. **Display bring-up (`I02`, `C10`):** enumerate VBT/connectors, select one
    real output, implement atomic plane validation/commit/disable/reset,
    scanout release fences and console recovery. Display-only operation must
@@ -255,6 +260,62 @@ cleanup unloaded `igfx` and removed its temporary alias/module/configuration;
 the updated synthetic modules remain loaded. This does not yet constitute
 GPUVM isolation or display evidence.
 
+## Persistent per-VM PPGTT result (2026-12-31)
+
+Accelerator ops version 3 adds optional all-or-none provider VM callbacks
+(`gao_vm_create`, `gao_vm_destroy`, `gao_vm_bind`, `gao_vm_unbind`) and job
+descriptor version 3 adds `gajd_vm_mapping_id`. Core invokes provider VM
+callbacks with the core lock held, runs provider bind/replace before removing
+overlapping core mappings, runs provider unbind before removing core mappings,
+snapshots the mapping id into jobs, and destroys provider VMs during provider
+withdrawal before provider teardown. Providers without VM callbacks retain the
+previous behavior.
+
+`igfx` now allocates and keeps per-VM 3-level PPGTT PD/PT page tables across
+jobs instead of rebuilding PPGTT per submission. Each mapping holds its BO DMA
+binding for the mapping lifetime; bind/replace updates PTEs transactionally;
+unbind clears entries and marks translation invalidation; PPGTT execution
+emits `MI_FLUSH_DW` with `MI_INVALIDATE_TLB` before the batch. VM mutations
+return `EBUSY` while provider jobs are active, and jobs with a stale/missing
+mapping fail closed with `ENOENT`.
+
+The automated `./run-tests.sh --igfx` path passed the full synthetic suite and
+the Gate F tests. Hardware logs showed one persistent PD reused across jobs:
+
+```
+igfx: vm 11 created va=0x400000 pd=0x136962000
+igfx: vm 11 bind 680 bo=48 va=0x1ff000 len=0x2000 prot=0x3 flags=0x0
+igfx: vm 11 bind 681 bo=49 va=0x300000 len=0x1000 prot=0x3 flags=0x0
+igfx: job 170 ppgtt scratch=0x209e000 pd=0x136962000 va=0x1ff000 pages=2
+igfx: job 170 worker rc=0
+igfx: job 171 ppgtt scratch=0x209e000 pd=0x136962000 va=0x300000 pages=1
+igfx: job 171 worker rc=0
+igfx: vm 11 bind 682 bo=49 va=0x1ff000 len=0x1000 prot=0x3 flags=0x1
+igfx: vm 11 unbind va=0x300000 len=0x1000 removed=1
+igfx: job 172 ppgtt scratch=0x209e000 pd=0x136962000 va=0x1ff000 pages=1
+igfx: job 172 worker rc=0
+igfx: vm 11 unbind va=0x1ff000 len=0x1000 removed=1
+igfx: vm 11 bind 683 bo=48 va=0x1ff000 len=0x2000 prot=0x3 flags=0x0
+igfx: job 173 ppgtt scratch=0x209e000 pd=0x136962000 va=0x1ff000 pages=2
+igfx: job 173 worker rc=0
+igfx: vm 11 bind 684 bo=50 va=0x100000 len=0x1000 prot=0x1 flags=0x0
+igfx: vm 11 unbind va=0x100000 len=0x1000 removed=1
+igfx: vm 11 unbind va=0x1ff000 len=0x2000 removed=1
+igfx: vm 11 destroyed
+```
+
+`gate_f_igfx_job` covers multiple persistent mappings across different 2 MiB
+regions, a 2-page mapping crossing a 2 MiB boundary, overlapping replace,
+unbind and VA reuse, read-only mapping rejection for a write job, and unmap
+while a dependent job is pending. The pending job failed with `EIO` after the
+mapping was removed. The script's cleanup removed the `igfx` module, alias,
+configuration, `path_to_inst` entry and Gate F test binaries, leaving the
+device unbound; updated synthetic modules remained loaded.
+
+This is restricted persistent per-VM PPGTT execution evidence, not full
+GPUVM isolation/security, fault-containment matrix or unprivileged submission
+evidence. It is not yet a full core accelerator-role `I01` result.
+
 ## Restricted per-job PPGTT result (2026-12-31)
 
 The accelerator job descriptor was extended to v2 with the core VM mapping
@@ -285,10 +346,11 @@ igfx: job 188 worker rc=0
 
 The job test binds a 2-page BO at `0x1ff000` across a 2 MiB boundary, verifies
 CPU readback of the GPU-written pattern, and verifies that a VM job with an
-unbound BO fails closed with `ENOENT`. This is restricted per-job PPGTT
-execution evidence, not full persistent GPUVM isolation, fault-containment
-matrix or unprivileged submission evidence. Host cleanup unloaded `igfx` and
-removed its temporary alias/module/configuration/path entry.
+unbound BO fails closed with `ENOENT`. This was restricted per-job PPGTT
+execution evidence at that milestone; persistent per-VM PPGTT was validated
+subsequently. Neither result is full GPUVM isolation/fault-containment matrix
+or unprivileged submission evidence. Host cleanup unloaded `igfx` and removed
+its temporary alias/module/configuration/path entry.
 
 ## Dynamic GGTT allocator result (2026-12-31)
 
@@ -391,8 +453,10 @@ This is probe identity/BAR-mapping evidence only, not `I01` or `I02` evidence.
 - **Probe module scope:** the restricted driver maps BAR0/BAR2/BAR4, validates
   the exact vendor/device ID plus BAR sizes, exercises forcewake/status and a
   property-gated restricted blitter path, and publishes a restricted
-  accelerator role only when explicitly configured; GPUVM/PPGTT isolation,
-  command validation and display programming remain for later stages.
+  accelerator role only when explicitly configured; restricted persistent
+  per-VM PPGTT execution is validated, while full GPUVM isolation/security,
+  command validation, fault containment and display programming remain for
+  later stages.
 - **Display output path:** VBT/DDI enumeration and connected connector are not
   yet recorded, so display bring-up is BLOCKED until that is resolved.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are

@@ -386,14 +386,21 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   and role before generic-role or core fallbacks. This provider-specific
   default-domain behavior was runtime-validated with the full synthetic suite
   and the igfx hardware tests, which now use default-domain BO creation and
-  assert `igfx0-mem` for igfx. Accelerator job descriptors are version 2 and
-  carry the snapshot of a core VM mapping for the job BO; core rejects VM jobs
-  whose BO has no live mapping with `ENOENT`. igfx builds a restricted 3-level
-  per-job PPGTT for that mapping, programs PDP registers through ring LRI plus
-  context state, and has a `GEN6_GDRST` blitter-reset fallback; this was
-  runtime-validated with a 2-page mapping crossing a 2 MiB boundary. Full
-  persistent GPUVM isolation, fault containment and unprivileged submission
-  remain deferred to the later isolation work.
+  assert `igfx0-mem` for igfx. Accelerator job descriptors are version 3 and
+  carry the snapshot of a core VM mapping id for the job BO; core rejects VM
+  jobs whose BO has no live mapping with `ENOENT`. Accelerator ops version 3
+  adds optional all-or-none persistent VM callbacks (`gao_vm_create`,
+  `gao_vm_destroy`, `gao_vm_bind`, `gao_vm_unbind`); core invokes them with the
+  core lock held, makes replace rollback-safe by invoking provider bind before
+  removing overlapping core mappings, and destroys provider VMs during
+  withdrawal before provider teardown. igfx keeps per-VM 3-level PPGTT page
+  tables and mapping DMA bindings across jobs, updates PTEs transactionally,
+  emits translation invalidation before PPGTT execution, and rejects VM
+  mutations with `EBUSY` while provider jobs are active. This persistent
+  per-VM PPGTT path was runtime-validated with `./run-tests.sh --igfx`,
+  including multiple mappings, replace, VA reuse, read-only rejection and a
+  pending job failing `EIO` after unmap. Full GPUVM isolation/security,
+  fault-containment matrix and unprivileged submission remain deferred.
 - Driver recovery is external, not an in-driver self-unload timer: module
   unload requires userland `modunload` and cannot help if attach wedges the
   kernel or loses the console. Approved hardware probes must be loaded/bound
