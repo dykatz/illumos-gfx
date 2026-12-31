@@ -386,9 +386,12 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   complete through core; replacement saves PTEs for rollback and
   disable/reset/shutdown restore the original firmware PTEs. This path
   reuses the firmware pipe timing and shared PLL/clock frequency and does not
-  retrain HDMI or restore the console; it awaits hardware validation. The
-  current console is `vgatext` on the legacy VGA path; a console recovery
-  procedure is required before broader modesetting tests.
+  retrain HDMI or verify console recovery. It was hardware-validated with
+  `gate_f_igfx_scanout` (`ok mode=1920x1080`): real scanout commits 83/84/85
+  completed and replacement/disable/reset release fences and owner scanout
+  state passed, without visual output inspection. The current console is
+  `vgatext` on the legacy VGA path; a console recovery procedure is required
+  before broader modesetting tests.
 - An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):
   it validates `8086:5912`, maps BAR0/BAR2/BAR4 through DDI, exercises Gen9
   forcewake and status reads, and has a property-gated restricted blitter

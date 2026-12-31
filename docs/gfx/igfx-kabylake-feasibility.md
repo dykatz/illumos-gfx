@@ -71,8 +71,12 @@ range (currently based at GGTT 0 with a captured 64-byte-unit stride of
 for restore. The plane programming uses the Gen9.5 universal-plane format
 encoding and 64-byte stride units observed from the firmware register state. This path does not
 reprogram the shared display PLL/clock frequency, retrain the HDMI link or
-restore the console; it awaits hardware validation. The host was left unbound
-with `igfx` unloaded and SLiM disabled.
+verify console recovery. It was hardware-validated with
+`gate_f_igfx_scanout` (`ok mode=1920x1080`): commits 83, 84 and 85 completed
+with `stride=0x1e00`, GGTT base 0, 2025 pages, `dspcntr=0x84000000`,
+`ddi_buf=0x80000000` and `trans=0x90030000`; commit completion, replacement
+release, disable release, reset release and owner scanout state passed. The
+host was left unbound with `igfx` unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -717,8 +721,13 @@ discovery, negative layout rejection, commit/replacement/disable/reset fences
 and owner scanout state. The implementation deliberately reuses the
 firmware-programmed pipe timing and shared clock/PLL frequency; PLL
 reprogramming, HDMI link retraining, audio/infoframes, full modeset scaling
-and console recovery remain unimplemented. This is still restricted scanout
-evidence, not full `I02`/`C10` acceptance.
+and console recovery remain unimplemented. An approved run then passed (`rc=0`) with
+`gate-f-igfx-scanout: ok mode=1920x1080`: three real scanout commits completed
+on the HDMIB/DDI B/transcoder A path and the replacement/disable/reset release
+fences and owner scanout state matched. The run did not visually inspect the
+HDMI output (host is SSH-only) and did not reprogram PLL/clock or retrain the
+link; this is restricted scanout programming and core lifecycle evidence, not
+full `I02`/`C10` acceptance.
 
 ## Blockers and risks
 
@@ -757,10 +766,11 @@ evidence, not full `I02`/`C10` acceptance.
   connected HDMI candidate; the read-only DDI/HDMI path probe was
   hardware-validated (HDMIB on DDI B with buffer enabled and transcoder A
   configured; DPC/DPD disabled). Restricted HDMIB/DDI B/transcoder A scanout
-  commit programming is implemented (captured firmware pipe timing, GGTT BO
-  mapping, plane/pipe/transcoder/DDI programming, release/unmap and reset)
-  and awaits hardware validation. Real display modesetting remains BLOCKED
-  until PLL/link programming and console recovery are implemented.
+  commit programming was hardware-validated (`gate_f_igfx_scanout: ok
+  mode=1920x1080`; commit/replacement/disable/reset release and owner scanout
+  state passed; no visual output check). Real display modesetting remains
+  BLOCKED until PLL/link programming, visual verification and console
+  recovery are implemented.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.
