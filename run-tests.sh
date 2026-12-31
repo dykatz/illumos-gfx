@@ -177,7 +177,7 @@ cd "$REPO"
 # libgfx.
 #
 /usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
-    "cd usr/src/test/os-tests/tests/gfx ; make clobber ; make"
+    "cd usr/src/test/os-tests/tests/gfx ; make"
 
 #
 # Make the runtime linker find the in-tree libgfx before host libraries.

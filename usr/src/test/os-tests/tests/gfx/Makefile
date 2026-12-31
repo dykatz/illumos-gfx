@@ -4,10 +4,17 @@ OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o \
 	gate_c_baseline.o gate_d_sync.o gate_d_withdraw.o gate_d_vm.o \
 	gate_d_job.o gate_d_sched.o
 SRCS = $(OBJS:%.o=%.c)
+DEPFILES = $(OBJS:%.o=%.d)
 
 include $(SRC)/cmd/Makefile.cmd
 
 LDLIBS += -lgfx -lxnet
+
+# Generate header dependencies automatically so header changes rebuild tests.
+# Compiler-emitted .d files are combined into one file because this make
+# accepts only a single file per include directive.
+CFLAGS += -_gcc=-MMD -_gcc=-MP
+DEPINCL :sh = f=$(ls *.d 2>/dev/null | tr '\n' ' '); if [ -n "$f" ]; then cat $f > .deps.mk; echo .deps.mk; else echo /dev/null; fi
 
 all: $(PROG)
 
@@ -44,7 +51,9 @@ gate_d_sched: gate_d_sched.o
 install: all $(ROOTPROG)
 
 clean:
-	$(RM) $(OBJS)
+	$(RM) $(OBJS) $(DEPFILES) .deps.mk
 
 clobber: clean
 	$(RM) $(PROG)
+
+include $(DEPINCL)
