@@ -12,13 +12,14 @@ dir path=usr/lib
 dir path=usr/share/man/man1
 file path=kernel/drv/$(ARCH64)/gfx
 file path=kernel/drv/$(ARCH64)/vgfx
-file path=kernel/misc/$(ARCH64)/gfxcore
 file path=kernel/drv/gfx.conf
 file path=kernel/drv/vgfx.conf
+file path=kernel/misc/$(ARCH64)/gfxcore
 file path=usr/bin/gfxinfo mode=0555
 file path=usr/include/libgfx.h
 file path=usr/include/sys/gfx/gfx.h
 file path=usr/include/sys/gfx/gfx_accel_provider.h
+file path=usr/include/sys/gfx/gfx_bo.h
 file path=usr/include/sys/gfx/gfx_display_provider.h
 file path=usr/include/sys/gfx/gfx_export.h
 file path=usr/include/sys/gfx/gfx_memory_provider.h

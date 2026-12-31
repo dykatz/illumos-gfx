@@ -1,12 +1,18 @@
-PROG = gate_a_fd
-OBJS = gate_a_fd.o
+PROG = gate_a_fd gate_c_bo
+OBJS = gate_a_fd.o gate_c_bo.o
 SRCS = $(OBJS:%.o=%.c)
 
 include $(SRC)/cmd/Makefile.cmd
 
-LDLIBS += -lgfx
+LDLIBS += -lgfx -lxnet
 
 all: $(PROG)
+
+gate_a_fd: gate_a_fd.o
+	$(LINK.c) -o $@ gate_a_fd.o $(LDLIBS)
+
+gate_c_bo: gate_c_bo.o
+	$(LINK.c) -o $@ gate_c_bo.o $(LDLIBS)
 
 install: all $(ROOTPROG)
 

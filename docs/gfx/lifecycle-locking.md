@@ -42,18 +42,42 @@ if FD allocation or `copyout` fails. Exported FDs pin their object, memory
 domain and owning provider role until the final reference drops. Accounting
 charges stay active across BOs, mappings, attachments, scanout and jobs until
 that final release. Core object references for those non-FD users are tracked
-separately from the FD/vnode reference. The illumos-level mechanism is now
-prototyped with opaque BO/fence/lease export and import, close-on-exec
-descriptors, canonical identity across `dup` and `fork`, and provider pin
-release through the exported-FD lifecycle. Runtime proof on a loadable illumos
-environment is still required before Gate C object implementations are added.
+separately from the FD/vnode reference. Gate C wires BO export/import to real
+core BOs; fence and lease exports remain descriptor-only prototype objects.
+Runtime proof on a loadable illumos environment is still required.
+
+BO handles are per-open objects. Each handle, exported FD, devmap mapping and
+provider attachment holds an explicit core BO reference. The BO also holds a
+reference to its creating open's accounting context, so the byte charge remains
+active after that open closes and until the final BO reference drops. Closing
+an open removes its handle and attachment lists, drops those references and
+marks the open closed; the accounting context itself is freed only when all
+BOs created by it have been released.
+
+BO CPU mappings use the `devmap` entry point on the display/render node. The
+mapping offset contains the per-open handle and a page-aligned BO offset, so
+mapping authority is checked against the caller's handle rights. The devmap
+entry holds a temporary BO reference across `devmap_umem_setup`; the map
+callback takes the mapping's own reference. `devmap_dup` takes another reference
+for inherited mappings, and partial unmap creates references for surviving
+regions before dropping the old mapping reference. This keeps BO storage alive
+across `fork`, `munmap` splits and exporter/handle close.
+
+Attachments are per-open core objects that reference the BO, current provider
+and target memory domain. Same-domain attachments are accepted; cross-domain
+attachments check the target domain's import mask against the source domain
+capabilities. Provider and domain unregistration return `EBUSY` while BOs or
+attachments still pin them. No provider-private pointers or LDI calls are used
+for these cross-role objects.
 
 Memory domains are independent registry entries with an owner (`core`,
-`display` or `accelerator`), name and capability set. The first checkpoint does
-not allocate BO storage, so domain unregistration currently has no storage
-references to drain; future BO, fence and lease work must add those references
-and must not free a domain while attachments, mappings, jobs or scanout still
-use it.
+`display` or `accelerator`), name, capability set, import-compatibility mask,
+alignment and byte limit. BO creation charges the global pool, creating client
+and domain before allocation; the charge is released only at final BO free.
+Domain unregistration returns `EBUSY` while any BO charge or attachment remains.
+The synthetic `vgfx` driver registers a core system-memory domain plus
+role-owned display and accelerator domains with deliberately asymmetric import
+masks to exercise incompatible cross-role attachments.
 
 There are no cross-provider callbacks or LDI node opens between provider roles.
 Cross-role operations will be core-mediated through BO, memory-domain, fence,

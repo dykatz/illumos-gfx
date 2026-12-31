@@ -49,12 +49,17 @@ gfx_gate_a_export(int node, uint32_t type, uint32_t rights, int *fdp,
 }
 
 static int
-gfx_gate_a_import(int node, int fd, uint32_t type, uint32_t *idp)
+gfx_gate_a_bo_import(int node, int fd, uint32_t *idp)
 {
 	uint32_t rights;
+	uint32_t handle;
 
-	if (gfx_import_object(node, type, 0, fd, idp, &rights) != 0) {
-		(void) fprintf(stderr, "import type %u: %s\n", type,
+	if (gfx_bo_import(node, 0, fd, idp, &rights, &handle) != 0) {
+		(void) fprintf(stderr, "import BO: %s\n", strerror(errno));
+		return (-1);
+	}
+	if (gfx_bo_destroy(node, handle) != 0) {
+		(void) fprintf(stderr, "destroy imported BO: %s\n",
 		    strerror(errno));
 		return (-1);
 	}
@@ -91,15 +96,22 @@ main(int argc, char *argv[])
 	int dup_fd = -1;
 	int status;
 	int rc = EXIT_FAILURE;
+	gfx_ioc_bo_create_t bo;
+
+	(void) memset(&bo, 0, sizeof (bo));
 
 	display = gfx_gate_a_open(display_path);
 	render = gfx_gate_a_open(render_path);
 	if (display < 0 || render < 0)
 		goto out;
 
-	if (gfx_gate_a_export(display, GFX_EXPORT_TYPE_BO,
-	    GFX_EXPORT_BO_RIGHTS, &bo_fd, &bo_id) != 0 ||
-	    gfx_gate_a_cloexec(bo_fd) != 0)
+	if (gfx_bo_create(display, 4096, "vgfx-core0", GFX_EXPORT_BO_RIGHTS,
+	    &bo) != 0) {
+		(void) fprintf(stderr, "create BO: %s\n", strerror(errno));
+		goto out;
+	}
+	if (gfx_bo_export(display, bo.gbc_handle, GFX_EXPORT_BO_RIGHTS,
+	    &bo_id, &bo_fd) != 0 || gfx_gate_a_cloexec(bo_fd) != 0)
 		goto out;
 
 	if (gfx_gate_a_export(render, GFX_EXPORT_TYPE_FENCE,
@@ -117,7 +129,7 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "dup: %s\n", strerror(errno));
 		goto out;
 	}
-	if (gfx_gate_a_import(render, dup_fd, GFX_EXPORT_TYPE_BO, &dup_id) != 0)
+	if (gfx_gate_a_bo_import(render, dup_fd, &dup_id) != 0)
 		goto out;
 	if (dup_id != bo_id) {
 		(void) fprintf(stderr, "dup identity %u != %u\n", dup_id,
@@ -130,8 +142,8 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "fork: %s\n", strerror(errno));
 		goto out;
 	case 0:
-		if (gfx_gate_a_import(render, bo_fd, GFX_EXPORT_TYPE_BO,
-		    &child_id) != 0 || child_id != bo_id)
+		if (gfx_gate_a_bo_import(render, bo_fd, &child_id) != 0 ||
+		    child_id != bo_id)
 			_exit(EXIT_FAILURE);
 		_exit(EXIT_SUCCESS);
 	default:
@@ -160,6 +172,8 @@ out:
 		(void) close(fence_fd);
 	if (bo_fd >= 0)
 		(void) close(bo_fd);
+	if (bo.gbc_handle != 0)
+		(void) gfx_bo_destroy(display, bo.gbc_handle);
 	if (render >= 0)
 		(void) close(render);
 	if (display >= 0)

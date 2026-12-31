@@ -13,7 +13,7 @@
 #include <sys/types.h>
 #include <sys/ioccom.h>
 
-#define	GFX_UAPI_VERSION	3
+#define	GFX_UAPI_VERSION	4
 #define	GFX_CAP_DISPLAY		0x00000001U
 #define	GFX_CAP_RENDER		0x00000002U
 #define	GFX_CAP_ALL		(GFX_CAP_DISPLAY | GFX_CAP_RENDER)

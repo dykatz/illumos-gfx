@@ -10,6 +10,7 @@
 #include <sys/types.h>
 #include <sys/gfx/gfx.h>
 #include <sys/gfx/gfx_export.h>
+#include <sys/gfx/gfx_bo.h>
 #include <sys/ioctl.h>
 #include <errno.h>
 #include <string.h>
@@ -69,7 +70,7 @@ gfx_export_object(int fd, uint32_t type, uint32_t rights,
 {
 	gfx_ioc_export_t ent;
 
-	if (object_id == NULL || out_fd == NULL) {
+	if (object_id == NULL || out_fd == NULL || type == GFX_EXPORT_TYPE_BO) {
 		errno = EINVAL;
 		return (-1);
 	}
@@ -91,7 +92,8 @@ gfx_import_object(int fd, uint32_t type, uint32_t rights, int in_fd,
 {
 	gfx_ioc_import_t ent;
 
-	if (object_id == NULL || out_rights == NULL) {
+	if (object_id == NULL || out_rights == NULL ||
+	    type == GFX_EXPORT_TYPE_BO) {
 		errno = EINVAL;
 		return (-1);
 	}
@@ -105,5 +107,141 @@ gfx_import_object(int fd, uint32_t type, uint32_t rights, int in_fd,
 		return (-1);
 	*object_id = ent.gii_object_id;
 	*out_rights = ent.gii_rights;
+	return (0);
+}
+
+int
+gfx_bo_create(int fd, uint64_t bytes, const char *domain, uint32_t rights,
+    gfx_ioc_bo_create_t *out)
+{
+	gfx_ioc_bo_create_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gbc_size = sizeof (ent);
+	ent.gbc_version = GFX_BO_VERSION;
+	ent.gbc_bytes = bytes;
+	ent.gbc_rights = rights;
+	if (domain != NULL)
+		(void) strlcpy(ent.gbc_domain, domain, sizeof (ent.gbc_domain));
+	if (ioctl(fd, GFX_IOC_BO_CREATE, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_bo_query(int fd, uint32_t handle, gfx_ioc_bo_query_t *out)
+{
+	gfx_ioc_bo_query_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gbq_size = sizeof (ent);
+	ent.gbq_version = GFX_BO_VERSION;
+	ent.gbq_handle = handle;
+	if (ioctl(fd, GFX_IOC_BO_QUERY, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_bo_destroy(int fd, uint32_t handle)
+{
+	gfx_ioc_bo_destroy_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gbd_size = sizeof (ent);
+	ent.gbd_version = GFX_BO_VERSION;
+	ent.gbd_handle = handle;
+	return (ioctl(fd, GFX_IOC_BO_DESTROY, &ent));
+}
+
+int
+gfx_bo_attach(int fd, uint32_t handle, const char *domain,
+    uint32_t *attachment_id, uint32_t *object_id)
+{
+	gfx_ioc_bo_attach_t ent;
+
+	if (attachment_id == NULL || object_id == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gba_size = sizeof (ent);
+	ent.gba_version = GFX_BO_VERSION;
+	ent.gba_handle = handle;
+	if (domain != NULL)
+		(void) strlcpy(ent.gba_domain, domain, sizeof (ent.gba_domain));
+	if (ioctl(fd, GFX_IOC_BO_ATTACH, &ent) != 0)
+		return (-1);
+	*attachment_id = ent.gba_attachment_id;
+	*object_id = ent.gba_object_id;
+	return (0);
+}
+
+int
+gfx_bo_detach(int fd, uint32_t attachment_id)
+{
+	gfx_ioc_bo_detach_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gbx_size = sizeof (ent);
+	ent.gbx_version = GFX_BO_VERSION;
+	ent.gbx_attachment_id = attachment_id;
+	return (ioctl(fd, GFX_IOC_BO_DETACH, &ent));
+}
+
+int
+gfx_bo_export(int fd, uint32_t handle, uint32_t rights,
+    uint32_t *object_id, int *out_fd)
+{
+	gfx_ioc_export_t ent;
+
+	if (object_id == NULL || out_fd == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gie_size = sizeof (ent);
+	ent.gie_version = GFX_EXPORT_VERSION;
+	ent.gie_type = GFX_EXPORT_TYPE_BO;
+	ent.gie_rights = rights;
+	ent.gie_handle = handle;
+	if (ioctl(fd, GFX_IOC_EXPORT, &ent) != 0)
+		return (-1);
+	*object_id = ent.gie_object_id;
+	*out_fd = ent.gie_fd;
+	return (0);
+}
+
+int
+gfx_bo_import(int fd, uint32_t rights, int in_fd, uint32_t *object_id,
+    uint32_t *out_rights, uint32_t *out_handle)
+{
+	gfx_ioc_import_t ent;
+
+	if (object_id == NULL || out_rights == NULL || out_handle == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gii_size = sizeof (ent);
+	ent.gii_version = GFX_EXPORT_VERSION;
+	ent.gii_type = GFX_EXPORT_TYPE_BO;
+	ent.gii_rights = rights;
+	ent.gii_fd = in_fd;
+	if (ioctl(fd, GFX_IOC_IMPORT, &ent) != 0)
+		return (-1);
+	*object_id = ent.gii_object_id;
+	*out_rights = ent.gii_rights;
+	*out_handle = ent.gii_handle;
 	return (0);
 }

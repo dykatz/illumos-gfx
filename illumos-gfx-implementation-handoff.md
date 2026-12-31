@@ -249,7 +249,8 @@ Suggested logical layout; architecture-specific placement and makefiles must fol
 | Location | Contents |
 | --- | --- |
 | `usr/src/uts/common/sys/gfx/` | Experimental UAPI, internal types, common object contracts, role-specific display/accelerator provider ops and memory-domain ops |
-| `usr/src/uts/common/io/gfx/` | Core, nodes, ioctl dispatch, objects, memory domains, BOs, sharing, sync, scheduler, VM, display core/KMS, leases, events, power, faults, kstats and tracing |
+| `usr/src/uts/common/io/gfx/` | Device-node driver shim and devfs minor-node interface |
+| `usr/src/uts/common/io/gfxcore/` | Shared core, provider registries, ioctl dispatch, memory domains, BOs, export/import, devmap mappings and attachments |
 | Provider directories in appropriate platform trees | vgfx, igfx, nvturinggfx, vboxgfx; later maligfx and rkgfx. Combined drivers may register display and accelerator roles from one directory/module |
 | `usr/src/lib/libgfx/` | Public native library, mapfiles and tests |
 | Userspace integration repositories/patch queues | Mesa, GBM, compositor, Xorg/Xwayland changes pinned to exact revisions |
@@ -279,6 +280,16 @@ Deliver role-specific display and accelerator provider registration, a shared me
 Pass tests for duplicate registration per role, independent opens, duplicated descriptors, separate namespaces, wrong-node rejection, unsupported operations, registration failure cleanup, independent role withdrawal and combined-driver partial detach. Exercise display-only, render-only, combined-driver two-role and separate-provider configurations.
 
 ### Gate C — Storage, mappings and FD sharing
+
+Prototype implementation status: core-, display- and accelerator-owned memory
+domains, bounded BO allocation/accounting, canonical BO handles, devmap CPU
+mappings, BO export/import and per-provider attachments are implemented with
+`vgfx` constraint injection and a `gate_c_bo` runtime test. The test covers
+create/map/share/import/destroy, mapping inheritance and partial unmap, FD
+exhaustion, copyout rollback, aliases, incompatible attachments, both cross-role
+sharing directions, exporter exit, zeroing and allocation limits. Runtime PASS
+remains pending on illumos; provider-withdrawal/job/scanout references still
+require their later object implementations.
 
 Deliver memory domains, BOs, bounded accounting, canonical identity, CPU mappings/access contract, exports/imports and per-provider attachments. Extend the synthetic providers with core-owned, display-owned and accelerator-owned memory domains and distinct address/segment/IOMMU constraints and failure injection.
 

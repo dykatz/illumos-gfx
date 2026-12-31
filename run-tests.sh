@@ -10,7 +10,7 @@
 # Copyright 2026 Dylan Katz
 
 #
-# Build the in-tree gfx tree and the Gate A test, then run gate_a_fd with
+# Build the in-tree gfx tree and the Gate A/C tests, then run them with
 # libgfx loaded from the proto area instead of the host's system directories.
 #
 # Usage:
@@ -24,7 +24,6 @@ MACH=$(uname -p)
 MACH64=$(isainfo -n)
 ROOT="$REPO/proto/root_$MACH"
 TESTDIR="$REPO/usr/src/test/os-tests/tests/gfx"
-TESTBIN="$TESTDIR/gate_a_fd"
 ENVFILE="$REPO/myenv.sh"
 TMPENV=
 
@@ -143,7 +142,7 @@ cd "$REPO"
     "cd usr/src ; make install"
 
 #
-# Build the Gate A test against the proto headers and libgfx.
+# Build the Gate A and Gate C tests against the proto headers and libgfx.
 #
 /usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
     "cd usr/src/test/os-tests/tests/gfx ; make"
@@ -168,4 +167,5 @@ if [ "$#" -eq 0 ]; then
 	fi
 fi
 
-exec "$TESTBIN" "$@"
+"$TESTDIR/gate_a_fd" "$@"
+"$TESTDIR/gate_c_bo" "$@"

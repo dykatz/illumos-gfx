@@ -1,6 +1,6 @@
 # Gfx Decisions
 
-Status: experimental, Gate A/B work in progress.
+Status: experimental; Gate C code is implemented, runtime proof pending.
 
 ## Initial decisions
 
@@ -19,15 +19,16 @@ Status: experimental, Gate A/B work in progress.
   independent providers with independent lifecycles and withdrawal semantics.
 - `gfx` never uses LDI node-to-node calls as an internal provider transport.
   Cross-role operations will use core-owned objects and contracts.
-- Storage ownership is represented by registered memory domains. The first
-  checkpoint registers core-, display- and accelerator-owned domains with
-  validation and ownership metadata; BO allocation and attachments are not
-  implemented yet.
+- Storage ownership is represented by registered memory domains. Domains have
+  role ownership, capability bits, an import-compatibility mask, allocation
+  alignment and a byte limit. Core-, display- and accelerator-owned domains are
+  registered by `vgfx`; BO allocation, CPU mapping and attachments are
+  implemented in `gfxcore`.
 - `vgfx` is a deterministic synthetic combined driver that registers display
-  and accelerator roles and one memory domain per role by default. Its `roles`
-  property can select display-only (`1`), accelerator-only (`2`) or combined
-  (`3`) configurations.
-- The exposed UAPI revision is 3. `/dev/gfx/displayN` exposes display-controller
+  and accelerator roles plus core-, display- and accelerator-owned memory
+  domains by default. Its `roles` property can select display-only (`1`),
+  accelerator-only (`2`) or combined (`3`) configurations.
+- The exposed UAPI revision is 4. `/dev/gfx/displayN` exposes display-controller
   functionality and `/dev/gfx/renderN` exposes accelerator/submission
   functionality. Only meaningful nodes are published.
 - `GFX_IOC_QUERY` is common to both node roles. `GFX_IOC_DISPLAY_QUERY` is valid
@@ -35,9 +36,9 @@ Status: experimental, Gate A/B work in progress.
   wrong-node requests return `ENOTTY`. Unknown commands return `ENOTTY`.
   Missing or withdrawn nodes fail open with `ENXIO`.
 - The query response reports the provider name, role capability set, node type,
-  role instance, memory-domain count for the node's role, and experimental UAPI
-  revision. The UAPI response changed from revision 2 to revision 3 with this
-  prototype-only role split; no stable compatibility is claimed.
+  role instance, memory-domain count for the node's role plus core-owned
+  domains, and experimental UAPI revision. UAPI revision 4 adds BO storage,
+  mapping and attachment operations; no stable compatibility is claimed.
 - Per-open identity is encoded as a clone identifier in the upper minor bits of
   `dev_t`. Independent opens receive distinct identities; `dup`, `fork` and
   descriptor passing share the original identity. Provider unregistration fails
@@ -46,10 +47,13 @@ Status: experimental, Gate A/B work in progress.
   display and accelerator roles of a combined driver. Provider role instances
   and minor nodes are assigned independently per role.
 - Memory-domain names are unique across all owners. Registration validates
-  structure size, version, owner, name and capability bits.
-- BO storage, mappings, synchronization, submission, VM, KMS, lease semantics
-  and events are not implemented or advertised. Gate A provides only opaque
-  exported-FD handles for BO, fence and lease object types.
+  structure size, version, owner, name, capability and import masks, alignment
+  and byte limits. Unregister fails with `EBUSY` while BOs or attachments pin
+  the domain.
+- Synchronization, submission, VM, KMS, lease semantics and events are not
+  implemented or advertised. Gate C implements BO storage, CPU mappings,
+  export/import and per-provider attachments; fence and lease FDs remain
+  descriptor-only prototype objects.
 
 ## Exported object FD decisions
 
@@ -86,18 +90,50 @@ Status: experimental, Gate A/B work in progress.
   pinned errors such as `ENODEV`, `ENXIO` or `EIO`, not a generic failure.
 - Exported-object sharing must not use raw kernel pointers, PID-based identity
   or LDI-based internal provider transport.
-- A Gate A prototype now implements opaque BO/fence/lease export and import,
-  close-on-exec, canonical identity across `dup` and `fork`, and provider pin
-  release through the exported FD lifecycle. Runtime verification remains
-  blocked until the modules can be loaded and exercised on an illumos test
-  environment; the mechanism must pass that proof before Gate C BO handle
-  tables or real exported objects are implemented.
+- Gate C now wires BO export/import to real core BOs. BO export requires a
+  per-open handle with `GFX_EXPORT_RIGHT_EXPORT`; import validates the exported
+  rights and creates a new per-open handle to the same canonical BO. Fence and
+  lease export/import remain descriptor-only prototype operations. Runtime
+  verification remains required on an illumos test environment.
+
+## Gate C BO and mapping decisions
+
+- BO handles are per-open file description objects. Independent opens have
+  independent handle namespaces; `dup` and `fork` share the open file
+  description and therefore its handles. Closing an open destroys its handles
+  and attachments but not necessarily the underlying BO.
+- BO storage is allocated with `ddi_umem_alloc`, zero-filled, and released only
+  after handle, exported-FD, mapping and attachment references all drop. The
+  allocation charge remains against the creating open's client accounting
+  context, the global pool and the memory domain until final release.
+- Prototype accounting is bounded by `GFX_BO_MAX_BYTES` globally and
+  `GFX_BO_CLIENT_MAX_BYTES` per creating open, in addition to each domain's
+  `gmd_max_bytes`. These are prototype limits, not final resource policy.
+- CPU mappings use the native `devmap` framework on the display/render node.
+  The `mmap` offset encodes the per-open handle in the high 32 bits and a
+  page-aligned BO offset in the low 32 bits. Thirty-two-bit consumers must use
+  the large-file interface so `off_t` is 64 bits. Mapping requires
+  `GFX_EXPORT_RIGHT_MAP` and a CPU-mappable domain; write access additionally
+  requires `GFX_EXPORT_RIGHT_WRITE`.
+- `devmap_dup` holds a new BO reference for inherited mappings. Partial unmap
+  creates new mapping references for surviving regions before releasing the
+  old mapping reference. Mapping references are independent of FD/vnode
+  references.
+- Attachments bind a BO to the current provider role and a target memory
+  domain. Same-domain attachments are always valid; cross-domain attachments
+  require the target domain's import mask to accept a source capability.
+  Incompatible attachments fail with `ENOTSUP`. Attachments pin the BO, target
+  provider and target domain until detach or open teardown.
+- Invalid BO handles return `EBADF`; unknown domains and attachment IDs return
+  `ENOENT`; rights failures return `EACCES`; allocation-limit failures return
+  `ENOSPC`; malformed UAPI returns `EINVAL`; copy faults return `EFAULT` with
+  rollback.
 
 ## Open decisions
 
-- The exported-FD mechanism design decisions are recorded above, and the Gate A
-  prototype code is in place. The prototype still requires an illumos runtime
-  proof before BOs, fences, leases or exported objects are implemented.
+- The Gate A and Gate C prototype code is in place. Both still require an
+  illumos runtime proof, including devmap inheritance/partial unmap, FD
+  exhaustion, copyout rollback, exporter exit and final accounting release.
 - Minor naming and devfsadm rules for `/dev/gfx/displayN` and `/dev/gfx/renderN`
   require an illumos integration test before this node implementation is
   considered complete.

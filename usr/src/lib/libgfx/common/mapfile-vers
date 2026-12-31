@@ -7,6 +7,13 @@ SYMBOL_VERSION GFX_1.0 {
         gfx_accel_query;
         gfx_export_object;
         gfx_import_object;
+        gfx_bo_create;
+        gfx_bo_query;
+        gfx_bo_destroy;
+        gfx_bo_attach;
+        gfx_bo_detach;
+        gfx_bo_export;
+        gfx_bo_import;
     local:
         *;
 };

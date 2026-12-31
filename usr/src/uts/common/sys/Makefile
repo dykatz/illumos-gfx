@@ -43,6 +43,7 @@ GENHDRS=
 # Normal headers
 CHKHDRS= \
 	gfx/gfx.h \
+	gfx/gfx_bo.h \
 	gfx/gfx_provider.h \
 	gfx/gfx_display_provider.h \
 	gfx/gfx_accel_provider.h \

@@ -12,7 +12,7 @@
 
 #include <sys/gfx/gfx_provider.h>
 
-#define	GFX_MEMORY_DOMAIN_VERSION	1
+#define	GFX_MEMORY_DOMAIN_VERSION	2
 #define	GFX_MEMORY_DOMAIN_NAME_MAX	32
 
 #define	GFX_MEMORY_OWNER_CORE		0U
@@ -35,6 +35,10 @@ typedef struct gfx_memory_domain {
 	uint32_t gmd_owner;
 	uint32_t gmd_capabilities;
 	const char *gmd_name;
+	uint32_t gmd_import_capabilities;
+	uint32_t gmd_alignment;
+	uint64_t gmd_max_bytes;
+	uint64_t gmd_reserved;
 } gfx_memory_domain_t;
 
 #ifdef _KERNEL

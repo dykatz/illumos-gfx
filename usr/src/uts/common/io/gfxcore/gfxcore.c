@@ -29,9 +29,11 @@
 #include <sys/gfx/gfx_accel_provider.h>
 #include <sys/gfx/gfx_memory_provider.h>
 #include <sys/gfx/gfx_export.h>
+#include <sys/gfx/gfx_bo.h>
 #include <sys/vnode.h>
 #include <sys/vfs_opreg.h>
 #include <sys/fcntl.h>
+#include <sys/mman.h>
 
 /*
  * Node minor layout:
@@ -68,6 +70,8 @@ typedef struct gfx_provider_inst {
 	minor_t gpi_minor;
 	uint32_t gpi_open_count;
 	uint32_t gpi_export_count;
+	uint32_t gpi_bo_count;
+	uint32_t gpi_attachment_count;
 	boolean_t gpi_published;
 	boolean_t gpi_withdrawn;
 } gfx_provider_inst_t;
@@ -77,13 +81,19 @@ typedef struct gfx_open {
 	gfx_provider_inst_t *go_provider;
 	minor_t go_node_minor;
 	uint32_t go_clone_id;
+	uint32_t go_refcount;
+	uint64_t go_bo_bytes;
 	int go_flags;
+	boolean_t go_closed;
+	list_t go_bo_handles;
+	list_t go_attachments;
 } gfx_open_t;
 
 typedef struct gfx_export_obj {
 	list_node_t geo_link;
 	vnode_t *geo_vnode;
 	gfx_provider_inst_t *geo_provider;
+	struct gfx_bo *geo_bo;
 	uint32_t geo_type;
 	uint32_t geo_rights;
 	uint32_t geo_id;
@@ -97,7 +107,56 @@ typedef struct gfx_memory_domain_entry {
 	char gmde_name[GFX_MEMORY_DOMAIN_NAME_MAX];
 	uint32_t gmde_owner;
 	uint32_t gmde_capabilities;
+	uint32_t gmde_import_capabilities;
+	uint32_t gmde_alignment;
+	uint64_t gmde_max_bytes;
+	uint64_t gmde_bytes;
+	uint32_t gmde_bo_count;
+	uint32_t gmde_attachment_count;
 } gfx_memory_domain_entry_t;
+
+typedef struct gfx_bo {
+	list_node_t gbo_link;
+	uint32_t gbo_id;
+	uint64_t gbo_requested;
+	uint64_t gbo_size;
+	uint32_t gbo_flags;
+	uint32_t gbo_refcount;
+	uint32_t gbo_handle_count;
+	uint32_t gbo_export_count;
+	uint32_t gbo_mapping_count;
+	uint32_t gbo_attachment_count;
+	gfx_memory_domain_entry_t *gbo_domain;
+	gfx_provider_inst_t *gbo_provider;
+	gfx_open_t *gbo_client;
+	ddi_umem_cookie_t gbo_cookie;
+	void *gbo_kvaddr;
+} gfx_bo_t;
+
+typedef struct gfx_bo_handle {
+	list_node_t gbh_link;
+	gfx_bo_t *gbh_bo;
+	gfx_open_t *gbh_open;
+	uint32_t gbh_handle;
+	uint32_t gbh_rights;
+} gfx_bo_handle_t;
+
+typedef struct gfx_bo_attachment {
+	list_node_t gba_link;
+	gfx_bo_t *gba_bo;
+	gfx_open_t *gba_open;
+	gfx_provider_inst_t *gba_provider;
+	gfx_memory_domain_entry_t *gba_domain;
+	uint32_t gba_id;
+} gfx_bo_attachment_t;
+
+typedef struct gfx_bo_mapping {
+	gfx_bo_t *gbm_bo;
+	devmap_cookie_t gbm_dhp;
+	offset_t gbm_off;
+	size_t gbm_len;
+	offset_t gbm_bo_off;
+} gfx_bo_mapping_t;
 
 static dev_info_t *gfx_dip;
 static kmutex_t gfx_lock;
@@ -105,15 +164,21 @@ static list_t gfx_display_providers;
 static list_t gfx_accel_providers;
 static list_t gfx_memory_domains;
 static list_t gfx_export_objects;
+static list_t gfx_bos;
 static list_t gfx_opens;
 static uint32_t gfx_next_clone_id = 1;
 static uint32_t gfx_next_export_id = 1;
+static uint32_t gfx_next_bo_id = 1;
+static uint32_t gfx_next_attachment_id = 1;
+static uint64_t gfx_bo_bytes;
 static uint32_t gfx_open_count;
 static vnodeops_t *gfx_export_vnodeops;
 
 int gfx_core_open(dev_t *, int, int, cred_t *);
 int gfx_core_close(dev_t, int, int, cred_t *);
 int gfx_core_ioctl(dev_t, int, intptr_t, int, cred_t *, int *);
+int gfx_core_devmap(dev_t, devmap_cookie_t, offset_t, size_t, size_t *,
+    uint_t);
 int gfx_core_attach(dev_info_t *);
 int gfx_core_detach(void);
 int gfx_core_getinfo(ddi_info_cmd_t, void *, void **);
@@ -124,6 +189,17 @@ static int gfx_export_vop_open(vnode_t **, int, cred_t *, caller_context_t *);
 static int gfx_export_vop_close(vnode_t *, int, int, offset_t, cred_t *,
     caller_context_t *);
 static int gfx_export_vop_inactive(vnode_t *, cred_t *, caller_context_t *);
+static void gfx_open_release_locked(gfx_open_t *);
+static void gfx_open_bo_cleanup_locked(gfx_open_t *);
+static void gfx_bo_hold_locked(gfx_bo_t *);
+static void gfx_bo_release_locked(gfx_bo_t *);
+static int gfx_ioc_bo_create(dev_t, intptr_t, int);
+static int gfx_ioc_bo_query(dev_t, intptr_t, int);
+static int gfx_ioc_bo_destroy(dev_t, intptr_t, int);
+static int gfx_ioc_bo_attach(dev_t, intptr_t, int);
+static int gfx_ioc_bo_detach(dev_t, intptr_t, int);
+static gfx_open_t *gfx_open_find_locked(minor_t);
+static boolean_t gfx_export_type_rights_valid(uint32_t, uint32_t);
 
 static const fs_operation_def_t gfx_export_vnodeops_table[] = {
 	{ VOPNAME_OPEN, (fs_generic_func_p)gfx_export_vop_open },
@@ -154,6 +230,7 @@ _init(void)
 	    offsetof(gfx_memory_domain_entry_t, gmde_link));
 	list_create(&gfx_export_objects, sizeof (gfx_export_obj_t),
 	    offsetof(gfx_export_obj_t, geo_link));
+	list_create(&gfx_bos, sizeof (gfx_bo_t), offsetof(gfx_bo_t, gbo_link));
 	list_create(&gfx_opens, sizeof (gfx_open_t),
 	    offsetof(gfx_open_t, go_link));
 
@@ -161,6 +238,7 @@ _init(void)
 	    &gfx_export_vnodeops);
 	if (error != 0) {
 		list_destroy(&gfx_opens);
+		list_destroy(&gfx_bos);
 		list_destroy(&gfx_export_objects);
 		list_destroy(&gfx_memory_domains);
 		list_destroy(&gfx_accel_providers);
@@ -173,6 +251,7 @@ _init(void)
 	if (error != 0) {
 		vn_freevnodeops(gfx_export_vnodeops);
 		list_destroy(&gfx_opens);
+		list_destroy(&gfx_bos);
 		list_destroy(&gfx_export_objects);
 		list_destroy(&gfx_memory_domains);
 		list_destroy(&gfx_accel_providers);
@@ -191,6 +270,7 @@ _fini(void)
 	if (gfx_dip != NULL ||
 	    !list_is_empty(&gfx_opens) ||
 	    !list_is_empty(&gfx_export_objects) ||
+	    !list_is_empty(&gfx_bos) ||
 	    !list_is_empty(&gfx_memory_domains) ||
 	    !list_is_empty(&gfx_display_providers) ||
 	    !list_is_empty(&gfx_accel_providers)) {
@@ -203,6 +283,7 @@ _fini(void)
 	if (error == 0) {
 		vn_freevnodeops(gfx_export_vnodeops);
 		list_destroy(&gfx_opens);
+		list_destroy(&gfx_bos);
 		list_destroy(&gfx_export_objects);
 		list_destroy(&gfx_memory_domains);
 		list_destroy(&gfx_accel_providers);
@@ -411,6 +492,8 @@ gfx_provider_register_common(gfx_provider_role_t role, const void *desc,
 	p->gpi_minor = minor;
 	p->gpi_open_count = 0;
 	p->gpi_export_count = 0;
+	p->gpi_bo_count = 0;
+	p->gpi_attachment_count = 0;
 	p->gpi_published = B_FALSE;
 	p->gpi_withdrawn = B_FALSE;
 	(void) strlcpy(p->gpi_name, name, sizeof (p->gpi_name));
@@ -456,7 +539,8 @@ gfx_provider_unregister_common(gfx_provider_role_t role, const void *desc)
 	if (p == NULL) {
 		error = EINVAL;
 	} else if (!p->gpi_published || p->gpi_open_count != 0 ||
-	    p->gpi_export_count != 0) {
+	    p->gpi_export_count != 0 || p->gpi_bo_count != 0 ||
+	    p->gpi_attachment_count != 0) {
 		error = EBUSY;
 	} else {
 		p->gpi_withdrawn = B_TRUE;
@@ -525,6 +609,12 @@ gfx_memory_domain_validate(const gfx_memory_domain_t *domain)
 	if (domain->gmd_capabilities == 0 ||
 	    (domain->gmd_capabilities & ~GFX_MEMORY_CAP_ALL) != 0)
 		return (EINVAL);
+	if ((domain->gmd_import_capabilities & ~GFX_MEMORY_CAP_ALL) != 0 ||
+	    domain->gmd_max_bytes == 0 || domain->gmd_reserved != 0)
+		return (EINVAL);
+	if (domain->gmd_alignment != 0 &&
+	    (domain->gmd_alignment & (domain->gmd_alignment - 1)) != 0)
+		return (EINVAL);
 	return (0);
 }
 
@@ -582,6 +672,12 @@ gfx_memory_domain_register(const gfx_memory_domain_t *domain)
 	mde->gmde_desc = domain;
 	mde->gmde_owner = domain->gmd_owner;
 	mde->gmde_capabilities = domain->gmd_capabilities;
+	mde->gmde_import_capabilities = domain->gmd_import_capabilities;
+	mde->gmde_alignment = domain->gmd_alignment;
+	mde->gmde_max_bytes = domain->gmd_max_bytes;
+	mde->gmde_bytes = 0;
+	mde->gmde_bo_count = 0;
+	mde->gmde_attachment_count = 0;
 	(void) strlcpy(mde->gmde_name, domain->gmd_name,
 	    sizeof (mde->gmde_name));
 	list_insert_tail(&gfx_memory_domains, mde);
@@ -607,6 +703,9 @@ gfx_memory_domain_unregister(const gfx_memory_domain_t *domain)
 	mde = gfx_find_memory_domain_locked(domain);
 	if (mde == NULL) {
 		error = EINVAL;
+	} else if (mde->gmde_bo_count != 0 ||
+	    mde->gmde_attachment_count != 0 || mde->gmde_bytes != 0) {
+		error = EBUSY;
 	} else {
 		list_remove(&gfx_memory_domains, mde);
 		mutex_exit(&gfx_lock);
@@ -629,6 +728,763 @@ gfx_memory_domain_count_locked(uint32_t owner)
 			count++;
 	}
 	return (count);
+}
+
+static void
+gfx_open_hold_locked(gfx_open_t *op)
+{
+	op->go_refcount++;
+}
+
+static void
+gfx_open_release_locked(gfx_open_t *op)
+{
+	if (--op->go_refcount != 0)
+		return;
+	list_destroy(&op->go_bo_handles);
+	list_destroy(&op->go_attachments);
+	kmem_free(op, sizeof (*op));
+}
+
+static void
+gfx_bo_hold_locked(gfx_bo_t *bo)
+{
+	bo->gbo_refcount++;
+}
+
+static void
+gfx_bo_release_locked(gfx_bo_t *bo)
+{
+	gfx_memory_domain_entry_t *domain;
+	gfx_open_t *client;
+
+	if (--bo->gbo_refcount != 0)
+		return;
+
+	list_remove(&gfx_bos, bo);
+	domain = bo->gbo_domain;
+	client = bo->gbo_client;
+	if (domain->gmde_bo_count > 0)
+		domain->gmde_bo_count--;
+	domain->gmde_bytes -= bo->gbo_size;
+	if (bo->gbo_provider != NULL && bo->gbo_provider->gpi_bo_count > 0)
+		bo->gbo_provider->gpi_bo_count--;
+	client->go_bo_bytes -= bo->gbo_size;
+	gfx_bo_bytes -= bo->gbo_size;
+	gfx_open_release_locked(client);
+	ddi_umem_free(bo->gbo_cookie);
+	kmem_free(bo, sizeof (*bo));
+}
+
+static gfx_bo_handle_t *
+gfx_bo_handle_find_locked(gfx_open_t *op, uint32_t handle)
+{
+	gfx_bo_handle_t *gbh;
+
+	for (gbh = list_head(&op->go_bo_handles); gbh != NULL;
+	    gbh = list_next(&op->go_bo_handles, gbh)) {
+		if (gbh->gbh_handle == handle)
+			return (gbh);
+	}
+	return (NULL);
+}
+
+static uint32_t
+gfx_bo_handle_alloc_locked(gfx_open_t *op)
+{
+	uint32_t handle;
+
+	for (handle = 1; handle != 0 && handle <= GFX_BO_HANDLE_MAX;
+	    handle++) {
+		if (gfx_bo_handle_find_locked(op, handle) == NULL)
+			return (handle);
+	}
+	return (0);
+}
+
+static uint32_t
+gfx_bo_handle_add_locked(gfx_open_t *op, gfx_bo_t *bo, uint32_t rights,
+    gfx_bo_handle_t *gbh)
+{
+	uint32_t handle = gfx_bo_handle_alloc_locked(op);
+
+	if (handle == 0)
+		return (0);
+	gbh->gbh_bo = bo;
+	gbh->gbh_open = op;
+	gbh->gbh_handle = handle;
+	gbh->gbh_rights = rights;
+	list_insert_tail(&op->go_bo_handles, gbh);
+	bo->gbo_handle_count++;
+	gfx_bo_hold_locked(bo);
+	return (handle);
+}
+
+static void
+gfx_bo_handle_remove_locked(gfx_bo_handle_t *gbh)
+{
+	gfx_bo_t *bo = gbh->gbh_bo;
+
+	list_remove(&gbh->gbh_open->go_bo_handles, gbh);
+	if (bo->gbo_handle_count > 0)
+		bo->gbo_handle_count--;
+	gfx_bo_release_locked(bo);
+	kmem_free(gbh, sizeof (*gbh));
+}
+
+static gfx_bo_attachment_t *
+gfx_bo_attachment_find_locked(gfx_open_t *op, uint32_t id)
+{
+	gfx_bo_attachment_t *gba;
+
+	for (gba = list_head(&op->go_attachments); gba != NULL;
+	    gba = list_next(&op->go_attachments, gba)) {
+		if (gba->gba_id == id)
+			return (gba);
+	}
+	return (NULL);
+}
+
+static void
+gfx_bo_attachment_remove_locked(gfx_bo_attachment_t *gba)
+{
+	gfx_bo_t *bo = gba->gba_bo;
+
+	list_remove(&gba->gba_open->go_attachments, gba);
+	if (bo->gbo_attachment_count > 0)
+		bo->gbo_attachment_count--;
+	if (gba->gba_provider->gpi_attachment_count > 0)
+		gba->gba_provider->gpi_attachment_count--;
+	if (gba->gba_domain->gmde_attachment_count > 0)
+		gba->gba_domain->gmde_attachment_count--;
+	gfx_bo_release_locked(bo);
+	kmem_free(gba, sizeof (*gba));
+}
+
+static void
+gfx_open_bo_cleanup_locked(gfx_open_t *op)
+{
+	gfx_bo_attachment_t *gba;
+	gfx_bo_handle_t *gbh;
+
+	while ((gba = list_head(&op->go_attachments)) != NULL)
+		gfx_bo_attachment_remove_locked(gba);
+	while ((gbh = list_head(&op->go_bo_handles)) != NULL)
+		gfx_bo_handle_remove_locked(gbh);
+}
+
+static gfx_memory_domain_entry_t *
+gfx_default_memory_domain_locked(gfx_provider_role_t role)
+{
+	gfx_memory_domain_entry_t *mde;
+	gfx_memory_domain_entry_t *core = NULL;
+	uint32_t owner = gfx_role_memory_owner(role);
+
+	for (mde = list_head(&gfx_memory_domains); mde != NULL;
+	    mde = list_next(&gfx_memory_domains, mde)) {
+		if (mde->gmde_owner == owner)
+			return (mde);
+		if (mde->gmde_owner == GFX_MEMORY_OWNER_CORE && core == NULL)
+			core = mde;
+	}
+	return (core);
+}
+
+static boolean_t
+gfx_bo_domain_role_allowed(gfx_memory_domain_entry_t *domain,
+    gfx_provider_role_t role)
+{
+	return (domain->gmde_owner == GFX_MEMORY_OWNER_CORE ||
+	    domain->gmde_owner == gfx_role_memory_owner(role));
+}
+
+static boolean_t
+gfx_bo_domains_compatible(gfx_memory_domain_entry_t *source,
+    gfx_memory_domain_entry_t *target)
+{
+	if (source == target)
+		return (B_TRUE);
+	return ((target->gmde_import_capabilities &
+	    source->gmde_capabilities) != 0);
+}
+
+static void
+gfx_bo_uncharge_locked(gfx_open_t *op, gfx_memory_domain_entry_t *domain,
+    uint64_t size)
+{
+	op->go_bo_bytes -= size;
+	domain->gmde_bytes -= size;
+	gfx_bo_bytes -= size;
+	gfx_open_release_locked(op);
+}
+
+static int
+gfx_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_bo_create_t ent;
+	gfx_open_t *op;
+	gfx_memory_domain_entry_t *domain;
+	gfx_bo_t *bo;
+	gfx_bo_handle_t *gbh;
+	uint64_t align;
+	uint64_t alloc_size;
+	uint32_t handle;
+	int error = 0;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gbc_size != sizeof (ent) ||
+	    ent.gbc_version != GFX_BO_VERSION ||
+	    ent.gbc_flags != GFX_BO_FLAG_NONE || ent.gbc_reserved[0] != 0 ||
+	    ent.gbc_reserved[1] != 0 || ent.gbc_bytes == 0 ||
+	    ent.gbc_bytes > GFX_BO_MAX_BYTES ||
+	    strnlen(ent.gbc_domain, sizeof (ent.gbc_domain)) >=
+	    sizeof (ent.gbc_domain))
+		return (EINVAL);
+	if (ent.gbc_rights == 0)
+		ent.gbc_rights = GFX_EXPORT_BO_RIGHTS;
+	if (!gfx_export_type_rights_valid(GFX_EXPORT_TYPE_BO,
+	    ent.gbc_rights))
+		return (EINVAL);
+
+	bo = kmem_zalloc(sizeof (*bo), KM_SLEEP);
+	gbh = kmem_zalloc(sizeof (*gbh), KM_SLEEP);
+	if (bo == NULL || gbh == NULL) {
+		if (bo != NULL)
+			kmem_free(bo, sizeof (*bo));
+		if (gbh != NULL)
+			kmem_free(gbh, sizeof (*gbh));
+		return (ENOMEM);
+	}
+	list_link_init(&bo->gbo_link);
+	list_link_init(&gbh->gbh_link);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	if (op == NULL || op->go_closed || op->go_provider == NULL) {
+		mutex_exit(&gfx_lock);
+		error = ENXIO;
+		goto fail;
+	}
+	if (ent.gbc_domain[0] == '\0')
+		domain = gfx_default_memory_domain_locked(
+		    op->go_provider->gpi_role);
+	else
+		domain = gfx_find_memory_domain_by_name_locked(ent.gbc_domain);
+	if (domain == NULL) {
+		mutex_exit(&gfx_lock);
+		error = ENOENT;
+		goto fail;
+	}
+	if (!gfx_bo_domain_role_allowed(domain, op->go_provider->gpi_role)) {
+		mutex_exit(&gfx_lock);
+		error = EACCES;
+		goto fail;
+	}
+
+	align = domain->gmde_alignment != 0 ? domain->gmde_alignment : PAGESIZE;
+	if (align < PAGESIZE)
+		align = PAGESIZE;
+	if (align > GFX_BO_MAX_BYTES) {
+		mutex_exit(&gfx_lock);
+		error = EINVAL;
+		goto fail;
+	}
+	alloc_size = (ent.gbc_bytes + align - 1) & ~(align - 1);
+	if (alloc_size > GFX_BO_MAX_BYTES ||
+	    op->go_bo_bytes + alloc_size > GFX_BO_CLIENT_MAX_BYTES ||
+	    gfx_bo_bytes + alloc_size > GFX_BO_MAX_BYTES ||
+	    domain->gmde_bytes + alloc_size > domain->gmde_max_bytes) {
+		mutex_exit(&gfx_lock);
+		error = ENOSPC;
+		goto fail;
+	}
+
+	op->go_bo_bytes += alloc_size;
+	domain->gmde_bytes += alloc_size;
+	gfx_bo_bytes += alloc_size;
+	gfx_open_hold_locked(op);
+	mutex_exit(&gfx_lock);
+
+	bo->gbo_kvaddr = ddi_umem_alloc(alloc_size, DDI_UMEM_SLEEP,
+	    &bo->gbo_cookie);
+	if (bo->gbo_kvaddr == NULL) {
+		mutex_enter(&gfx_lock);
+		gfx_bo_uncharge_locked(op, domain, alloc_size);
+		mutex_exit(&gfx_lock);
+		error = ENOMEM;
+		goto fail;
+	}
+	bzero(bo->gbo_kvaddr, alloc_size);
+
+	mutex_enter(&gfx_lock);
+	if (op->go_closed) {
+		gfx_bo_uncharge_locked(op, domain, alloc_size);
+		mutex_exit(&gfx_lock);
+		ddi_umem_free(bo->gbo_cookie);
+		error = ENXIO;
+		goto fail;
+	}
+	handle = gfx_bo_handle_alloc_locked(op);
+	if (handle == 0) {
+		gfx_bo_uncharge_locked(op, domain, alloc_size);
+		mutex_exit(&gfx_lock);
+		ddi_umem_free(bo->gbo_cookie);
+		error = EMFILE;
+		goto fail;
+	}
+
+	bo->gbo_id = gfx_next_bo_id++;
+	if (gfx_next_bo_id == 0)
+		gfx_next_bo_id = 1;
+	bo->gbo_requested = ent.gbc_bytes;
+	bo->gbo_size = alloc_size;
+	bo->gbo_flags = ent.gbc_flags;
+	bo->gbo_domain = domain;
+	bo->gbo_client = op;
+	if (domain->gmde_owner != GFX_MEMORY_OWNER_CORE)
+		bo->gbo_provider = op->go_provider;
+	list_insert_tail(&gfx_bos, bo);
+	domain->gmde_bo_count++;
+	if (bo->gbo_provider != NULL)
+		bo->gbo_provider->gpi_bo_count++;
+
+	gbh->gbh_bo = bo;
+	gbh->gbh_open = op;
+	gbh->gbh_handle = handle;
+	gbh->gbh_rights = ent.gbc_rights;
+	list_insert_tail(&op->go_bo_handles, gbh);
+	bo->gbo_handle_count = 1;
+	bo->gbo_refcount = 1;
+	ent.gbc_alloc_size = alloc_size;
+	ent.gbc_mmap_offset = GFX_BO_MMAP_OFFSET(handle);
+	ent.gbc_handle = handle;
+	ent.gbc_object_id = bo->gbo_id;
+	(void) strlcpy(ent.gbc_domain, domain->gmde_name,
+	    sizeof (ent.gbc_domain));
+	gfx_open_hold_locked(op);
+	mutex_exit(&gfx_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0) {
+		mutex_enter(&gfx_lock);
+		gbh = gfx_bo_handle_find_locked(op, handle);
+		if (gbh != NULL)
+			gfx_bo_handle_remove_locked(gbh);
+		gfx_open_release_locked(op);
+		mutex_exit(&gfx_lock);
+		return (EFAULT);
+	}
+	mutex_enter(&gfx_lock);
+	gfx_open_release_locked(op);
+	mutex_exit(&gfx_lock);
+	return (0);
+
+fail:
+	kmem_free(bo, sizeof (*bo));
+	kmem_free(gbh, sizeof (*gbh));
+	return (error);
+}
+
+static int
+gfx_ioc_bo_query(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_bo_query_t ent;
+	gfx_open_t *op;
+	gfx_bo_handle_t *gbh;
+	gfx_bo_t *bo;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gbq_size != sizeof (ent) ||
+	    ent.gbq_version != GFX_BO_VERSION || ent.gbq_reserved[0] != 0 ||
+	    ent.gbq_reserved[1] != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	if (op == NULL || op->go_closed) {
+		mutex_exit(&gfx_lock);
+		return (ENXIO);
+	}
+	gbh = gfx_bo_handle_find_locked(op, ent.gbq_handle);
+	if (gbh == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	bo = gbh->gbh_bo;
+	ent.gbq_object_id = bo->gbo_id;
+	ent.gbq_rights = gbh->gbh_rights;
+	ent.gbq_flags = bo->gbo_flags;
+	ent.gbq_attachments = bo->gbo_attachment_count;
+	ent.gbq_mappings = bo->gbo_mapping_count;
+	ent.gbq_bytes = bo->gbo_requested;
+	ent.gbq_alloc_size = bo->gbo_size;
+	ent.gbq_mmap_offset = GFX_BO_MMAP_OFFSET(gbh->gbh_handle);
+	(void) strlcpy(ent.gbq_domain, bo->gbo_domain->gmde_name,
+	    sizeof (ent.gbq_domain));
+	mutex_exit(&gfx_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+static int
+gfx_ioc_bo_destroy(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_bo_destroy_t ent;
+	gfx_open_t *op;
+	gfx_bo_handle_t *gbh;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gbd_size != sizeof (ent) ||
+	    ent.gbd_version != GFX_BO_VERSION || ent.gbd_reserved != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	if (op == NULL || op->go_closed) {
+		mutex_exit(&gfx_lock);
+		return (ENXIO);
+	}
+	gbh = gfx_bo_handle_find_locked(op, ent.gbd_handle);
+	if (gbh == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	gfx_bo_handle_remove_locked(gbh);
+	mutex_exit(&gfx_lock);
+	return (0);
+}
+
+static int
+gfx_ioc_bo_attach(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_bo_attach_t ent;
+	gfx_open_t *op;
+	gfx_bo_handle_t *gbh;
+	gfx_bo_t *bo;
+	gfx_memory_domain_entry_t *domain;
+	gfx_bo_attachment_t *gba;
+	uint32_t id;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gba_size != sizeof (ent) ||
+	    ent.gba_version != GFX_BO_VERSION || ent.gba_flags != 0 ||
+	    ent.gba_reserved != 0 ||
+	    strnlen(ent.gba_domain, sizeof (ent.gba_domain)) >=
+	    sizeof (ent.gba_domain))
+		return (EINVAL);
+
+	gba = kmem_zalloc(sizeof (*gba), KM_SLEEP);
+	if (gba == NULL)
+		return (ENOMEM);
+	list_link_init(&gba->gba_link);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	if (op == NULL || op->go_closed || op->go_provider == NULL) {
+		mutex_exit(&gfx_lock);
+		kmem_free(gba, sizeof (*gba));
+		return (ENXIO);
+	}
+	gbh = gfx_bo_handle_find_locked(op, ent.gba_handle);
+	if (gbh == NULL) {
+		mutex_exit(&gfx_lock);
+		kmem_free(gba, sizeof (*gba));
+		return (EBADF);
+	}
+	bo = gbh->gbh_bo;
+	if (ent.gba_domain[0] == '\0')
+		domain = gfx_default_memory_domain_locked(
+		    op->go_provider->gpi_role);
+	else
+		domain = gfx_find_memory_domain_by_name_locked(ent.gba_domain);
+	if (domain == NULL) {
+		mutex_exit(&gfx_lock);
+		kmem_free(gba, sizeof (*gba));
+		return (ENOENT);
+	}
+	if (!gfx_bo_domain_role_allowed(domain, op->go_provider->gpi_role)) {
+		mutex_exit(&gfx_lock);
+		kmem_free(gba, sizeof (*gba));
+		return (EACCES);
+	}
+	if (!gfx_bo_domains_compatible(bo->gbo_domain, domain)) {
+		mutex_exit(&gfx_lock);
+		kmem_free(gba, sizeof (*gba));
+		return (ENOTSUP);
+	}
+
+	id = gfx_next_attachment_id++;
+	if (gfx_next_attachment_id == 0)
+		gfx_next_attachment_id = 1;
+	gba->gba_bo = bo;
+	gba->gba_open = op;
+	gba->gba_provider = op->go_provider;
+	gba->gba_domain = domain;
+	gba->gba_id = id;
+	list_insert_tail(&op->go_attachments, gba);
+	bo->gbo_attachment_count++;
+	op->go_provider->gpi_attachment_count++;
+	domain->gmde_attachment_count++;
+	gfx_bo_hold_locked(bo);
+	ent.gba_attachment_id = id;
+	ent.gba_object_id = bo->gbo_id;
+	(void) strlcpy(ent.gba_domain, domain->gmde_name,
+	    sizeof (ent.gba_domain));
+	gfx_open_hold_locked(op);
+	mutex_exit(&gfx_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0) {
+		mutex_enter(&gfx_lock);
+		gba = gfx_bo_attachment_find_locked(op, id);
+		if (gba != NULL)
+			gfx_bo_attachment_remove_locked(gba);
+		gfx_open_release_locked(op);
+		mutex_exit(&gfx_lock);
+		return (EFAULT);
+	}
+	mutex_enter(&gfx_lock);
+	gfx_open_release_locked(op);
+	mutex_exit(&gfx_lock);
+	return (0);
+}
+
+static int
+gfx_ioc_bo_detach(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_bo_detach_t ent;
+	gfx_open_t *op;
+	gfx_bo_attachment_t *gba;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gbx_size != sizeof (ent) ||
+	    ent.gbx_version != GFX_BO_VERSION || ent.gbx_reserved != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	if (op == NULL || op->go_closed) {
+		mutex_exit(&gfx_lock);
+		return (ENXIO);
+	}
+	gba = gfx_bo_attachment_find_locked(op, ent.gbx_attachment_id);
+	if (gba == NULL) {
+		mutex_exit(&gfx_lock);
+		return (ENOENT);
+	}
+	gfx_bo_attachment_remove_locked(gba);
+	mutex_exit(&gfx_lock);
+	return (0);
+}
+
+static int
+gfx_bo_mapping_validate(gfx_bo_handle_t *gbh, offset_t off, size_t len)
+{
+	gfx_bo_t *bo = gbh->gbh_bo;
+	uint64_t bo_off;
+
+	if (off < 0 || GFX_BO_MMAP_HANDLE(off) != gbh->gbh_handle ||
+	    (gbh->gbh_rights & GFX_EXPORT_RIGHT_MAP) == 0 ||
+	    (bo->gbo_domain->gmde_capabilities &
+	    GFX_MEMORY_CAP_CPU_MAPPABLE) == 0)
+		return (EACCES);
+	bo_off = GFX_BO_MMAP_BO_OFFSET(off);
+	if ((bo_off & (PAGESIZE - 1)) != 0 || len == 0 ||
+	    (len & (PAGESIZE - 1)) != 0)
+		return (EINVAL);
+	if (bo_off > bo->gbo_size || len > bo->gbo_size - bo_off)
+		return (EINVAL);
+	return (0);
+}
+
+static int
+gfx_bo_devmap_map(devmap_cookie_t dhp, dev_t dev, uint_t flags,
+    offset_t off, size_t len, void **pvtp)
+{
+	gfx_bo_mapping_t *map;
+	gfx_open_t *op;
+	gfx_bo_handle_t *gbh;
+	int error;
+
+	if ((flags & MAP_SHARED) == 0)
+		return (EINVAL);
+	map = kmem_zalloc(sizeof (*map), KM_SLEEP);
+	if (map == NULL)
+		return (ENOMEM);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	if (op == NULL || op->go_closed) {
+		mutex_exit(&gfx_lock);
+		kmem_free(map, sizeof (*map));
+		return (ENXIO);
+	}
+	gbh = gfx_bo_handle_find_locked(op, GFX_BO_MMAP_HANDLE(off));
+	if (gbh == NULL) {
+		mutex_exit(&gfx_lock);
+		kmem_free(map, sizeof (*map));
+		return (EBADF);
+	}
+	error = gfx_bo_mapping_validate(gbh, off, len);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		kmem_free(map, sizeof (*map));
+		return (error);
+	}
+	map->gbm_bo = gbh->gbh_bo;
+	map->gbm_dhp = dhp;
+	map->gbm_off = off;
+	map->gbm_len = len;
+	map->gbm_bo_off = GFX_BO_MMAP_BO_OFFSET(off);
+	map->gbm_bo->gbo_mapping_count++;
+	gfx_bo_hold_locked(map->gbm_bo);
+	mutex_exit(&gfx_lock);
+	*pvtp = map;
+	return (0);
+}
+
+static int
+gfx_bo_devmap_access(devmap_cookie_t dhp, void *pvtp, offset_t off,
+    size_t len, uint_t type, uint_t rw)
+{
+	gfx_bo_mapping_t *map = pvtp;
+	offset_t delta;
+
+	if (off < map->gbm_off || off > map->gbm_off + map->gbm_len)
+		return (EINVAL);
+	delta = off - map->gbm_off;
+	if (len > map->gbm_len - delta)
+		return (EINVAL);
+	return (devmap_default_access(dhp, pvtp, off, len, type, rw));
+}
+
+static int
+gfx_bo_devmap_dup(devmap_cookie_t dhp, void *pvtp,
+    devmap_cookie_t new_dhp, void **new_pvtp)
+{
+	gfx_bo_mapping_t *old = pvtp;
+	gfx_bo_mapping_t *map;
+
+	(void) dhp;
+	map = kmem_zalloc(sizeof (*map), KM_SLEEP);
+	if (map == NULL)
+		return (ENOMEM);
+	*map = *old;
+	map->gbm_dhp = new_dhp;
+	mutex_enter(&gfx_lock);
+	map->gbm_bo->gbo_mapping_count++;
+	gfx_bo_hold_locked(map->gbm_bo);
+	mutex_exit(&gfx_lock);
+	*new_pvtp = map;
+	return (0);
+}
+
+static void
+gfx_bo_devmap_unmap(devmap_cookie_t dhp, void *pvtp, offset_t off,
+    size_t len, devmap_cookie_t new_dhp1, void **new_pvtp1,
+    devmap_cookie_t new_dhp2, void **new_pvtp2)
+{
+	gfx_bo_mapping_t *old = pvtp;
+	gfx_bo_mapping_t *map1 = NULL;
+	gfx_bo_mapping_t *map2 = NULL;
+	offset_t end = off + len;
+	offset_t delta;
+
+	(void) dhp;
+	if (new_dhp1 != NULL) {
+		map1 = kmem_zalloc(sizeof (*map1), KM_SLEEP);
+		*map1 = *old;
+		map1->gbm_dhp = new_dhp1;
+		map1->gbm_len = off - old->gbm_off;
+	}
+	if (new_dhp2 != NULL) {
+		map2 = kmem_zalloc(sizeof (*map2), KM_SLEEP);
+		*map2 = *old;
+		map2->gbm_dhp = new_dhp2;
+		map2->gbm_off = end;
+		delta = end - old->gbm_off;
+		map2->gbm_bo_off = old->gbm_bo_off + delta;
+		map2->gbm_len = old->gbm_len - delta;
+	}
+
+	mutex_enter(&gfx_lock);
+	if (map1 != NULL) {
+		map1->gbm_bo->gbo_mapping_count++;
+		gfx_bo_hold_locked(map1->gbm_bo);
+	}
+	if (map2 != NULL) {
+		map2->gbm_bo->gbo_mapping_count++;
+		gfx_bo_hold_locked(map2->gbm_bo);
+	}
+	if (old->gbm_bo->gbo_mapping_count > 0)
+		old->gbm_bo->gbo_mapping_count--;
+	gfx_bo_release_locked(old->gbm_bo);
+	mutex_exit(&gfx_lock);
+
+	if (new_pvtp1 != NULL)
+		*new_pvtp1 = map1;
+	if (new_pvtp2 != NULL)
+		*new_pvtp2 = map2;
+	kmem_free(old, sizeof (*old));
+}
+
+static struct devmap_callback_ctl gfx_bo_devmap_ops = {
+	DEVMAP_OPS_REV,
+	gfx_bo_devmap_map,
+	gfx_bo_devmap_access,
+	gfx_bo_devmap_dup,
+	gfx_bo_devmap_unmap
+};
+
+int
+gfx_core_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
+    size_t *maplen, uint_t model)
+{
+	gfx_open_t *op;
+	gfx_bo_handle_t *gbh;
+	gfx_bo_t *bo;
+	dev_info_t *dip;
+	uint_t maxprot;
+	int error;
+
+	(void) model;
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	if (op == NULL || op->go_closed) {
+		mutex_exit(&gfx_lock);
+		return (ENXIO);
+	}
+	gbh = gfx_bo_handle_find_locked(op, GFX_BO_MMAP_HANDLE(off));
+	if (gbh == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	error = gfx_bo_mapping_validate(gbh, off, len);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		return (error);
+	}
+	bo = gbh->gbh_bo;
+	gfx_bo_hold_locked(bo);
+	dip = gfx_dip;
+	maxprot = PROT_READ | PROT_USER;
+	if ((gbh->gbh_rights & GFX_EXPORT_RIGHT_WRITE) != 0)
+		maxprot |= PROT_WRITE;
+	mutex_exit(&gfx_lock);
+
+	error = devmap_umem_setup(dhp, dip, &gfx_bo_devmap_ops, bo->gbo_cookie,
+	    GFX_BO_MMAP_BO_OFFSET(off), len, maxprot, IOMEM_DATA_CACHED, NULL);
+	mutex_enter(&gfx_lock);
+	gfx_bo_release_locked(bo);
+	mutex_exit(&gfx_lock);
+	if (error == 0)
+		*maplen = len;
+	return (error);
 }
 
 static boolean_t
@@ -658,6 +1514,11 @@ gfx_export_release_locked(gfx_export_obj_t *obj)
 	if (obj->geo_provider != NULL &&
 	    obj->geo_provider->gpi_export_count > 0)
 		obj->geo_provider->gpi_export_count--;
+	if (obj->geo_bo != NULL) {
+		if (obj->geo_bo->gbo_export_count > 0)
+			obj->geo_bo->gbo_export_count--;
+		gfx_bo_release_locked(obj->geo_bo);
+	}
 	kmem_free(obj, sizeof (*obj));
 }
 
@@ -704,7 +1565,7 @@ gfx_export_vop_inactive(vnode_t *vp, cred_t *credp, caller_context_t *ct)
 
 static int
 gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
-    uint32_t rights, gfx_ioc_export_t *out, file_t **fpp)
+    uint32_t rights, gfx_bo_t *bo, gfx_ioc_export_t *out, file_t **fpp)
 {
 	gfx_export_obj_t *obj;
 	vnode_t *vp;
@@ -719,6 +1580,7 @@ gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
 	obj->geo_type = type;
 	obj->geo_rights = rights;
 	obj->geo_provider = provider;
+	obj->geo_bo = bo;
 	obj->geo_refcount = 1;
 	obj->geo_withdrawn = B_FALSE;
 
@@ -743,6 +1605,11 @@ gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
 	obj->geo_id = gfx_next_export_id++;
 	if (gfx_next_export_id == 0)
 		gfx_next_export_id = 1;
+	if (bo != NULL) {
+		obj->geo_id = bo->gbo_id;
+		bo->gbo_export_count++;
+		gfx_bo_hold_locked(bo);
+	}
 	list_insert_tail(&gfx_export_objects, obj);
 	provider->gpi_export_count++;
 	mutex_exit(&gfx_lock);
@@ -753,6 +1620,11 @@ gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
 		list_remove(&gfx_export_objects, obj);
 		if (provider->gpi_export_count > 0)
 			provider->gpi_export_count--;
+		if (bo != NULL) {
+			if (bo->gbo_export_count > 0)
+				bo->gbo_export_count--;
+			gfx_bo_release_locked(bo);
+		}
 		mutex_exit(&gfx_lock);
 		vn_free(vp);
 		kmem_free(obj, sizeof (*obj));
@@ -774,11 +1646,13 @@ gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
 }
 
 static int
-gfx_export_import_info(int fd, uint32_t req_type, uint32_t req_rights,
-    gfx_ioc_import_t *out)
+gfx_export_import_info(gfx_open_t *op, int fd, uint32_t req_type,
+    uint32_t req_rights, gfx_ioc_import_t *out)
 {
 	gfx_export_obj_t *obj;
+	gfx_bo_handle_t *gbh = NULL;
 	file_t *fp;
+	uint32_t rights;
 	int error = 0;
 
 	if ((fp = getf(fd)) == NULL)
@@ -794,22 +1668,44 @@ gfx_export_import_info(int fd, uint32_t req_type, uint32_t req_rights,
 		releasef(fd);
 		return (ENXIO);
 	}
+	if (obj->geo_type == GFX_EXPORT_TYPE_BO) {
+		gbh = kmem_zalloc(sizeof (*gbh), KM_SLEEP);
+		if (gbh == NULL) {
+			releasef(fd);
+			return (ENOMEM);
+		}
+		list_link_init(&gbh->gbh_link);
+	}
 
 	mutex_enter(&gfx_lock);
-	if (req_type != 0 && req_type != obj->geo_type)
+	if (op == NULL || op->go_closed)
+		error = ENXIO;
+	else if (req_type != 0 && req_type != obj->geo_type)
 		error = EBADF;
 	else if (req_rights != 0 &&
 	    (obj->geo_rights & req_rights) != req_rights)
 		error = EACCES;
 	else if ((obj->geo_rights & GFX_EXPORT_RIGHT_IMPORT) == 0)
 		error = EACCES;
+	else if (obj->geo_type == GFX_EXPORT_TYPE_BO && obj->geo_bo == NULL)
+		error = ENXIO;
 	if (error == 0) {
 		out->gii_type = obj->geo_type;
 		out->gii_rights = obj->geo_rights;
 		out->gii_object_id = obj->geo_id;
+		out->gii_handle = 0;
+		if (obj->geo_type == GFX_EXPORT_TYPE_BO) {
+			rights = req_rights != 0 ? req_rights : obj->geo_rights;
+			out->gii_handle = gfx_bo_handle_add_locked(op,
+			    obj->geo_bo, rights, gbh);
+			if (out->gii_handle == 0)
+				error = EMFILE;
+		}
 	}
 	mutex_exit(&gfx_lock);
 
+	if (error != 0 && gbh != NULL)
+		kmem_free(gbh, sizeof (*gbh));
 	releasef(fd);
 	return (error);
 }
@@ -884,6 +1780,7 @@ gfx_core_detach(void)
 	mutex_enter(&gfx_lock);
 	if (!list_is_empty(&gfx_opens) ||
 	    !list_is_empty(&gfx_export_objects) ||
+	    !list_is_empty(&gfx_bos) ||
 	    !list_is_empty(&gfx_memory_domains) ||
 	    !list_is_empty(&gfx_display_providers) ||
 	    !list_is_empty(&gfx_accel_providers)) {
@@ -931,6 +1828,12 @@ gfx_core_open(dev_t *devp, int flag, int otyp, cred_t *credp)
 	if (op == NULL)
 		return (ENOMEM);
 	list_link_init(&op->go_link);
+	list_create(&op->go_bo_handles, sizeof (gfx_bo_handle_t),
+	    offsetof(gfx_bo_handle_t, gbh_link));
+	list_create(&op->go_attachments, sizeof (gfx_bo_attachment_t),
+	    offsetof(gfx_bo_attachment_t, gba_link));
+	op->go_refcount = 1;
+	op->go_closed = B_FALSE;
 
 	mutex_enter(&gfx_lock);
 	p = gfx_find_provider_by_minor_locked(node_minor);
@@ -957,6 +1860,8 @@ gfx_core_open(dev_t *devp, int flag, int otyp, cred_t *credp)
 
 fail:
 	mutex_exit(&gfx_lock);
+	list_destroy(&op->go_bo_handles);
+	list_destroy(&op->go_attachments);
 	kmem_free(op, sizeof (*op));
 	return (error);
 }
@@ -970,15 +1875,16 @@ gfx_core_close(dev_t dev, int flag, int otyp, cred_t *credp)
 	op = gfx_open_find_locked(getminor(dev));
 	if (op != NULL) {
 		list_remove(&gfx_opens, op);
+		op->go_closed = B_TRUE;
+		gfx_open_bo_cleanup_locked(op);
 		if (op->go_provider != NULL &&
 		    op->go_provider->gpi_open_count > 0)
 			op->go_provider->gpi_open_count--;
 		if (gfx_open_count > 0)
 			gfx_open_count--;
+		gfx_open_release_locked(op);
 	}
 	mutex_exit(&gfx_lock);
-	if (op != NULL)
-		kmem_free(op, sizeof (*op));
 	return (0);
 }
 
@@ -987,6 +1893,9 @@ gfx_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 {
 	gfx_ioc_export_t ent;
 	gfx_provider_inst_t *provider;
+	gfx_open_t *op;
+	gfx_bo_handle_t *gbh;
+	gfx_bo_t *bo = NULL;
 	file_t *fp = NULL;
 	int error;
 
@@ -998,21 +1907,39 @@ gfx_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 		return (EINVAL);
 
 	mutex_enter(&gfx_lock);
-	{
-		gfx_open_t *op = gfx_open_find_locked(getminor(dev));
-		if (op == NULL || op->go_provider == NULL) {
-			error = ENXIO;
+	op = gfx_open_find_locked(getminor(dev));
+	if (op == NULL || op->go_closed || op->go_provider == NULL) {
+		error = ENXIO;
+	} else if (ent.gie_type == GFX_EXPORT_TYPE_BO) {
+		provider = op->go_provider;
+		gbh = gfx_bo_handle_find_locked(op, ent.gie_handle);
+		if (gbh == NULL) {
+			error = EBADF;
+		} else if ((gbh->gbh_rights & GFX_EXPORT_RIGHT_EXPORT) == 0 ||
+		    (gbh->gbh_rights & ent.gie_rights) != ent.gie_rights) {
+			error = EACCES;
 		} else {
-			provider = op->go_provider;
+			bo = gbh->gbh_bo;
+			gfx_bo_hold_locked(bo);
 			error = 0;
 		}
+	} else if (ent.gie_handle != 0) {
+		error = EINVAL;
+	} else {
+		provider = op->go_provider;
+		error = 0;
 	}
 	mutex_exit(&gfx_lock);
 	if (error != 0)
 		return (error);
 
 	error = gfx_export_create_fd(provider, ent.gie_type, ent.gie_rights,
-	    &ent, &fp);
+	    bo, &ent, &fp);
+	if (bo != NULL) {
+		mutex_enter(&gfx_lock);
+		gfx_bo_release_locked(bo);
+		mutex_exit(&gfx_lock);
+	}
 	if (error != 0)
 		return (error);
 
@@ -1029,9 +1956,9 @@ static int
 gfx_ioc_import_common(dev_t dev, intptr_t arg, int mode)
 {
 	gfx_ioc_import_t ent;
+	gfx_open_t *op;
 	int error;
 
-	(void) dev;
 	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
 		return (EFAULT);
 	if (ent.gii_size != sizeof (ent) ||
@@ -1040,8 +1967,19 @@ gfx_ioc_import_common(dev_t dev, intptr_t arg, int mode)
 	    !gfx_export_type_rights_valid(ent.gii_type, ent.gii_rights)))
 		return (EINVAL);
 
-	error = gfx_export_import_info(ent.gii_fd, ent.gii_type,
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	if (op != NULL)
+		gfx_open_hold_locked(op);
+	mutex_exit(&gfx_lock);
+	if (op == NULL)
+		return (ENXIO);
+
+	error = gfx_export_import_info(op, ent.gii_fd, ent.gii_type,
 	    ent.gii_rights, &ent);
+	mutex_enter(&gfx_lock);
+	gfx_open_release_locked(op);
+	mutex_exit(&gfx_lock);
 	if (error != 0)
 		return (error);
 
@@ -1060,6 +1998,16 @@ gfx_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 	gfx_open_t *op;
 	gfx_provider_inst_t *p;
 
+	if (cmd == GFX_IOC_BO_CREATE)
+		return (gfx_ioc_bo_create(dev, arg, mode));
+	if (cmd == GFX_IOC_BO_QUERY)
+		return (gfx_ioc_bo_query(dev, arg, mode));
+	if (cmd == GFX_IOC_BO_DESTROY)
+		return (gfx_ioc_bo_destroy(dev, arg, mode));
+	if (cmd == GFX_IOC_BO_ATTACH)
+		return (gfx_ioc_bo_attach(dev, arg, mode));
+	if (cmd == GFX_IOC_BO_DETACH)
+		return (gfx_ioc_bo_detach(dev, arg, mode));
 	if (cmd == GFX_IOC_EXPORT)
 		return (gfx_ioc_export_common(dev, arg, mode));
 	if (cmd == GFX_IOC_IMPORT)
@@ -1092,7 +2040,8 @@ gfx_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 	query.giq_node_capabilities = p->gpi_capabilities;
 	query.giq_instance = p->gpi_instance;
 	query.giq_memory_domains = gfx_memory_domain_count_locked(
-	    gfx_role_memory_owner(p->gpi_role));
+	    gfx_role_memory_owner(p->gpi_role)) +
+	    gfx_memory_domain_count_locked(GFX_MEMORY_OWNER_CORE);
 	query.giq_reserved = 0;
 	(void) strlcpy(query.giq_provider, p->gpi_name,
 	    sizeof (query.giq_provider));

@@ -13,7 +13,7 @@
 #include <sys/types.h>
 #include <sys/ioccom.h>
 
-#define	GFX_EXPORT_VERSION	1
+#define	GFX_EXPORT_VERSION	2
 
 #define	GFX_EXPORT_TYPE_BO	1U
 #define	GFX_EXPORT_TYPE_FENCE	2U
@@ -46,7 +46,7 @@ typedef struct gfx_ioc_export {
 	uint32_t gie_rights;
 	uint32_t gie_object_id;
 	int32_t gie_fd;
-	uint32_t gie_reserved;
+	uint32_t gie_handle;
 } gfx_ioc_export_t;
 
 typedef struct gfx_ioc_import {
@@ -56,7 +56,7 @@ typedef struct gfx_ioc_import {
 	uint32_t gii_rights;
 	uint32_t gii_object_id;
 	int32_t gii_fd;
-	uint32_t gii_reserved;
+	uint32_t gii_handle;
 } gfx_ioc_import_t;
 
 #define	GFX_IOC_EXPORT	_IOWR('G', 0x10, gfx_ioc_export_t)

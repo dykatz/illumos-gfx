@@ -1,43 +1,62 @@
 # Gfx Tests
 
-The test directory is reserved for the Gate B contract suite. Tests require an
-illumos execution environment and are not run on this host.
+These tests require an illumos execution environment with the in-tree `gfx`,
+`gfxcore` and `vgfx` modules loaded. Cross-compilation is not runtime evidence.
 
-The Gate A exported-FD prototype lives in `gate_a_fd.c`.  The repository-level
-`run-tests.sh` script builds the tree, builds this test with `make`, installs the
-built `gfx` and `vgfx` modules into `/kernel/drv` and loads/attaches them with
-`devfsadm`, sets the runtime linker paths to the proto-area libraries and runs
-the test:
+The repository-level `run-tests.sh` script builds the tree, builds the Gate A and
+Gate C tests, installs/loads the modules with root or `pfexec`, sets the runtime
+linker paths to the proto-area libraries and runs both tests:
 
     ./run-tests.sh [/dev/gfx/display0 /dev/gfx/render0]
 
-Loading the modules requires root or `pfexec` authority.  If `/dev/gfx` nodes
-already exist, the script skips the module-loading step.
+If `/dev/gfx` nodes already exist, the script skips the module-loading step.
+The tests are not installed by the package.
 
-The test is not yet installed by the package.  It can also be built manually
-against the in-tree headers and libgfx as follows:
+The tests can also be built in the build environment with:
 
-    gcc -Wall -Wextra -Werror -std=gnu99 \
-        -I proto/root_i386/usr/include -I /usr/include \
-        -L proto/root_i386/usr/lib -L proto/root_i386/lib \
-        -o gate_a_fd gate_a_fd.c -lgfx -lc
+    cd usr/src/test/os-tests/tests/gfx
+    make
 
-With the `gfx` and `vgfx` modules loaded it can then be run as:
+With the modules loaded, run:
 
     ./gate_a_fd /dev/gfx/display0 /dev/gfx/render0
+    ./gate_c_bo /dev/gfx/display0 /dev/gfx/render0
 
-The Gate A proof covers:
+## Gate A exported-FD proof
 
-- BO, fence and lease export from a display or render node;
-- atomic `FD_CLOEXEC` on the returned descriptor;
-- canonical object identity across `dup`;
-- canonical object identity across `fork`; and
-- import of the same descriptor from the other node.
+`gate_a_fd` covers:
 
-It does not cover storage, mapping, submission, lease revocation or provider
-withdrawal. Those are Gate C and Gate D work.
+- real BO export plus fence and lease descriptor export;
+- atomic `FD_CLOEXEC` on returned descriptors;
+- canonical object identity across `dup` and `fork`;
+- import of the same descriptor from the other node; and
+- imported BO handle destruction.
 
-The first checkpoint requires coverage for:
+## Gate C storage, mapping and sharing proof
+
+`gate_c_bo` covers:
+
+- BO create/query/destroy and canonical object identity;
+- zero-filled storage and bounded client allocation accounting;
+- `devmap` CPU mappings, read/write access, `fork` inheritance and partial
+  `munmap`;
+- export/import from display to accelerator and accelerator to display;
+- repeated export/import aliases and imported-handle destruction;
+- rejection of non-importable descriptors and invalid handles/mappings;
+- same-domain attachments, core-to-accelerator attachments and deterministic
+  rejection of incompatible display/accelerator domain attachments;
+- FD exhaustion during export;
+- `copyout` failure rollback for BO create and export using read-only UAPI
+  pages; and
+- descriptor passing with exporter process exit before import and mapping.
+
+Provider withdrawal with live jobs or scanout references remains pending until
+those object types exist. Runtime execution is still required before Gate C can
+be marked PASS.
+
+## First-checkpoint contract coverage
+
+The first checkpoint also requires coverage for:
 
 - duplicate provider registration per role, including invalid size/version/name
   and capability validation;
@@ -51,17 +70,12 @@ The first checkpoint requires coverage for:
   succeeding after close, and combined-driver partial detach preserving the
   other role;
 - memory-domain registration validation, duplicate rejection, ownership counts
-  in `GFX_IOC_QUERY`, and unregister cleanup;
+  in `GFX_IOC_QUERY`, and unregister cleanup; and
 - query results for `displayN` and `renderN`: provider name, role/node type,
-  role instance, role capabilities and role-owned memory-domain count.
+  role instance, role capabilities and memory-domain count.
 
-The query contract is implemented at UAPI revision 3. A display query reports
+The query contract is at UAPI revision 4. A display query reports
 `GFX_NODE_DISPLAY` and `GFX_CAP_DISPLAY`; a render query reports
-`GFX_NODE_RENDER` and `GFX_CAP_RENDER`. Both report the provider's role
-capability set and name, the role instance and the number of memory domains
-owned by that role. A missing or withdrawn node must reject open and query with
-`ENXIO`.
-
-The open-file identity mechanism is implemented using clone identifiers encoded
-in `dev_t`. Runtime test execution remains BLOCKED until these cases are run on
-an illumos test environment with the modules loadable.
+`GFX_NODE_RENDER` and `GFX_CAP_RENDER`. The memory-domain count includes
+role-owned and core-owned domains. A missing or withdrawn node rejects open and
+query with `ENXIO`.

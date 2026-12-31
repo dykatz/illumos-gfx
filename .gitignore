@@ -30,3 +30,4 @@ pics/
 # Installed/prototyped binaries without extensions.
 /usr/src/cmd/gfxinfo/gfxinfo
 /usr/src/test/os-tests/tests/gfx/gate_a_fd
+/usr/src/test/os-tests/tests/gfx/gate_c_bo
