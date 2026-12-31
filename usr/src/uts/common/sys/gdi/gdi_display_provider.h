@@ -15,18 +15,18 @@
 #include <sys/gdi/gdi_memory_provider.h>
 
 #define	GDI_DISPLAY_PROVIDER_VERSION	3
-#define	GDI_DISPLAY_OPS_VERSION		2
+#define	GDI_DISPLAY_OPS_VERSION		3
 
 #define	GDI_DISPLAY_COMPLETE_OK		0U
 #define	GDI_DISPLAY_COMPLETE_ERROR	1U
 
 /*
  * Validated plane state handed to display provider callbacks.  It contains
- * core object identity, layout and the core-owned BO kernel mapping needed
- * for scanout; providers never receive user handles or pointers to other
- * providers' private structures.  The mapping remains valid only while the
- * core holds the commit or scanout reference and must not be retained after
- * completion or scanout release.
+ * core object identity, mode identity, layout and the core-owned BO kernel
+ * mapping needed for scanout; providers never receive user handles or
+ * pointers to other providers' private structures.  The mapping remains
+ * valid only while the core holds the commit or scanout reference and must
+ * not be retained after completion or scanout release.
  */
 typedef struct gdi_display_state_plane {
 	uint32_t gdsp_plane_id;
@@ -36,7 +36,7 @@ typedef struct gdi_display_state_plane {
 	uint32_t gdsp_bo_id;
 	uint32_t gdsp_width;
 	uint32_t gdsp_height;
-	uint32_t gdsp_reserved0;
+	uint32_t gdsp_mode_id;
 	uint64_t gdsp_stride;
 	uint64_t gdsp_offset;
 	uint64_t gdsp_bo_size;

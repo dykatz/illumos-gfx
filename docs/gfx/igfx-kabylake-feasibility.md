@@ -35,8 +35,9 @@ core jobs; failed reset marks the role wedged and rejects new work until a
 successful reset. Read-only VBT discovery now maps the ACPI OpRegion
 physical page (honoring the ASLS offset), parses VBT/BDB headers and logs
 the child-device topology without programming display registers. Full GPUVM
-isolation/security, full fault-containment matrices and full display
-modesetting/console recovery are not implemented.
+isolation/security and full fault-containment matrices are not implemented.
+Restricted real HDMI modesetting is implemented pending hardware validation;
+visual console/panel recovery remains a manual open item.
 Restricted display-provider registration is implemented and
 hardware-validated: with `bringup_display=1`, VBT child entries are turned
 into connector/head/plane descriptors (up to the UAPI limit of four
@@ -210,7 +211,8 @@ provider/register programming and console recovery.
    read-only DDI path probing are hardware-validated; restricted HDMIB/DDI
    B/transcoder A scanout commit programming using captured firmware timing
    and the firmware surface GGTT range was hardware-validated
-   (`gate_f_igfx_scanout: ok mode=1920x1080`). PLL/link modesetting, visual
+   (`gate_f_igfx_scanout: ok mode=1920x1080`). Real DPLL/DDI/pipe modesetting
+   is implemented pending hardware validation; hotplug, audio, visual
    verification and console recovery remain.
 6. **Combined-role conformance:** run the common suite plus `I01`/`I02` and
    record per-role PASS/FAIL/BLOCKED/UNSUPPORTED evidence with commit, target,
@@ -793,9 +795,15 @@ malformed-header and invalid-connector mode queries also passed. HDMIB EDID
 reported two detailed timings: mode 0 `1920x1080@60 clock=148500kHz
 htotal=2200 vtotal=1125 flags=0xe` (preferred, positive H/V sync) and mode 1
 `1366x768@60 clock=85500kHz htotal=1792 vtotal=798 flags=0x6` (positive H/V
-sync). PLL/clock programming, HDMI DDI buffer/modeset sequencing,
-infoframes/audio and hotplug remain the next P0.2 steps; actual scanout
-commits still require the captured firmware mode until that path is enabled.
+sync). P0.2b real modesetting is implemented pending hardware validation:
+`gdps_mode_id` selects an explicit EDID mode; the provider calculates and
+programs KBL DPLL1/WRPLL parameters with lock polling, DDI B buffer
+translation/CHICKEN_TRANS/clock sequencing, EDID-derived pipe/transcoder/plane
+timing and AVI/GCP infoframes. Commit workers snapshot the prior register
+state and restore it plus saved PTEs on programming failure.
+`gate_f_igfx_modeset` validates mode identity/layout rejection and switches
+preferred -> alternate -> preferred with release-fence checks. Hotplug, audio
+and visual console/panel observation remain open.
 
 P0.3 display lifecycle hardening is implemented and hardware-validated:
 `run-tests.sh --igfx` runs a second display-only attach (`bringup_display=1`
@@ -852,9 +860,9 @@ objects. Both cycles logged 16 successful display restores with matching
   configured; DPC/DPD disabled). Restricted HDMIB/DDI B/transcoder A scanout
   commit programming was hardware-validated (`gate_f_igfx_scanout: ok
   mode=1920x1080`; commit/replacement/disable/reset release and owner scanout
-  state passed; no visual output check). Real display modesetting remains
-  BLOCKED until PLL/link programming, visual verification and console
-  recovery are implemented.
+  state passed; no visual output check). Real display modesetting is
+  implemented pending hardware validation; hotplug, audio, visual verification
+  and console recovery remain open.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.

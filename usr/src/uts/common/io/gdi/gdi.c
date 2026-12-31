@@ -6347,7 +6347,7 @@ gdi_ioc_display_commit(dev_t dev, intptr_t arg, int mode)
 
 	for (i = 0; i < ent.gdc_plane_count; i++) {
 		ps = &ent.gdc_planes[i];
-		if (ps->gdps_flags != 0 || ps->gdps_reserved0 != 0) {
+		if (ps->gdps_flags != 0) {
 			error = EINVAL;
 			goto fail;
 		}
@@ -6437,6 +6437,7 @@ gdi_ioc_display_commit(dev_t dev, intptr_t arg, int mode)
 		state.gds_planes[i].gdsp_bo_id = bo->gbo_id;
 		state.gds_planes[i].gdsp_width = ps->gdps_width;
 		state.gds_planes[i].gdsp_height = ps->gdps_height;
+		state.gds_planes[i].gdsp_mode_id = ps->gdps_mode_id;
 		state.gds_planes[i].gdsp_stride = ps->gdps_stride;
 		state.gds_planes[i].gdsp_offset = ps->gdps_offset;
 		state.gds_planes[i].gdsp_bo_size = bo->gbo_size;

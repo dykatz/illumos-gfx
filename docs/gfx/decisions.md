@@ -414,7 +414,14 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   timings into a bounded per-connector list and rejects malformed/out-of-range
   descriptors; standard/inferred timings and extension blocks are not
   fabricated. Mode query is role-checked and validates provider output before
-  copyout; PLL/HDMI modesetting is not yet enabled. An approved
+  copyout. P0.2b adds explicit `gdps_mode_id` selection, KBL DPLL1/WRPLL
+  parameter calculation and lock polling, DDI B buffer
+  translation/CHICKEN_TRANS/clock sequencing, EDID-derived
+  pipe/transcoder/plane programming, AVI/GCP infoframes, and rollback
+  snapshots for failed modesets. `gate_f_igfx_modeset` covers preferred ->
+  alternate -> preferred switching and release fences; this is implemented
+  pending hardware validation. Hotplug, audio and visual console/panel
+  observation remain open. An approved
   `./run-tests.sh --igfx` run passed (`rc=0`) with
   `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB
   EDID detailed timings are 1920x1080@60 (148.5 MHz, htotal 2200, vtotal

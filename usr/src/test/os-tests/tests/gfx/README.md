@@ -23,15 +23,17 @@ temporarily binds the Intel `igfx` driver with `bringup_selftest=1`,
 `bringup_provider=1` and `bringup_display=1` (VBT/OpRegion discovery,
 restricted display-provider topology and restricted HDMIB scanout commit
 path), runs `gate_f_igfx_provider`, `gate_f_igfx_job`,
-`gate_f_igfx_display`, `gate_f_igfx_modes`, `gate_f_igfx_scanout` and
-`gate_f_igfx_recovery` on the newly attached render/display nodes, removes
+`gate_f_igfx_display`, `gate_f_igfx_modes`, `gate_f_igfx_modeset`,
+`gate_f_igfx_scanout` and `gate_f_igfx_recovery` on the newly attached
+render/display nodes, removes
 the temporary PCI alias
 immediately after attach, and cleans up the `igfx` module, config, alias,
 `path_to_inst` entry and test binaries on exit. The recovery run also leaves
 a scanout active while the harness detaches and unloads `igfx`, then checks
 the kernel restore log for a successful display-state restore. `--igfx` then
 runs a second display-only attach (`bringup_display=1` only) with the display,
-mode, scanout and recovery tests and verifies no render node is published.
+mode, modeset, scanout and recovery tests and verifies no render node is
+published.
 It requires root or `pfexec` authority and loads kernel modules/runs hardware
 tests:
 
@@ -68,9 +70,9 @@ make
 
 `gate_f_igfx_provider` and `gate_f_igfx_job` require an attached igfx device
 with `bringup_provider=1`; `gate_f_igfx_display`,
-`gate_f_igfx_modes`, `gate_f_igfx_scanout` and `gate_f_igfx_recovery` require
-`bringup_display=1`, and the scanout and recovery tests require an active
-HDMIB/DDI B/transcoder A path. They are run by `./run-tests.sh --igfx`, or
+`gate_f_igfx_modes`, `gate_f_igfx_modeset`, `gate_f_igfx_scanout` and
+`gate_f_igfx_recovery` require `bringup_display=1`, and the modeset, scanout
+and recovery tests require an active HDMIB/DDI B/transcoder A path. They are run by `./run-tests.sh --igfx`, or
 individually by passing their render or display node explicitly:
 
 ```sh
@@ -78,13 +80,17 @@ individually by passing their render or display node explicitly:
 ./gate_f_igfx_job /dev/gfx/render0
 ./gate_f_igfx_display /dev/gfx/display0
 ./gate_f_igfx_modes /dev/gfx/display0
+./gate_f_igfx_modeset /dev/gfx/display0
 ./gate_f_igfx_scanout /dev/gfx/display0
 ./gate_f_igfx_recovery /dev/gfx/display0
 ```
 
-The recovery test verifies disable, reset and power-off restoration of the
-captured firmware display state (GGTT PTE and register readback are checked by
-the igfx provider). Passing a ready-file path as a second argument leaves
+The modeset test selects two explicit EDID modes through `gdps_mode_id`,
+validates mode/timing/layout rejection, switches preferred -> alternate ->
+preferred and checks replacement/disable release fences. The recovery test
+verifies disable, reset and power-off restoration of the captured firmware
+display state (GGTT PTE and register readback are checked by the igfx
+provider). Passing a ready-file path as a second argument leaves
 scanout active for the harness to detach/unload igfx and waits for the core
 release fence; `run-tests.sh --igfx` uses that mode and requires a successful
 `display restore ok` kernel log with no restore failure. Visual console/panel

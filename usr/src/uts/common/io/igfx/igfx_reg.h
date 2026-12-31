@@ -224,7 +224,17 @@
  */
 #define	IGFX_DDI_BUF_CTL(port)		(0x64000U + ((uint32_t)(port) * 0x100U))
 #define	IGFX_DDI_BUF_CTL_ENABLE		(1U << 31)
+#define	IGFX_DDI_BUF_TRANS_SELECT(n)	((uint32_t)(n) << 24)
+#define	IGFX_DDI_BUF_EMP_MASK		(0xfU << 24)
 #define	IGFX_DDI_BUF_IS_IDLE		(1U << 7)
+#define	IGFX_DDI_BUF_TRANS_LO(port, i)			\
+	(0x64e00U + ((uint32_t)(port) * 0x60U) + ((uint32_t)(i) * 8U))
+#define	IGFX_DDI_BUF_TRANS_HI(port, i)			\
+	(IGFX_DDI_BUF_TRANS_LO((port), (i)) + 4U)
+#define	IGFX_DISPIO_CR_TX_BMU_CR0	0x6c00cU
+#define	IGFX_BALANCE_LEG_SHIFT(port)	(8U + 3U * (port))
+#define	IGFX_BALANCE_LEG_MASK(port)	(7U << IGFX_BALANCE_LEG_SHIFT(port))
+#define	IGFX_BALANCE_LEG_DISABLE(port)	(1U << (23U + (port)))
 #define	IGFX_DP_TP_CTL(port)		(0x64040U + ((uint32_t)(port) * 0x100U))
 #define	IGFX_DP_TP_CTL_ENABLE		(1U << 31)
 #define	IGFX_TRANS_DDI_FUNC_CTL_A	0x60400U
@@ -243,13 +253,72 @@
 #define	IGFX_PORT_CLK_SEL_NONE		(7U << 29)
 #define	IGFX_TRANS_CLK_SEL_A		0x46140U
 #define	IGFX_TRANS_CLK_SEL_PORT(port)	(((uint32_t)(port) + 1U) << 29)
+#define	IGFX_TRANS_CLK_SEL_DISABLED	(0U << 29)
 #define	IGFX_LCPLL_CTL			0x130040U
 
 /*
+ * SKL/KBL shared-DPLL registers.  The restricted HDMI modeset path uses
+ * DPLL1 (LCPLL2) for DDI B and leaves the CDCLK PLL (DPLL0) untouched.
+ */
+#define	IGFX_DPLL1_CFGCR2		0x6c044U
+#define	IGFX_DPLL2_CFGCR1		0x6c048U
+#define	IGFX_DPLL2_CFGCR2		0x6c04cU
+#define	IGFX_DPLL3_CFGCR1		0x6c050U
+#define	IGFX_DPLL3_CFGCR2		0x6c054U
+#define	IGFX_DPLL1_CFGCR1		0x6c040U
+#define	IGFX_DPLL_CTRL1			0x6c058U
+#define	IGFX_DPLL_CTRL2			0x6c05cU
+#define	IGFX_DPLL_STATUS		0x6c060U
+#define	IGFX_LCPLL2_CTL			0x46014U
+#define	IGFX_DPLL_PLL_ENABLE		(1U << 31)
+#define	IGFX_DPLL_CTRL1_FIELD(id, bit)	(1U << ((id) * 6U + (bit)))
+#define	IGFX_DPLL_CTRL1_HDMI_MODE(id)	IGFX_DPLL_CTRL1_FIELD((id), 5)
+#define	IGFX_DPLL_CTRL1_OVERRIDE(id)	IGFX_DPLL_CTRL1_FIELD((id), 0)
+#define	IGFX_DPLL_CTRL1_LINK_RATE_MASK(id)	(7U << ((id) * 6U + 1U))
+#define	IGFX_DPLL_CTRL2_DDI_CLK_OFF(port)	(1U << ((port) + 15U))
+#define	IGFX_DPLL_CTRL2_DDI_CLK_SEL_MASK(port)	(3U << ((port) * 3U + 1U))
+#define	IGFX_DPLL_CTRL2_DDI_CLK_SEL(clk, port)			\
+	((uint32_t)(clk) << ((port) * 3U + 1U))
+#define	IGFX_DPLL_CTRL2_DDI_SEL_OVERRIDE(port)	(1U << ((port) * 3U))
+#define	IGFX_DPLL_STATUS_LOCK(id)	(1U << ((id) * 8U))
+#define	IGFX_DPLL_CFGCR1_FREQ_ENABLE	(1U << 31)
+#define	IGFX_DPLL_CFGCR1_DCO_FRACTION_SHIFT	9U
+#define	IGFX_DPLL_CFGCR1_DCO_FRACTION_MASK	(0x7fffU << 9U)
+#define	IGFX_DPLL_CFGCR1_DCO_INTEGER_MASK	0x1ffU
+#define	IGFX_DPLL_CFGCR2_QDIV_RATIO_SHIFT	8U
+#define	IGFX_DPLL_CFGCR2_QDIV_RATIO_MASK	(0xffU << 8U)
+#define	IGFX_DPLL_CFGCR2_QDIV_MODE	(1U << 7)
+#define	IGFX_DPLL_CFGCR2_KDIV_MASK	(3U << 5)
+#define	IGFX_DPLL_CFGCR2_KDIV_5		(0U << 5)
+#define	IGFX_DPLL_CFGCR2_KDIV_2		(1U << 5)
+#define	IGFX_DPLL_CFGCR2_KDIV_3		(2U << 5)
+#define	IGFX_DPLL_CFGCR2_KDIV_1		(3U << 5)
+#define	IGFX_DPLL_CFGCR2_PDIV_MASK	(7U << 2)
+#define	IGFX_DPLL_CFGCR2_PDIV_1		(0U << 2)
+#define	IGFX_DPLL_CFGCR2_PDIV_2		(1U << 2)
+#define	IGFX_DPLL_CFGCR2_PDIV_3		(2U << 2)
+#define	IGFX_DPLL_CFGCR2_PDIV_7		(4U << 2)
+#define	IGFX_DPLL_CFGCR2_CENTRAL_FREQ_MASK	3U
+
+/*
+ * Transcoder A timing/CHICKEN and HDMI DIP registers used by the restricted
+ * HDMIB/DDI B/transcoder A modeset path.
+ */
+#define	IGFX_CHICKEN_TRANS_A		0x420c0U
+#define	IGFX_CHICKEN_TRANS_A_ENABLE	(1U << 19)
+#define	IGFX_CHICKEN_TRANS_A_VALUE	(1U << 18)
+#define	IGFX_HSW_VIDEO_DIP_CTL_A	0x60200U
+#define	IGFX_HSW_VIDEO_DIP_AVI_DATA_A	0x60220U
+#define	IGFX_HSW_VIDEO_DIP_GCP_A	0x60210U
+#define	IGFX_VIDEO_DIP_ENABLE_AVI	(1U << 12)
+#define	IGFX_VIDEO_DIP_ENABLE_GCP	(1U << 16)
+#define	IGFX_VIDEO_DIP_AVI_FIELDS	(3U << 16)
+
+/*
  * Display pipe A and primary plane A registers used by the restricted
- * HDMIB/DDI B/transcoder A modeset path.  Timing values are captured from
- * the firmware-programmed pipe and rewritten during commit so the commit
- * sequence programs a complete, consistent pipe/transcoder/plane state.
+ * HDMIB/DDI B/transcoder A modeset path.  Commits program explicit EDID
+ * timing, DPLL1/DDI clock state and a complete pipe/transcoder/plane state;
+ * the firmware snapshot is retained for recovery.
  */
 #define	IGFX_PIPE_A_HTOTAL		0x60000U
 #define	IGFX_PIPE_A_HBLANK		0x60004U

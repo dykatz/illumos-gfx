@@ -14,8 +14,8 @@
  *
  * Requires the igfx driver attached with bringup_display=1 on hardware with
  * an active HDMIB/DDI B/transcoder A path.  This is restricted scanout
- * evidence; it is not full I02/C10 display acceptance (no console recovery,
- * PLL reprogramming or link retraining).
+ * evidence; explicit EDID mode switching is covered by gate_f_igfx_modeset.
+ * Visual console/panel observation remains a separate manual check.
  */
 
 #define	_XOPEN_SOURCE	600

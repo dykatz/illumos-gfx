@@ -177,8 +177,10 @@ typedef struct gdi_ioc_display_owner {
  *
  * VALIDATE_ONLY checks the transaction without creating objects or changing
  * scanout.  BLOCKING waits for input dependencies before accepting the
- * transaction.  TEST_* flags are controlled synthetic failure sources and are
- * not hardware evidence.
+ * transaction.  gdps_mode_id selects the connector's provider-reported mode
+ * descriptor (zero selects mode 0); providers validate that the plane timing
+ * and layout match that descriptor.  TEST_* flags are controlled synthetic
+ * failure sources and are not hardware evidence.
  */
 #define	GDI_DISPLAY_COMMIT_VERSION	1
 #define	GDI_DISPLAY_COMMIT_FLAG_NONE		0U
@@ -209,7 +211,7 @@ typedef struct gdi_display_plane_state {
 	uint32_t gdps_bo_handle;
 	uint32_t gdps_width;
 	uint32_t gdps_height;
-	uint32_t gdps_reserved0;
+	uint32_t gdps_mode_id;
 	uint64_t gdps_stride;
 	uint64_t gdps_offset;
 } gdi_display_plane_state_t;
