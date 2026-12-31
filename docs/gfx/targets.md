@@ -7,7 +7,7 @@ targets remain BLOCKED on unavailable hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
-| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping and repeated load/unload verified; GPU execution/display pending |
+| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status and restricted blitter self-test verified; core role/GPUVM/display pending |
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
 | `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED (no hardware) |
@@ -113,7 +113,11 @@ without a driver alias so it cannot auto-bind on boot; explicit loading/binding
 requires approval and a console recovery path. A host module-load check with
 `add_drv igfx` succeeded; after a controlled unbound-boot setup, temporary
 binding attached the probe and repeated load/attach/offline/unload cycles were
-verified over SSH (see `docs/gfx/igfx-kabylake-feasibility.md`). The host was
-left unbound with `igfx` unloaded and no alias. Hardware execution test
-commands will be recorded with the Gate F test implementation; the existing
-synthetic suite is `./run-tests.sh` and is not hardware evidence.
+verified over SSH. With `bringup_selftest=1` in `/kernel/drv/igfx.conf`, the
+restricted internal blitter self-test executed `MI_STORE_DWORD_IMM` and
+verified CPU readback of `0x5a5a1234` (see
+`docs/gfx/igfx-kabylake-feasibility.md`). This is not yet a registered core
+accelerator-role `I01` result. The host was left unbound with `igfx` unloaded
+and no alias. Hardware execution test commands will be recorded with the Gate
+F test implementation; the existing synthetic suite is `./run-tests.sh` and is
+not hardware evidence.

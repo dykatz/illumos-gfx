@@ -337,16 +337,19 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - The display role is BLOCKED on recording the physical output path/VBT
   enumeration. The current console is `vgatext` on the legacy VGA path; a
   console recovery procedure is required before hardware modesetting tests.
-- A compile-only `igfx` probe skeleton is built (`usr/src/uts/common/io/igfx`):
-  it validates `8086:5912`, maps bounded BAR0/BAR2/BAR4 windows through DDI and
-  rolls back cleanly on detach/failure, but publishes no nodes, registers no
-  roles, requests no interrupts and performs no hardware MMIO accesses/writes.
-  With the GPU left unbound over SSH, temporary binding attached the probe and
-  logged the expected identity; `devctl` offline + `modunload` and
-  `modload` + `devctl` online + `devfsadm -i igfx` repeated successfully for
-  three cycles. Final state was left unbound with `igfx` unloaded and no alias;
-  the package deliberately installs no driver alias so it cannot auto-bind on
-  boot.
+- An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):
+  it validates `8086:5912`, maps BAR0/BAR2/BAR4 through DDI, exercises Gen9
+  forcewake and status reads, and has a property-gated restricted blitter
+  self-test (`bringup_selftest=1`) that maps DMA memory through GGTT, submits
+  an execlists blitter context, executes `MI_STORE_DWORD_IMM` and verifies CPU
+  readback of `0x5a5a1234`. It publishes no nodes, registers no roles, requests
+  no interrupts and exposes no user submission path. With the GPU left unbound
+  over SSH, temporary binding attached/detached/reloaded cleanly; final state
+  was left unbound with `igfx` unloaded and no alias. The package deliberately
+  installs no driver alias so it cannot auto-bind on boot. The first
+  submission after an offline/detach cycle sometimes timed out and succeeded on
+  an engine-stop retry; that reset/reattach behavior remains to be investigated
+  before full `I01`/reset claims.
 - Driver recovery is external, not an in-driver self-unload timer: module
   unload requires userland `modunload` and cannot help if attach wedges the
   kernel or loses the console. Approved hardware probes must be loaded/bound

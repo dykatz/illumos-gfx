@@ -16,6 +16,7 @@ file path=kernel/drv/$(ARCH64)/vgfx
 file path=kernel/drv/$(ARCH64)/vgfxa
 file path=kernel/drv/$(ARCH64)/vgfxd
 file path=kernel/drv/gfx.conf
+file path=kernel/drv/igfx.conf
 file path=kernel/drv/vgfxa.conf
 file path=kernel/drv/vgfxd.conf
 file path=kernel/drv/vgfx.conf

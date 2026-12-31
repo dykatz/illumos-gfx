@@ -1,13 +1,14 @@
 # Intel `igfx` Kaby Lake (HD Graphics 630, `8086:5912`) feasibility and bring-up plan
 
-Status: **preliminary Gate F probe validation**. Target identity was validated
-by read-only host inspection (`docs/gfx/targets.md`). A compile-only `igfx`
-probe driver skeleton is built, statically validated and runtime-tested on the
-host with the GPU left unbound over SSH: attach mapped the DDI BAR windows and
-logged the expected identity on three repeated load/attach/offline/unload
-cycles. No GPU command has executed, no interrupt was requested, no hardware
-register was read/written and no display mode was programmed. Actual GPU
-execution and display bring-up remain for later stages.
+Status: **preliminary Gate F restricted bring-up**. Target identity was
+validated by read-only host inspection (`docs/gfx/targets.md`). The `igfx`
+probe driver maps DDI BARs, exercises Gen9 forcewake/MMIO status reads and,
+with `bringup_selftest=1`, executes a restricted internal blitter command that
+writes a known pattern through GGTT to system memory and reads it back from
+the CPU. This is a restricted hardware execution probe, not a registered gfx
+accelerator role or a full `I01` acceptance result yet; no interrupt handler,
+GPUVM/PPGTT isolation, command validation or display programming is
+implemented. The host was left unbound with `igfx` unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -89,20 +90,21 @@ separate milestone and is currently blocked on recording the exact output path.
 
 1. **Target profile and feasibility (this document):** select exact PCI ID,
    record host/firmware/provenance, identify blockers. No runtime claim.
-2. **Probe/attach skeleton (implemented and runtime-tested):** `igfx` build
-   integration, PCI ID allowlist `8086:5912`, PCI config identity validation,
-   DDI BAR sizing/mapping for BAR0/BAR2/BAR4 (bounded probe windows) and
-   rollback-safe detach are implemented in
-   `usr/src/uts/common/io/igfx/igfx.c` with build/package integration. It
-   publishes no nodes, registers no roles, requests no interrupts and performs
-   no hardware MMIO accesses/writes. The module builds cleanly and was tested
-   on the host with the GPU left unbound over SSH: temporary `igfx` binding
-   attached and logged the expected identity; `devctl` offline detached it,
-   `modunload` unloaded it, and loading + `devctl` online + `devfsadm -i igfx`
-   repeated attach successfully for three cycles. Final host state was left
-   unbound with `igfx` unloaded and no `igfx` alias; `vgatext`/SLiM remain
-   disabled for the unbound-boot setup. It is packaged without a driver alias
-   so it cannot auto-bind on boot; loading/binding remains explicit.
+2. **Probe/attach skeleton and restricted execution (implemented and
+   runtime-tested):** `igfx` build integration, PCI ID allowlist `8086:5912`,
+   PCI config identity validation, DDI BAR sizing/mapping, rollback-safe
+   detach, Gen9 forcewake/status reads and a restricted internal blitter
+   self-test are implemented in `usr/src/uts/common/io/igfx/igfx.c` with
+   build/package integration. The driver publishes no nodes, registers no
+   roles, requests no interrupts and exposes no user submission path. With
+   `bringup_selftest=1`, attach allocates system-memory DMA buffers, maps them
+   through GGTT, builds a two-page blitter LRC context and ring/batch, submits
+   one context descriptor via ELSP, executes `MI_STORE_DWORD_IMM` and verifies
+   CPU readback of `0x5a5a1234`. The module was loaded/attached/detached/
+   unloaded over SSH with the GPU left unbound; temporary aliases, module
+   copies and configuration were removed afterward. It is packaged without a
+   driver alias so it cannot auto-bind on boot; loading/binding remains
+   explicit.
 3. **Restricted accelerator execution (`I01`):** implement forcewake, GGTT
    mapping of a core system-memory BO, engine ring/command submission,
    interrupt/fence completion and CPU readback of a deterministic GPU result.
@@ -119,6 +121,28 @@ separate milestone and is currently blocked on recording the exact output path.
 6. **Combined-role conformance:** run the common suite plus `I01`/`I02` and
    record per-role PASS/FAIL/BLOCKED/UNSUPPORTED evidence with commit, target,
    firmware state, commands and logs.
+
+## Restricted blitter self-test result (2026-12-31)
+
+With `bringup_selftest=1` in `/kernel/drv/igfx.conf`, the driver mapped a
+nine-page contiguous DMA buffer into GGTT at a saved/restored probe slot,
+initialized the blitter HWS/LRC context/ring/batch, wrote the batch pattern
+`0x5a5a1234` through `MI_STORE_DWORD_IMM` using GGTT and polled CPU readback.
+Observed kernel log on successful attach:
+
+```
+igfx: probe 8086:5912 subsystem 1028:7a2 rev 4 BAR0=0x1000000 BAR2=0x10000000 BAR4=0x40
+igfx: gmch=0x1c1 ggtt=0x100000000 thread=0x400b0000 core=0x800000 pwrgt=0x3 stolen_res=0xdff00047 ggc=0x1c1
+igfx: blitter selftest ok dest=0x5a5a1234 head=0x28 tail=0x28
+```
+
+In repeated unbound/offline test cycles, the first submission after an
+offline/detach cycle sometimes timed out with the ring consumed
+(`head=0x28 tail=0x28 acthd=0x28`) and `dest=0x0`; stopping the engine and
+retrying the same batch succeeded. That first-attempt behavior is recorded as
+an open bring-up issue to investigate before relying on reset/reattach
+robustness. The self-test stopped the blitter, restored the saved GGTT PTEs,
+invalidated GGTT, released forcewake and freed DMA buffers on success.
 
 ## Runtime probe result (2026-12-31)
 

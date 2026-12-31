@@ -1,0 +1,135 @@
+/*
+ * This file and its contents are supplied under the terms of the
+ * Common Development and Distribution License ("CDDL"), version 1.0.
+ * You may only use this file in accordance with the terms of version
+ * 1.0 of the CDDL.
+ */
+
+/* Copyright 2026 Dylan Katz */
+
+/*
+ * Minimal Intel Gen9.5 (Kaby Lake) register definitions used by the
+ * restricted bring-up path.  Register offsets and bit meanings are derived
+ * from the public Intel Gen9.5 PRM and cross-checked against the Linux i915
+ * source as a semantic reference; no Linux implementation code is copied.
+ */
+
+#ifndef _IGFX_REG_H
+#define	_IGFX_REG_H
+
+/*
+ * PCI configuration space.
+ */
+#define	IGFX_PCI_GMCH_CTRL		0x50
+#define	IGFX_GMCH_GGMS_SHIFT		6
+#define	IGFX_GMCH_GGMS_MASK		0x3
+
+/*
+ * Gen9 forcewake domains.  Forcewake set/ack registers use the standard
+ * masked-write format: bits 31:16 select the mask and bits 15:0 hold the
+ * value.  Bit 0 is the kernel request/acknowledge bit.
+ */
+#define	IGFX_FW_SET_GT			0x0a188
+#define	IGFX_FW_ACK_GT			0x130044
+#define	IGFX_FW_SET_RENDER		0x0a278
+#define	IGFX_FW_ACK_RENDER		0x0d84
+#define	IGFX_FW_SET_MEDIA		0x0a270
+#define	IGFX_FW_ACK_MEDIA		0x0d88
+#define	IGFX_FW_KERNEL			(1U << 0)
+#define	IGFX_FW_KERNEL_FALLBACK		(1U << 15)
+#define	IGFX_FW_MASKED_SET(bit)		(((bit) << 16) | (bit))
+#define	IGFX_FW_MASKED_CLEAR(bit)	(((bit) << 16))
+
+/*
+ * GT status and display/GTT configuration registers.
+ */
+#define	IGFX_GT_THREAD_STATUS		0x13805c
+#define	IGFX_GT_THREAD_STATUS_CORE_MASK	0x7
+#define	IGFX_GT_CORE_STATUS		0x138060
+#define	IGFX_PWRGT_DOMAIN_STATUS	0x0a2a0
+#define	IGFX_PWRGT_MEDIA_STATUS_MASK	(1U << 0)
+#define	IGFX_PWRGT_RENDER_STATUS_MASK	(1U << 1)
+#define	IGFX_STOLEN_RESERVED		0x1082c0
+#define	IGFX_STOLEN_RESERVED_ENABLE	(1U << 0)
+#define	IGFX_STOLEN_RESERVED_ADDR_MASK	(0xfffU << 20)
+#define	IGFX_STOLEN_RESERVED_SIZE_MASK	(3U << 7)
+#define	IGFX_GGC			0x108040
+
+/*
+ * Register access timeout for forcewake acknowledgement.
+ */
+#define	IGFX_FW_POLL_USECS		10
+#define	IGFX_FW_POLL_MAX		5000
+
+/*
+ * Gen9 blitter engine (BCS) MMIO and execlists registers.
+ */
+#define	IGFX_BLT_MMIO_BASE		0x22000
+#define	IGFX_RING_TAIL(base)		((base) + 0x30)
+#define	IGFX_RING_HEAD(base)		((base) + 0x34)
+#define	IGFX_RING_START(base)		((base) + 0x38)
+#define	IGFX_RING_CTL(base)		((base) + 0x3c)
+#define	IGFX_RING_HWS_PGA(base)		((base) + 0x80)
+#define	IGFX_RING_MI_MODE(base)		((base) + 0x9c)
+#define	IGFX_RING_IMR(base)		((base) + 0xa8)
+#define	IGFX_RING_EIR(base)		((base) + 0xb0)
+#define	IGFX_RING_EMR(base)		((base) + 0xb4)
+#define	IGFX_RING_ESR(base)		((base) + 0xb8)
+#define	IGFX_RING_ELSP(base)		((base) + 0x230)
+#define	IGFX_RING_MODE_GEN7(base)	((base) + 0x29c)
+#define	IGFX_RING_CONTEXT_STATUS_PTR(base)	((base) + 0x3a0)
+#define	IGFX_RING_ACTHD(base)		((base) + 0x74)
+#define	IGFX_RING_INSTDONE(base)	((base) + 0x6c)
+
+#define	IGFX_RING_VALID			(1U << 0)
+#define	IGFX_RING_STOP			(1U << 8)
+#define	IGFX_RING_MODE_IDLE		(1U << 9)
+#define	IGFX_RUN_LIST_ENABLE		(1U << 15)
+#define	IGFX_CTX_INHIBIT_SYN_SWITCH	(1U << 3)
+#define	IGFX_CTX_RESTORE_INHIBIT	(1U << 0)
+#define	IGFX_CTX_SAVE_INHIBIT		(1U << 2)
+#define	IGFX_CTX_RS_CTX_ENABLE		(1U << 1)
+#define	IGFX_MASKED_FIELD(mask, val)	(((mask) << 16) | (val))
+#define	IGFX_MASKED_ENABLE(bit)		IGFX_MASKED_FIELD((bit), (bit))
+#define	IGFX_MASKED_DISABLE(bit)	IGFX_MASKED_FIELD((bit), 0)
+
+/*
+ * Gen8+ GGTT layout: GTTMMADR is 16 MiB; PTEs start at 8 MiB and are 8 bytes
+ * each.  GFX_FLSH_CNTL_GEN6 is in the display MMIO range.
+ */
+#define	IGFX_GGTT_PTE_OFFSET		0x00800000
+#define	IGFX_GGTT_FLUSH			0x00101008
+#define	IGFX_GGTT_FLUSH_EN		(1U << 0)
+#define	IGFX_GGTT_PAGE_PRESENT		1ULL
+#define	IGFX_GGTT_TEST_BASE		0x30000000U
+#define	IGFX_GGTT_TEST_PAGES		9
+#define	IGFX_SELFTEST_SIZE		(IGFX_GGTT_TEST_PAGES * 4096)
+#define	IGFX_SELFTEST_HWS_OFF		0x0000
+#define	IGFX_SELFTEST_CTX_OFF		0x1000
+#define	IGFX_SELFTEST_RING_OFF		0x3000
+#define	IGFX_SELFTEST_BATCH_OFF		0x7000
+#define	IGFX_SELFTEST_DEST_OFF		0x8000
+#define	IGFX_SELFTEST_RING_SIZE		0x4000
+#define	IGFX_SELFTEST_PATTERN		0x5a5a1234U
+
+/*
+ * Gen8+ MI command encodings used by the restricted blitter self-test.
+ */
+#define	IGFX_MI_INSTR(op, flags) \
+	(((uint32_t)(op) << 23) | (uint32_t)(flags))
+#define	IGFX_MI_NOOP			IGFX_MI_INSTR(0x00, 0)
+#define	IGFX_MI_USER_INTERRUPT		IGFX_MI_INSTR(0x02, 0)
+#define	IGFX_MI_ARB_ON_OFF		IGFX_MI_INSTR(0x08, 0)
+#define	IGFX_MI_ARB_ENABLE		(1U << 0)
+#define	IGFX_MI_ARB_DISABLE		(0U << 0)
+#define	IGFX_MI_ARB_CHECK		IGFX_MI_INSTR(0x05, 0)
+#define	IGFX_MI_BATCH_BUFFER_END	IGFX_MI_INSTR(0x0a, 0)
+#define	IGFX_MI_BATCH_BUFFER_START_GEN8	IGFX_MI_INSTR(0x31, 1)
+#define	IGFX_MI_STORE_DWORD_IMM_GEN4	IGFX_MI_INSTR(0x20, 2)
+#define	IGFX_MI_USE_GGTT		(1U << 22)
+#define	IGFX_MI_LOAD_REGISTER_IMM(n)	\
+	(IGFX_MI_INSTR(0x22, 2 * (n) - 1) | (1U << 12))
+
+
+
+#endif /* _IGFX_REG_H */

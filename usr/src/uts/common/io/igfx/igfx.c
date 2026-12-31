@@ -28,6 +28,9 @@
 #include <sys/sunddi.h>
 #include <sys/cmn_err.h>
 #include <sys/pci.h>
+#include <sys/atomic.h>
+
+#include "igfx_reg.h"
 
 #define	IGFX_VENDOR_ID		0x8086
 #define	IGFX_DEVICE_ID		0x5912
@@ -36,6 +39,7 @@
 #define	IGFX_BAR_GMADR		1
 #define	IGFX_BAR_IOBAR		2
 #define	IGFX_PROBE_MAP_LEN	4096
+#define	IGFX_BAR0_MAP_LEN	0x01000000
 
 typedef struct igfx_state {
 	dev_info_t	*is_dip;
@@ -45,6 +49,7 @@ typedef struct igfx_state {
 	off_t		is_bar_size[IGFX_BAR_COUNT];
 	off_t		is_bar_map_len[IGFX_BAR_COUNT];
 	uint32_t	is_bar_mapped;
+	uint32_t	is_fw_active;
 	uint16_t	is_vendor;
 	uint16_t	is_device;
 	uint16_t	is_subsys_vendor;
@@ -65,6 +70,20 @@ static const off_t igfx_bar_expected[IGFX_BAR_COUNT] = {
 	0x10000000,	/* 256 MiB */
 	0x40		/* 64 bytes */
 };
+
+typedef struct igfx_fw_domain {
+	uint32_t	ifd_set;
+	uint32_t	ifd_ack;
+	const char	*ifd_name;
+} igfx_fw_domain_t;
+
+static const igfx_fw_domain_t igfx_fw_domains[] = {
+	{ IGFX_FW_SET_GT, IGFX_FW_ACK_GT, "gt" },
+	{ IGFX_FW_SET_RENDER, IGFX_FW_ACK_RENDER, "render" },
+	{ IGFX_FW_SET_MEDIA, IGFX_FW_ACK_MEDIA, "media" }
+};
+#define	IGFX_FW_DOMAIN_COUNT	\
+	(sizeof (igfx_fw_domains) / sizeof (igfx_fw_domains[0]))
 
 static int igfx_attach(dev_info_t *, ddi_attach_cmd_t);
 static int igfx_detach(dev_info_t *, ddi_detach_cmd_t);
@@ -113,10 +132,424 @@ _info(struct modinfo *modinfop)
 	return (mod_info(&modlinkage, modinfop));
 }
 
+static uint32_t
+igfx_mmio_read32(igfx_state_t *st, uint32_t reg)
+{
+	return (ddi_get32(st->is_bar[IGFX_BAR_GTTMMADR],
+	    (uint32_t *)(uintptr_t)(st->is_bar_base[IGFX_BAR_GTTMMADR] +
+	    reg)));
+}
+
+static uint16_t
+igfx_mmio_read16(igfx_state_t *st, uint32_t reg)
+{
+	return (ddi_get16(st->is_bar[IGFX_BAR_GTTMMADR],
+	    (uint16_t *)(uintptr_t)(st->is_bar_base[IGFX_BAR_GTTMMADR] +
+	    reg)));
+}
+
+static void
+igfx_mmio_write32(igfx_state_t *st, uint32_t reg, uint32_t val)
+{
+	ddi_put32(st->is_bar[IGFX_BAR_GTTMMADR],
+	    (uint32_t *)(uintptr_t)(st->is_bar_base[IGFX_BAR_GTTMMADR] +
+	    reg), val);
+}
+
+static int
+igfx_fw_wait_ack(igfx_state_t *st, const igfx_fw_domain_t *d,
+    uint32_t bit, boolean_t set)
+{
+	int i;
+
+	for (i = 0; i < IGFX_FW_POLL_MAX; i++) {
+		uint32_t ack = igfx_mmio_read32(st, d->ifd_ack);
+		boolean_t is_set = (ack & bit) != 0;
+
+		if (is_set == set)
+			return (0);
+		drv_usecwait(IGFX_FW_POLL_USECS);
+	}
+	cmn_err(CE_WARN, "igfx: forcewake %s ack %s timeout (ack=0x%x)",
+	    d->ifd_name, set ? "set" : "clear",
+	    igfx_mmio_read32(st, d->ifd_ack));
+	return (-1);
+}
+
+static int
+igfx_fw_get(igfx_state_t *st, int idx)
+{
+	const igfx_fw_domain_t *d = &igfx_fw_domains[idx];
+	uint32_t bit = 1U << idx;
+
+	if ((st->is_fw_active & bit) != 0)
+		return (0);
+	if (igfx_fw_wait_ack(st, d, IGFX_FW_KERNEL, B_FALSE) != 0)
+		return (-1);
+	igfx_mmio_write32(st, d->ifd_set,
+	    IGFX_FW_MASKED_SET(IGFX_FW_KERNEL));
+	if (igfx_fw_wait_ack(st, d, IGFX_FW_KERNEL, B_TRUE) != 0) {
+		igfx_mmio_write32(st, d->ifd_set,
+		    IGFX_FW_MASKED_CLEAR(IGFX_FW_KERNEL));
+		return (-1);
+	}
+	st->is_fw_active |= bit;
+	return (0);
+}
+
+static void
+igfx_fw_put(igfx_state_t *st, int idx)
+{
+	const igfx_fw_domain_t *d = &igfx_fw_domains[idx];
+	uint32_t bit = 1U << idx;
+
+	if ((st->is_fw_active & bit) == 0)
+		return;
+	igfx_mmio_write32(st, d->ifd_set,
+	    IGFX_FW_MASKED_CLEAR(IGFX_FW_KERNEL));
+	(void) igfx_fw_wait_ack(st, d, IGFX_FW_KERNEL, B_FALSE);
+	st->is_fw_active &= ~bit;
+}
+
+static void
+igfx_fw_release_all(igfx_state_t *st)
+{
+	int i;
+
+	for (i = (int)IGFX_FW_DOMAIN_COUNT - 1; i >= 0; i--)
+		igfx_fw_put(st, i);
+}
+
+typedef struct igfx_dma_buf {
+	ddi_dma_handle_t	idb_handle;
+	ddi_acc_handle_t	idb_acc;
+	caddr_t			idb_vaddr;
+	size_t			idb_len;
+	ddi_dma_cookie_t	idb_cookie;
+	uint_t			idb_cookie_count;
+	boolean_t		idb_bound;
+	boolean_t		idb_mapped;
+} igfx_dma_buf_t;
+
+static ddi_dma_attr_t igfx_dma_attr = {
+	DMA_ATTR_V0,
+	0,
+	0x000000ffffffffffULL,
+	0x00000000ffffffffULL,
+	4096,
+	0xfff,
+	1,
+	0x00000000ffffffffULL,
+	0x00000000ffffffffULL,
+	1,
+	4096,
+	0
+};
+
+static ddi_device_acc_attr_t igfx_dma_acc_attr = {
+	DDI_DEVICE_ATTR_V0,
+	DDI_NEVERSWAP_ACC,
+	DDI_STRICTORDER_ACC,
+	DDI_FLAGERR_ACC
+};
+
+static void
+igfx_dma_free(igfx_dma_buf_t *buf)
+{
+	if (buf->idb_bound) {
+		(void) ddi_dma_unbind_handle(buf->idb_handle);
+		buf->idb_bound = B_FALSE;
+	}
+	if (buf->idb_mapped) {
+		ddi_dma_mem_free(&buf->idb_acc);
+		buf->idb_acc = NULL;
+		buf->idb_vaddr = NULL;
+		buf->idb_mapped = B_FALSE;
+	}
+	if (buf->idb_handle != NULL) {
+		ddi_dma_free_handle(&buf->idb_handle);
+		buf->idb_handle = NULL;
+	}
+}
+
+static int
+igfx_dma_alloc(igfx_state_t *st, size_t size, igfx_dma_buf_t *buf)
+{
+	ddi_dma_cookie_t cookie;
+	uint_t count;
+	int rc;
+
+	(void) memset(buf, 0, sizeof (*buf));
+	rc = ddi_dma_alloc_handle(st->is_dip, &igfx_dma_attr,
+	    DDI_DMA_SLEEP, NULL, &buf->idb_handle);
+	if (rc != DDI_SUCCESS) {
+		cmn_err(CE_WARN, "igfx: dma alloc handle failed (%d)", rc);
+		return (-1);
+	}
+	rc = ddi_dma_mem_alloc(buf->idb_handle, size, &igfx_dma_acc_attr,
+	    DDI_DMA_CONSISTENT | IOMEM_DATA_UNCACHED, DDI_DMA_SLEEP, NULL,
+	    &buf->idb_vaddr, &buf->idb_len, &buf->idb_acc);
+	if (rc != DDI_SUCCESS) {
+		cmn_err(CE_WARN, "igfx: dma mem alloc failed (%d)", rc);
+		igfx_dma_free(buf);
+		return (-1);
+	}
+	buf->idb_mapped = B_TRUE;
+	rc = ddi_dma_addr_bind_handle(buf->idb_handle, NULL,
+	    buf->idb_vaddr, buf->idb_len,
+	    DDI_DMA_RDWR | DDI_DMA_CONSISTENT, DDI_DMA_SLEEP, NULL,
+	    &cookie, &count);
+	if (rc != DDI_DMA_MAPPED) {
+		cmn_err(CE_WARN, "igfx: dma bind failed (%d)", rc);
+		igfx_dma_free(buf);
+		return (-1);
+	}
+	buf->idb_bound = B_TRUE;
+	if (count != 1 || cookie.dmac_size < size) {
+		cmn_err(CE_WARN,
+		    "igfx: DMA not contiguous count=%u size=0x%lx need=0x%lx",
+		    count, (ulong_t)cookie.dmac_size, (ulong_t)size);
+		igfx_dma_free(buf);
+		return (-1);
+	}
+	buf->idb_cookie = cookie;
+	buf->idb_cookie_count = count;
+	return (0);
+}
+
+static uint64_t
+igfx_ggtt_read64(igfx_state_t *st, uint32_t pte_off)
+{
+	uint64_t lo = igfx_mmio_read32(st, pte_off);
+	uint64_t hi = igfx_mmio_read32(st, pte_off + 4);
+
+	return (lo | (hi << 32));
+}
+
+static void
+igfx_ggtt_write64(igfx_state_t *st, uint32_t pte_off, uint64_t val)
+{
+	igfx_mmio_write32(st, pte_off, (uint32_t)val);
+	igfx_mmio_write32(st, pte_off + 4, (uint32_t)(val >> 32));
+}
+
+static void
+igfx_ggtt_invalidate(igfx_state_t *st)
+{
+	igfx_mmio_write32(st, IGFX_GGTT_FLUSH, IGFX_GGTT_FLUSH_EN);
+	(void) igfx_mmio_read32(st, IGFX_GGTT_FLUSH);
+}
+
+static int
+igfx_engine_stop(igfx_state_t *st)
+{
+	uint32_t base = IGFX_BLT_MMIO_BASE;
+	int i;
+
+	igfx_mmio_write32(st, IGFX_RING_MI_MODE(base),
+	    IGFX_MASKED_ENABLE(IGFX_RING_STOP));
+	for (i = 0; i < 10000; i++) {
+		if ((igfx_mmio_read32(st, IGFX_RING_MI_MODE(base)) &
+		    IGFX_RING_MODE_IDLE) != 0)
+			return (0);
+		drv_usecwait(10);
+	}
+	cmn_err(CE_WARN,
+	    "igfx: blitter did not stop mi_mode=0x%x head=0x%x tail=0x%x",
+	    igfx_mmio_read32(st, IGFX_RING_MI_MODE(base)),
+	    igfx_mmio_read32(st, IGFX_RING_HEAD(base)),
+	    igfx_mmio_read32(st, IGFX_RING_TAIL(base)));
+	return (-1);
+}
+
+static int
+igfx_selftest(igfx_state_t *st)
+{
+	igfx_dma_buf_t buf;
+	uint32_t *hws;
+	uint32_t *ctx;
+	uint32_t *ring;
+	uint32_t *batch;
+	volatile uint32_t *dest;
+	uint32_t base = IGFX_BLT_MMIO_BASE;
+	uint32_t ring_ggtt;
+	uint32_t ctx_ggtt;
+	uint32_t batch_ggtt;
+	uint32_t dest_ggtt;
+	uint32_t ring_tail;
+	uint32_t pte_index;
+	uint64_t old_ptes[IGFX_GGTT_TEST_PAGES];
+	uint32_t i;
+	int attempt;
+	int fw_held = 0;
+	int stopped = 0;
+	int rc = -1;
+
+	(void) memset(&buf, 0, sizeof (buf));
+	if (igfx_dma_alloc(st, IGFX_SELFTEST_SIZE, &buf) != 0)
+		return (-1);
+
+	pte_index = (IGFX_GGTT_TEST_BASE / 4096);
+	for (i = 0; i < IGFX_GGTT_TEST_PAGES; i++) {
+		uint32_t off = IGFX_GGTT_PTE_OFFSET +
+		    (pte_index + i) * sizeof (uint64_t);
+
+		old_ptes[i] = igfx_ggtt_read64(st, off);
+		igfx_ggtt_write64(st, off,
+		    (buf.idb_cookie.dmac_laddress +
+		    (uint64_t)i * 4096) | IGFX_GGTT_PAGE_PRESENT);
+	}
+	igfx_ggtt_invalidate(st);
+
+	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
+		if (igfx_fw_get(st, i) != 0)
+			goto out;
+		fw_held = 1;
+	}
+	if (igfx_engine_stop(st) != 0)
+		goto out;
+
+	ring_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_RING_OFF;
+	ctx_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_CTX_OFF;
+	batch_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_BATCH_OFF;
+	dest_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_DEST_OFF;
+
+	for (attempt = 0; attempt < 2; attempt++) {
+		(void) memset(buf.idb_vaddr, 0, IGFX_SELFTEST_SIZE);
+
+		hws = (uint32_t *)(buf.idb_vaddr + IGFX_SELFTEST_HWS_OFF);
+		for (i = 0; i < 12; i++)
+			hws[0x10 + i] = 0xffffffffU;
+		hws[0x1f] = 5;
+
+		ring = (uint32_t *)(buf.idb_vaddr +
+		    IGFX_SELFTEST_RING_OFF);
+		*ring++ = IGFX_MI_ARB_ON_OFF | IGFX_MI_ARB_ENABLE;
+		*ring++ = IGFX_MI_BATCH_BUFFER_START_GEN8;
+		*ring++ = batch_ggtt;
+		*ring++ = 0;
+		*ring++ = IGFX_MI_ARB_ON_OFF | IGFX_MI_ARB_DISABLE;
+		*ring++ = IGFX_MI_NOOP;
+		*ring++ = IGFX_MI_USER_INTERRUPT;
+		*ring++ = IGFX_MI_ARB_ON_OFF | IGFX_MI_ARB_ENABLE;
+		*ring++ = IGFX_MI_ARB_CHECK;
+		*ring++ = IGFX_MI_NOOP;
+		ring_tail = (uint32_t)((uint8_t *)ring -
+		    (uint8_t *)(buf.idb_vaddr + IGFX_SELFTEST_RING_OFF));
+
+		ctx = (uint32_t *)(buf.idb_vaddr +
+		    IGFX_SELFTEST_CTX_OFF + 4096);
+		*ctx++ = IGFX_MI_NOOP;
+		*ctx++ = IGFX_MI_LOAD_REGISTER_IMM(6);
+		*ctx++ = base + 0x244;
+		*ctx++ = 0x000f0009U;
+		*ctx++ = base + 0x034;
+		*ctx++ = 0;
+		*ctx++ = base + 0x030;
+		*ctx++ = ring_tail;
+		*ctx++ = base + 0x038;
+		*ctx++ = ring_ggtt;
+		*ctx++ = base + 0x03c;
+		*ctx++ = (IGFX_SELFTEST_RING_SIZE - 4096) |
+		    IGFX_RING_VALID;
+		*ctx++ = base + 0x09c;
+		*ctx++ = IGFX_MASKED_DISABLE(IGFX_RING_STOP);
+		*ctx++ = IGFX_MI_BATCH_BUFFER_END;
+
+		batch = (uint32_t *)(buf.idb_vaddr +
+		    IGFX_SELFTEST_BATCH_OFF);
+		*batch++ = IGFX_MI_STORE_DWORD_IMM_GEN4 |
+		    IGFX_MI_USE_GGTT;
+		*batch++ = dest_ggtt;
+		*batch++ = 0;
+		*batch++ = IGFX_SELFTEST_PATTERN;
+		*batch++ = IGFX_MI_BATCH_BUFFER_END;
+
+		dest = (volatile uint32_t *)(buf.idb_vaddr +
+		    IGFX_SELFTEST_DEST_OFF);
+		*dest = 0;
+		membar_producer();
+
+		igfx_mmio_write32(st, IGFX_RING_EIR(base), 0xffffffffU);
+		igfx_mmio_write32(st, IGFX_RING_EMR(base), ~(uint32_t)1);
+		igfx_mmio_write32(st, IGFX_RING_IMR(base), 0);
+		igfx_mmio_write32(st, IGFX_RING_MODE_GEN7(base),
+		    IGFX_MASKED_ENABLE(IGFX_RUN_LIST_ENABLE));
+		igfx_mmio_write32(st, IGFX_RING_MI_MODE(base),
+		    IGFX_MASKED_DISABLE(IGFX_RING_STOP));
+		igfx_mmio_write32(st, IGFX_RING_HWS_PGA(base),
+		    IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_HWS_OFF);
+		(void) igfx_mmio_read32(st, IGFX_RING_HWS_PGA(base));
+		igfx_mmio_write32(st, IGFX_RING_CONTEXT_STATUS_PTR(base),
+		    0xffff0505U);
+		(void) igfx_mmio_read32(st,
+		    IGFX_RING_CONTEXT_STATUS_PTR(base));
+		membar_producer();
+
+		/* Submit one context descriptor on the blitter ELSP. */
+		igfx_mmio_write32(st, IGFX_RING_ELSP(base), 0x20);
+		igfx_mmio_write32(st, IGFX_RING_ELSP(base),
+		    ctx_ggtt | 0x10dU);
+
+		for (i = 0; i < 100000; i++) {
+			if (*dest == IGFX_SELFTEST_PATTERN)
+				break;
+			drv_usecwait(10);
+		}
+		if (*dest == IGFX_SELFTEST_PATTERN)
+			break;
+		cmn_err(CE_WARN,
+		    "igfx: selftest attempt %d timeout dest=0x%x "
+		    "mi_mode=0x%x head=0x%x tail=0x%x esr=0x%x eir=0x%x "
+		    "acthd=0x%x",
+		    attempt, *dest,
+		    igfx_mmio_read32(st, IGFX_RING_MI_MODE(base)),
+		    igfx_mmio_read32(st, IGFX_RING_HEAD(base)),
+		    igfx_mmio_read32(st, IGFX_RING_TAIL(base)),
+		    igfx_mmio_read32(st, IGFX_RING_ESR(base)),
+		    igfx_mmio_read32(st, IGFX_RING_EIR(base)),
+		    igfx_mmio_read32(st, IGFX_RING_ACTHD(base)));
+		if (igfx_engine_stop(st) != 0)
+			goto out;
+	}
+	if (attempt == 2)
+		goto out;
+
+	cmn_err(CE_NOTE,
+	    "igfx: blitter selftest ok dest=0x%x head=0x%x tail=0x%x",
+	    *dest, igfx_mmio_read32(st, IGFX_RING_HEAD(base)),
+	    igfx_mmio_read32(st, IGFX_RING_TAIL(base)));
+	rc = 0;
+
+out:
+	if (fw_held && igfx_engine_stop(st) == 0)
+		stopped = 1;
+	if (fw_held) {
+		for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++)
+			igfx_fw_put(st, i);
+	}
+	if (stopped) {
+		for (i = 0; i < IGFX_GGTT_TEST_PAGES; i++) {
+			uint32_t off = IGFX_GGTT_PTE_OFFSET +
+			    (pte_index + i) * sizeof (uint64_t);
+			igfx_ggtt_write64(st, off, old_ptes[i]);
+		}
+		igfx_ggtt_invalidate(st);
+		igfx_dma_free(&buf);
+	} else {
+		cmn_err(CE_WARN,
+		    "igfx: leaving selftest mappings pinned; "
+		    "engine stop failed");
+	}
+	return (rc);
+}
+
 static void
 igfx_release(igfx_state_t *st)
 {
 	int i;
+
+	igfx_fw_release_all(st);
 
 	for (i = IGFX_BAR_COUNT - 1; i >= 0; i--) {
 		if ((st->is_bar_mapped & (1U << i)) == 0)
@@ -205,8 +638,11 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 			goto fail;
 		}
 		st->is_bar_size[i] = size;
-		map_len = size < IGFX_PROBE_MAP_LEN ? size :
-		    IGFX_PROBE_MAP_LEN;
+		if (i == IGFX_BAR_GTTMMADR)
+			map_len = size;
+		else
+			map_len = size < IGFX_PROBE_MAP_LEN ? size :
+			    IGFX_PROBE_MAP_LEN;
 		if (ddi_regs_map_setup(dip, igfx_bar_rnumber[i], &base, 0,
 		    map_len, &attr, &st->is_bar[i]) != DDI_SUCCESS) {
 			cmn_err(CE_WARN, "igfx: cannot map BAR index %d",
@@ -226,6 +662,51 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	    (ulong_t)st->is_bar_size[IGFX_BAR_GTTMMADR],
 	    (ulong_t)st->is_bar_size[IGFX_BAR_GMADR],
 	    (ulong_t)st->is_bar_size[IGFX_BAR_IOBAR]);
+
+	/*
+	 * Sanity-check MMIO and exercise the Gen9 forcewake handshake before
+	 * reading GT state.  This is read-only with respect to GPU/display
+	 * execution state; forcewake is released again before returning.
+	 */
+	if (igfx_mmio_read32(st, IGFX_FW_SET_GT) == 0xffffffffU) {
+		cmn_err(CE_WARN, "igfx: MMIO access returned all ones");
+		goto fail;
+	}
+	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
+		if (igfx_fw_get(st, i) != 0)
+			goto fail;
+	}
+	{
+		uint16_t gmch = pci_config_get16(st->is_cfg,
+		    IGFX_PCI_GMCH_CTRL);
+		uint32_t ggms = (gmch >> IGFX_GMCH_GGMS_SHIFT) &
+		    IGFX_GMCH_GGMS_MASK;
+		uint64_t gtt_table = ggms == 0 ? 0 :
+		    ((uint64_t)1 << ggms) << 20;
+		uint64_t ggtt_bytes = (gtt_table / 8) * 4096;
+		uint32_t thread = igfx_mmio_read32(st,
+		    IGFX_GT_THREAD_STATUS);
+		uint32_t core = igfx_mmio_read32(st,
+		    IGFX_GT_CORE_STATUS);
+		uint32_t pwrgt = igfx_mmio_read32(st,
+		    IGFX_PWRGT_DOMAIN_STATUS);
+		uint32_t stolen = igfx_mmio_read32(st,
+		    IGFX_STOLEN_RESERVED);
+		uint16_t ggc = igfx_mmio_read16(st, IGFX_GGC);
+
+		cmn_err(CE_NOTE,
+		    "igfx: gmch=0x%x ggtt=0x%llx thread=0x%x "
+		    "core=0x%x pwrgt=0x%x stolen_res=0x%x ggc=0x%x",
+		    gmch, (u_longlong_t)ggtt_bytes, thread, core, pwrgt,
+		    stolen, ggc);
+	}
+	igfx_fw_release_all(st);
+
+	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "bringup_selftest", 0) != 0) {
+		if (igfx_selftest(st) != 0)
+			goto fail;
+	}
 
 	return (DDI_SUCCESS);
 
