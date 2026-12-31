@@ -408,10 +408,36 @@ EOF
 	chmod 0755 "$IGFX_TMPDIR/devctl"
 }
 
+wait_for_igfx_render()
+{
+	i=1
+	candidate=
+
+	while [ "$i" -le 5 ]; do
+		if [ -n "$IGFX_RENDER_NODE" ]; then
+			if [ -e "$IGFX_RENDER_NODE" ]; then
+				return 0
+			fi
+		else
+			for candidate in /devices/pseudo/gfx@0:render*; do
+				[ -e "$candidate" ] || continue
+				if printf '%s\n' "$before_render" |
+				    grep -Fxq "$candidate"; then
+					continue
+				fi
+				IGFX_RENDER_NODE="$candidate"
+				return 0
+			done
+		fi
+		sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
 igfx_setup()
 {
 	before_render=
-	candidate=
 
 	if [ "$HAVE_PRIV" -ne 1 ]; then
 		print -u2 "Root or pfexec authority is required for --igfx."
@@ -435,43 +461,17 @@ igfx_setup()
 	    > /kernel/drv/igfx.conf'
 	$PRIV /usr/sbin/add_drv -i "$IGFX_PCI_ALIAS" \
 	    -m '* 0666 root sys' igfx
-	$PRIV /usr/sbin/devfsadm -i igfx >/dev/null 2>&1 || true
 	$PRIV "$IGFX_TMPDIR/devctl" online "$IGFX_DEV_PATH" \
 	    >/dev/null 2>&1 || true
 
-	if [ -z "$IGFX_RENDER_NODE" ]; then
-		i=1
-		while [ "$i" -le 5 ]; do
-			for candidate in /devices/pseudo/gfx@0:render*; do
-				[ -e "$candidate" ] || continue
-				case " $before_render " in
-				*" $candidate "*) ;;
-				*)
-					IGFX_RENDER_NODE="$candidate"
-					break
-					;;
-				esac
-			done
-			if [ -n "$IGFX_RENDER_NODE" ]; then
-				break
-			fi
-			sleep 1
-			i=$((i + 1))
-		done
-	else
-		i=1
-		while [ "$i" -le 5 ]; do
-			if [ -e "$IGFX_RENDER_NODE" ]; then
-				break
-			fi
-			sleep 1
-			i=$((i + 1))
-		done
-	fi
-
-	if [ -z "$IGFX_RENDER_NODE" ] || [ ! -e "$IGFX_RENDER_NODE" ]; then
-		print -u2 "igfx render node did not appear after attach."
-		return 1
+	if ! wait_for_igfx_render; then
+		$PRIV /usr/sbin/devfsadm -i igfx >/dev/null 2>&1 || true
+		$PRIV "$IGFX_TMPDIR/devctl" online "$IGFX_DEV_PATH" \
+		    >/dev/null 2>&1 || true
+		wait_for_igfx_render || {
+			print -u2 "igfx render node did not appear after attach."
+			return 1
+		}
 	fi
 	print "igfx render node: $IGFX_RENDER_NODE"
 }
