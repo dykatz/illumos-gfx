@@ -356,8 +356,10 @@ This synthetic split-provider gate is mandatory before stabilizing discovery, sh
 Preliminary target-selection status: the Intel `igfx` target is selected
 (`8086:5912`, Kaby Lake HD Graphics 630), its feasibility/bring-up plan is
 recorded in `docs/gfx/igfx-kabylake-feasibility.md`, and a compile-only `igfx`
-probe skeleton is built and statically validated; it has not been loaded and no
-hardware runtime or display validation has been performed yet. NVIDIA,
+probe skeleton is built and statically validated. Its module load was verified
+on the host, but probe attach did not run because `vgatext` still owns the
+display node with `ddi-no-autodetach`; no hardware execution or display
+validation has been performed yet. NVIDIA,
 VirtualBox and ARM remain blocked on hardware/configuration selection. The
 full Gate F pass criteria below still apply.
 

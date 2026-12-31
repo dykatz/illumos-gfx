@@ -2,9 +2,12 @@
 
 Status: **preliminary Gate F planning**. Target identity was validated by
 read-only host inspection (`docs/gfx/targets.md`). A compile-only `igfx` probe
-driver skeleton is now built and statically validated; it has **not** been
-loaded. No GPU command has executed and no display mode has been programmed.
-Hardware runtime results are pending explicit approval and a recovery plan.
+driver skeleton is built, statically validated and its module load was tested
+on the host (`add_drv` loaded the module successfully). The probe attach path
+did not run because the display device remains bound to `vgatext` with
+`ddi-no-autodetach`; no GPU command has executed and no display mode has been
+programmed. Attach/hardware runtime results remain pending a controlled
+rebind/reboot procedure with console recovery.
 
 ## Scope and target
 
@@ -92,10 +95,14 @@ separate milestone and is currently blocked on recording the exact output path.
    rollback-safe detach are implemented in
    `usr/src/uts/common/io/igfx/igfx.c` with build/package integration. It
    publishes no nodes, registers no roles, does not request interrupts yet and
-   does not write hardware registers. The module builds cleanly; it has not
-   been loaded or runtime-tested. It is packaged without a driver alias so it
-   cannot auto-bind and displace `vgatext` on boot; loading/binding remains an
-   explicit, approved action. Loading still requires approval and a console
+   does not write hardware registers. The module builds cleanly and was
+   loaded on the host with `add_drv` (module id present in `modinfo`); the
+   probe attach path did not run because the existing display node is bound to
+   `vgatext` and marked `ddi-no-autodetach`. The temporary driver registration
+   and alias were removed and the module unloaded after the load check. It is
+   packaged without a driver alias so it cannot auto-bind and displace
+   `vgatext` on boot; loading/binding remains an explicit, approved action.
+   Attach testing still requires a controlled rebind/reboot and console
    recovery path.
 3. **Restricted accelerator execution (`I01`):** implement forcewake, GGTT
    mapping of a core system-memory BO, engine ring/command submission,
