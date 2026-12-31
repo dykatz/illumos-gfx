@@ -369,9 +369,11 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   further run showed uniform `timeout` reasons, so the GMBUS register window
   was corrected to PCH offsets (`0xc5100`..`0xc5120`); the next run found a
   valid EDID on HDMIB but exposed a BCS user-interrupt regression from GMBUS
-  interrupt masking. The probe now keeps GMBUS interrupts masked and clears
-  controller state, pending hardware validation. The display role is still
-  pending real scanout programming and console recovery. The current console is `vgatext` on the
+  interrupt masking. Masking GMBUS alone did not fix it; display/PCH
+  interrupt status/mask registers are now masked/cleared around restricted GT
+  interrupt setup and GMBUS PCH status is cleared after EDID transactions,
+  pending hardware validation. The display role is still pending real scanout
+  programming and console recovery. The current console is `vgatext` on the
   legacy VGA path; a console recovery procedure is required before hardware
   modesetting tests.
 - An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):

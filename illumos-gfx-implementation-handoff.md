@@ -400,11 +400,13 @@ Distinct GMBUS reason reporting was added afterward; a further run reported
 `reason=timeout` on all four connectors, so the GMBUS register window was
 corrected to PCH offsets (`0xc5100`..`0xc5120`). The next run found a valid
 EDID on HDMIB (DPA timeout, DPC NAK, DPD timeout), but the first accelerator
-job failed to observe its BCS user interrupt; the probe now keeps GMBUS
-interrupts masked and clears controller state, pending hardware validation.
-This is not yet a full core accelerator-role `I01` result or display
-`I02`/`C10` evidence; full GPUVM isolation/security, full fault containment,
-real scanout/modesetting and console recovery remain.
+job failed to observe its BCS user interrupt. Masking GMBUS alone did not fix
+it; display/PCH interrupt status/mask registers are now masked/cleared around
+restricted GT interrupt setup and GMBUS PCH status is cleared after EDID
+transactions, pending hardware validation. This is not yet a full core
+accelerator-role `I01` result or display `I02`/`C10` evidence; full GPUVM
+isolation/security, full fault containment, real scanout/modesetting and
+console recovery remain.
 NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
 selection. The full Gate F pass criteria below still apply.
 
@@ -519,8 +521,9 @@ runtime-validated (four VBT-derived connectors, fail-closed commit, no
 scanout), and the read-only GMBUS EDID probe was hardware-validated with no
 EDID found on the exposed connectors; after correcting the GMBUS window to
 PCH offsets, HDMIB reported a valid EDID but exposed a BCS user-interrupt
-regression from GMBUS interrupt masking. The probe now keeps GMBUS interrupts
-masked and clears controller state pending hardware validation. Full GPUVM
+regression from GMBUS interrupt masking; masking GMBUS alone did not fix it,
+and display/PCH interrupt status/mask registers are now masked/cleared around
+restricted GT interrupt setup pending hardware validation. Full GPUVM
 isolation/security and full fault-containment work remain, and display
 bring-up remains pending real scanout/modesetting programming and console
 recovery.

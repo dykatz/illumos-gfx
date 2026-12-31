@@ -201,4 +201,19 @@
 #define	IGFX_GMBUS_HW_RDY_EN		(1U << 0)
 #define	IGFX_GMBUS5			0xc5120
 
+/*
+ * Display/PCH interrupt status and mask registers.  The igfx restricted
+ * bring-up only enables the GT BCS user interrupt; display/PCH interrupts
+ * (including GMBUS completion) must be masked and cleared so unclaimed
+ * display events cannot interfere with GT interrupt delivery.
+ */
+#define	IGFX_DEIMR			0x44004
+#define	IGFX_DEIIR			0x44008
+#define	IGFX_DEIER			0x4400c
+#define	IGFX_SDEIMR			0xc4004
+#define	IGFX_SDEIIR			0xc4008
+#define	IGFX_SDEIER			0xc400c
+#define	IGFX_SDE_GMBUS_CPT		(1U << 17)
+#define	IGFX_SDE_GMBUS			(1U << 24)
+
 #endif /* _IGFX_REG_H */

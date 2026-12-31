@@ -82,9 +82,11 @@ reported `reason=timeout` on all four connectors, leading to correcting the
 GMBUS register window to PCH offsets (`0xc5100`..`0xc5120`). The next run
 found a valid EDID on HDMIB (`DPA` timeout, `DPC` NAK, `DPD` timeout),
 identifying an HDMI-connected output candidate, but the first accelerator job
-failed to observe its BCS user interrupt. The probe now keeps GMBUS
-interrupts masked and clears controller state, pending hardware validation.
-No scanout/modesetting path exists yet. The console is on the legacy VGA text path via `vgatext`; console
+failed to observe its BCS user interrupt. Masking GMBUS interrupts alone did
+not fix it; display/PCH interrupt status/mask registers are now masked and
+cleared around restricted GT interrupt setup and GMBUS PCH status is cleared
+after EDID transactions, pending hardware validation. No scanout/modesetting
+path exists yet. The console is on the legacy VGA text path via `vgatext`; console
 recovery must be recorded before any hardware modesetting test. The
 accelerator role is independent of display output selection.
 

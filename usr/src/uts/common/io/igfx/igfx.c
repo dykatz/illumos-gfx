@@ -378,6 +378,18 @@ igfx_irq_hw_enable(igfx_state_t *st)
 			return (-1);
 		}
 	}
+	/*
+	 * Mask and clear display/PCH interrupt sources; only the GT BCS
+	 * user interrupt is handled by this restricted driver.  A pending
+	 * GMBUS/display interrupt would otherwise be delivered as an
+	 * unclaimed MSI and can interfere with GT interrupt delivery.
+	 */
+	igfx_mmio_write32(st, IGFX_DEIMR, 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_DEIIR, 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_DEIER, 0);
+	igfx_mmio_write32(st, IGFX_SDEIMR, 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_SDEIIR, 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_SDEIER, 0);
 	igfx_mmio_write32(st, IGFX_RING_IMR(IGFX_BLT_MMIO_BASE),
 	    ~IGFX_GT_BCS_USER_IRQ);
 	igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0, 0xffffffffU);
@@ -405,6 +417,12 @@ igfx_irq_hw_disable(igfx_state_t *st)
 	igfx_mmio_write32(st, IGFX_GEN8_GT_IER0, 0);
 	igfx_mmio_write32(st, IGFX_GEN8_GT_IMR0, 0xffffffffU);
 	igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0, 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_DEIMR, 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_DEIIR, 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_DEIER, 0);
+	igfx_mmio_write32(st, IGFX_SDEIMR, 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_SDEIIR, 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_SDEIER, 0);
 	igfx_fw_release_all(st);
 }
 
@@ -2374,6 +2392,8 @@ igfx_gmbus_read_edid(igfx_state_t *st, uint8_t ddc_pin, uint8_t *buf)
 	igfx_mmio_write32(st, IGFX_GMBUS1, IGFX_GMBUS_SW_CLR_INT);
 	igfx_mmio_write32(st, IGFX_GMBUS1, 0);
 	igfx_mmio_write32(st, IGFX_GMBUS0, 0);
+	igfx_mmio_write32(st, IGFX_SDEIIR,
+	    IGFX_SDE_GMBUS_CPT | IGFX_SDE_GMBUS);
 	return (0);
 }
 
