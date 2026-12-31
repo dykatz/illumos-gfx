@@ -340,11 +340,12 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - A compile-only `igfx` probe skeleton is built (`usr/src/uts/common/io/igfx`):
   it validates `8086:5912`, maps bounded BAR0/BAR2/BAR4 windows through DDI and
   rolls back cleanly on detach/failure, but publishes no nodes, registers no
-  roles, requests no interrupts and performs no hardware writes. Its module
-  load was verified on the host with `add_drv`; attach did not run because the
-  display node remains bound to `vgatext` with `ddi-no-autodetach`, and the
-  temporary registration was removed afterward. The package deliberately
-  installs no driver alias so it cannot auto-bind and displace `vgatext` on
+  roles, requests no interrupts and performs no hardware MMIO accesses/writes.
+  With the GPU left unbound over SSH, temporary binding attached the probe and
+  logged the expected identity; `devctl` offline + `modunload` and
+  `modload` + `devctl` online + `devfsadm -i igfx` repeated successfully for
+  three cycles. Final state was left unbound with `igfx` unloaded and no alias;
+  the package deliberately installs no driver alias so it cannot auto-bind on
   boot.
 - Driver recovery is external, not an in-driver self-unload timer: module
   unload requires userland `modunload` and cannot help if attach wedges the

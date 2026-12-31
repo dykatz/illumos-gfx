@@ -7,7 +7,7 @@ targets remain BLOCKED on unavailable hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
-| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; compile-only probe built and module load verified; attach/hardware validation pending |
+| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping and repeated load/unload verified; GPU execution/display pending |
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
 | `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED (no hardware) |
@@ -111,8 +111,9 @@ cd usr/src/uts ; make install
 This builds `kernel/drv/amd64/igfx` without loading it. The probe is packaged
 without a driver alias so it cannot auto-bind on boot; explicit loading/binding
 requires approval and a console recovery path. A host module-load check with
-`add_drv igfx` succeeded, but attach did not run because `vgatext` owns the
-display node with `ddi-no-autodetach`; the temporary driver registration was
-removed after the check. Hardware execution test commands will be recorded
-with the Gate F test implementation; the existing synthetic suite is
-`./run-tests.sh` and is not hardware evidence.
+`add_drv igfx` succeeded; after a controlled unbound-boot setup, temporary
+binding attached the probe and repeated load/attach/offline/unload cycles were
+verified over SSH (see `docs/gfx/igfx-kabylake-feasibility.md`). The host was
+left unbound with `igfx` unloaded and no alias. Hardware execution test
+commands will be recorded with the Gate F test implementation; the existing
+synthetic suite is `./run-tests.sh` and is not hardware evidence.

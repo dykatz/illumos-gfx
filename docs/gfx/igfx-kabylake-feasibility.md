@@ -1,13 +1,13 @@
 # Intel `igfx` Kaby Lake (HD Graphics 630, `8086:5912`) feasibility and bring-up plan
 
-Status: **preliminary Gate F planning**. Target identity was validated by
-read-only host inspection (`docs/gfx/targets.md`). A compile-only `igfx` probe
-driver skeleton is built, statically validated and its module load was tested
-on the host (`add_drv` loaded the module successfully). The probe attach path
-did not run because the display device remains bound to `vgatext` with
-`ddi-no-autodetach`; no GPU command has executed and no display mode has been
-programmed. Attach/hardware runtime results remain pending a controlled
-rebind/reboot procedure with console recovery.
+Status: **preliminary Gate F probe validation**. Target identity was validated
+by read-only host inspection (`docs/gfx/targets.md`). A compile-only `igfx`
+probe driver skeleton is built, statically validated and runtime-tested on the
+host with the GPU left unbound over SSH: attach mapped the DDI BAR windows and
+logged the expected identity on three repeated load/attach/offline/unload
+cycles. No GPU command has executed, no interrupt was requested, no hardware
+register was read/written and no display mode was programmed. Actual GPU
+execution and display bring-up remain for later stages.
 
 ## Scope and target
 
@@ -89,21 +89,20 @@ separate milestone and is currently blocked on recording the exact output path.
 
 1. **Target profile and feasibility (this document):** select exact PCI ID,
    record host/firmware/provenance, identify blockers. No runtime claim.
-2. **Probe/attach skeleton (implemented, compile-only):** `igfx` build
+2. **Probe/attach skeleton (implemented and runtime-tested):** `igfx` build
    integration, PCI ID allowlist `8086:5912`, PCI config identity validation,
    DDI BAR sizing/mapping for BAR0/BAR2/BAR4 (bounded probe windows) and
    rollback-safe detach are implemented in
    `usr/src/uts/common/io/igfx/igfx.c` with build/package integration. It
-   publishes no nodes, registers no roles, does not request interrupts yet and
-   does not write hardware registers. The module builds cleanly and was
-   loaded on the host with `add_drv` (module id present in `modinfo`); the
-   probe attach path did not run because the existing display node is bound to
-   `vgatext` and marked `ddi-no-autodetach`. The temporary driver registration
-   and alias were removed and the module unloaded after the load check. It is
-   packaged without a driver alias so it cannot auto-bind and displace
-   `vgatext` on boot; loading/binding remains an explicit, approved action.
-   Attach testing still requires a controlled rebind/reboot and console
-   recovery path.
+   publishes no nodes, registers no roles, requests no interrupts and performs
+   no hardware MMIO accesses/writes. The module builds cleanly and was tested
+   on the host with the GPU left unbound over SSH: temporary `igfx` binding
+   attached and logged the expected identity; `devctl` offline detached it,
+   `modunload` unloaded it, and loading + `devctl` online + `devfsadm -i igfx`
+   repeated attach successfully for three cycles. Final host state was left
+   unbound with `igfx` unloaded and no `igfx` alias; `vgatext`/SLiM remain
+   disabled for the unbound-boot setup. It is packaged without a driver alias
+   so it cannot auto-bind on boot; loading/binding remains explicit.
 3. **Restricted accelerator execution (`I01`):** implement forcewake, GGTT
    mapping of a core system-memory BO, engine ring/command submission,
    interrupt/fence completion and CPU readback of a deterministic GPU result.
@@ -121,6 +120,25 @@ separate milestone and is currently blocked on recording the exact output path.
    record per-role PASS/FAIL/BLOCKED/UNSUPPORTED evidence with commit, target,
    firmware state, commands and logs.
 
+## Runtime probe result (2026-12-31)
+
+After a controlled reconfiguration boot left `/pci@0,0/display@2` unbound
+(`vgatext` aliases/path mapping removed, SLiM disabled), the probe was loaded
+and bound over SSH with a temporary `pci8086,5912` alias. The observed kernel
+log was:
+
+```
+igfx: [ID 753617 kern.notice] NOTICE: igfx: probe 8086:5912 subsystem 1028:7a2 rev 4 BAR0=0x1000000 BAR2=0x10000000 BAR4=0x40
+```
+
+The probe attached and detached cleanly across three repeated cycles using
+temporary libdevice `devctl_device_offline`/`devctl_device_online` helpers and
+`modload`/`modunload`; `devfsadm -i igfx` reattached each time. The temporary
+alias, module copy, `name_to_major` entry and `path_to_inst` mapping were
+removed afterward, leaving the device unbound and `igfx` unloaded. No GPU
+command, interrupt, MMIO register access or display programming was performed.
+This is probe identity/BAR-mapping evidence only, not `I01` or `I02` evidence.
+
 ## Blockers and risks
 
 - **Hardware runtime approval:** loading any kernel module and running hardware
@@ -134,6 +152,9 @@ separate milestone and is currently blocked on recording the exact output path.
   not auto-bind the probe, load/bind only from a session with serial or
   network console access and a known-good boot environment, and be prepared
   to detach/unload from that session or reboot into the previous environment.
+  With the GPU left unbound and SSH available, the probe now has a verified
+  detach/unload cycle using `devctl` offline plus `modunload`; this does not
+  replace boot/console recovery for future MMIO/GPU programming stages.
   A userland watchdog around an approved hardware experiment can schedule
   detach/unload while the OS is responsive, but it is not a substitute for
   boot/console recovery.
