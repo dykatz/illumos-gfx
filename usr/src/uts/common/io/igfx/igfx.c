@@ -613,6 +613,27 @@ igfx_ggtt_invalidate(igfx_state_t *st)
 }
 
 static int
+igfx_blitter_reset(igfx_state_t *st)
+{
+	uint32_t val;
+	int i;
+
+	igfx_mmio_write32(st, IGFX_GEN6_GDRST, IGFX_GEN6_GRDOM_BLT);
+	for (i = 0; i < 1000; i++) {
+		val = igfx_mmio_read32(st, IGFX_GEN6_GDRST);
+		if ((val & IGFX_GEN6_GRDOM_BLT) == 0) {
+			cmn_err(CE_WARN,
+			    "igfx: blitter reset recovered engine");
+			return (0);
+		}
+		drv_usecwait(100);
+	}
+	cmn_err(CE_WARN, "igfx: blitter reset timeout gdrst=0x%x",
+	    igfx_mmio_read32(st, IGFX_GEN6_GDRST));
+	return (-1);
+}
+
+static int
 igfx_engine_stop(igfx_state_t *st)
 {
 	uint32_t base = IGFX_BLT_MMIO_BASE;
@@ -631,6 +652,8 @@ igfx_engine_stop(igfx_state_t *st)
 	    igfx_mmio_read32(st, IGFX_RING_MI_MODE(base)),
 	    igfx_mmio_read32(st, IGFX_RING_HEAD(base)),
 	    igfx_mmio_read32(st, IGFX_RING_TAIL(base)));
+	if (igfx_blitter_reset(st) == 0)
+		return (0);
 	return (-1);
 }
 
@@ -1067,6 +1090,7 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 	uint32_t ring_tail;
 	uint32_t irq_seq = 0;
 	uint32_t i;
+	uint32_t j;
 	clock_t ticks;
 	boolean_t use_irq;
 	boolean_t got_irq;
@@ -1086,7 +1110,20 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 
 		ring = (uint32_t *)(buf->idb_vaddr +
 		    IGFX_SELFTEST_RING_OFF);
-		*ring++ = IGFX_MI_ARB_ON_OFF | IGFX_MI_ARB_ENABLE;
+		if (use_ppgtt) {
+			*ring++ = IGFX_MI_ARB_ON_OFF | IGFX_MI_ARB_DISABLE;
+			*ring++ = IGFX_MI_NOOP;
+			*ring++ = IGFX_MI_LOAD_REGISTER_IMM(8);
+			for (j = 0; j < 4; j++) {
+				*ring++ = IGFX_RING_PDP_LDW(base, j);
+				*ring++ = (uint32_t)pd_dma;
+				*ring++ = IGFX_RING_PDP_UDW(base, j);
+				*ring++ = (uint32_t)(pd_dma >> 32);
+			}
+			*ring++ = IGFX_MI_ARB_ON_OFF | IGFX_MI_ARB_ENABLE;
+		} else {
+			*ring++ = IGFX_MI_ARB_ON_OFF | IGFX_MI_ARB_ENABLE;
+		}
 		*ring++ = IGFX_MI_BATCH_BUFFER_START_GEN8;
 		*ring++ = batch_ggtt;
 		*ring++ = 0;
@@ -1119,11 +1156,19 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 		*ctx++ = IGFX_MASKED_DISABLE(IGFX_RING_STOP);
 		*ctx++ = IGFX_MI_BATCH_BUFFER_END;
 		if (use_ppgtt) {
-			ctx_base[IGFX_CTX_PDP0_UDW] = (uint32_t)(pd_dma >> 32);
-			ctx_base[IGFX_CTX_PDP0_LDW] = (uint32_t)pd_dma;
+			for (j = 0; j < 4; j++) {
+				uint32_t idx = 0x25 + (3 - j) * 4;
+
+				ctx_base[idx] = (uint32_t)(pd_dma >> 32);
+				ctx_base[idx + 2] = (uint32_t)pd_dma;
+			}
 		} else {
-			ctx_base[IGFX_CTX_PDP0_UDW] = 0;
-			ctx_base[IGFX_CTX_PDP0_LDW] = 0;
+			for (j = 0; j < 4; j++) {
+				uint32_t idx = 0x25 + (3 - j) * 4;
+
+				ctx_base[idx] = 0;
+				ctx_base[idx + 2] = 0;
+			}
 		}
 
 		batch = (uint32_t *)(buf->idb_vaddr +
@@ -1222,14 +1267,16 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 		cmn_err(CE_WARN,
 		    "igfx: %s attempt %d timeout dest=0x%x "
 		    "mi_mode=0x%x head=0x%x tail=0x%x esr=0x%x eir=0x%x "
-		    "acthd=0x%x",
+		    "acthd=0x%x ipeir=0x%x ipehr=0x%x",
 		    label, attempt, *dest_cpu,
 		    igfx_mmio_read32(st, IGFX_RING_MI_MODE(base)),
 		    igfx_mmio_read32(st, IGFX_RING_HEAD(base)),
 		    igfx_mmio_read32(st, IGFX_RING_TAIL(base)),
 		    igfx_mmio_read32(st, IGFX_RING_ESR(base)),
 		    igfx_mmio_read32(st, IGFX_RING_EIR(base)),
-		    igfx_mmio_read32(st, IGFX_RING_ACTHD(base)));
+		    igfx_mmio_read32(st, IGFX_RING_ACTHD(base)),
+		    igfx_mmio_read32(st, IGFX_RING_IPEIR(base)),
+		    igfx_mmio_read32(st, IGFX_RING_IPEHR(base)));
 		if (igfx_engine_stop(st) != 0)
 			return (-1);
 	}

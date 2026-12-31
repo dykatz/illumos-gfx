@@ -56,6 +56,14 @@
 #define	IGFX_GGC			0x108040
 
 /*
+ * Gen6+ GT reset register.  Used only as a recovery fallback when the
+ * blitter engine fails to stop after a timeout.
+ */
+#define	IGFX_GEN6_GDRST			0x941c
+#define	IGFX_GEN6_GRDOM_FULL		(1U << 0)
+#define	IGFX_GEN6_GRDOM_BLT		(1U << 3)
+
+/*
  * Register access timeout for forcewake acknowledgement.
  */
 #define	IGFX_FW_POLL_USECS		10
@@ -76,10 +84,14 @@
 #define	IGFX_RING_EMR(base)		((base) + 0xb4)
 #define	IGFX_RING_ESR(base)		((base) + 0xb8)
 #define	IGFX_RING_ELSP(base)		((base) + 0x230)
+#define	IGFX_RING_PDP_LDW(base, n)	((base) + 0x270 + ((n) * 8))
+#define	IGFX_RING_PDP_UDW(base, n)	((base) + 0x270 + ((n) * 8) + 4)
 #define	IGFX_RING_MODE_GEN7(base)	((base) + 0x29c)
 #define	IGFX_RING_CONTEXT_STATUS_PTR(base)	((base) + 0x3a0)
 #define	IGFX_RING_ACTHD(base)		((base) + 0x74)
 #define	IGFX_RING_INSTDONE(base)	((base) + 0x6c)
+#define	IGFX_RING_IPEIR(base)		((base) + 0x64)
+#define	IGFX_RING_IPEHR(base)		((base) + 0x68)
 
 /*
  * Gen8+ GT interrupt controller registers and the BCS user-interrupt bit
