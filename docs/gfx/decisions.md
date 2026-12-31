@@ -3,11 +3,11 @@
 ## Status
 
 Gate A, Gate C and Gate D (synchronization, accelerator jobs, VM bind/unbind
-transactions and role-scoped reset) are implemented and runtime-tested on
-illumos (`gate_d_sync`, `gate_d_withdraw`, `gate_d_vm`, `gate_d_job`).
-Optional scheduler helpers and provider-callback completion, plus Gate E
-objects (display ownership and first-class scanout), remain future work.
-Physical hardware profiles are blocked in `docs/gfx/targets.md`.
+transactions, role-scoped reset and optional scheduler helpers) are implemented
+and runtime-tested on illumos (`gate_d_sync`, `gate_d_withdraw`, `gate_d_vm`,
+`gate_d_job`, `gate_d_sched`).  Provider-callback completion, reset-race
+stress, plus Gate E objects (display ownership and first-class scanout), remain
+future work.  Physical hardware profiles are blocked in `docs/gfx/targets.md`.
 
 The full roadmap remains in `illumos-gfx-implementation-handoff.md`. Lifetime
 rationale is in `docs/gfx/lifecycle-locking.md`.
@@ -108,6 +108,40 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `TEST_FAIL`, `TEST_STUCK`) stand in for provider execution and are not
   hardware evidence.
 
+## Accelerator engines, queues and scheduler helpers
+
+- Accelerator providers register engine descriptors (`gfx_engine_desc_t`,
+  provider KPI version 2): engine id/name, capability mask (software-scheduled,
+  hardware-scheduled, preemptible), priority levels, max queue depth and max
+  active jobs.  The core validates and copies them at registration.  Display
+  providers have no engines.  Not every accelerator must expose a
+  software-scheduled engine; hardware-scheduled engines advertise capabilities
+  and are not serialized by the core helper.
+- `GFX_IOC_ENGINE_QUERY` returns the provider's engine descriptors to userspace
+  (accelerator nodes only; `ENOTTY` on display).
+- `GFX_IOC_QUEUE_CREATE` creates an accelerator queue bound to one engine with
+  a priority in `[0, priorities)` and a depth up to the engine maximum (0
+  selects the maximum).  Queues are per-open objects with canonical ids,
+  bounded per client and globally (`ENOSPC`).  Unknown engines return `ENOENT`;
+  out-of-range priority/depth return `EINVAL`.
+- Queue ordering is the advertised in-order software-scheduled contract: only
+  the oldest non-terminal job in a queue may become active, and it must have
+  all dependencies satisfied.  A runnable queue head is dispatched when the
+  engine has fewer than `max_active` active queued jobs.
+- Among runnable queues on one engine, the highest effective priority is
+  selected.  Effective priority is `min(priority + skips /
+  GFX_SCHED_AGING_SKIPS, priorities - 1)`; skipped runnable queues gain a level
+  every `GFX_SCHED_AGING_SKIPS` dispatches, and equal effective priorities are
+  served least-recently-dispatched first.  This bounds starvation.
+- Job submission with `gjs_queue_handle == 0` keeps the direct synthetic
+  submission path (no engine serialization).  A nonzero queue handle must
+  belong to the submitting open (`EBADF` otherwise) and the queue's accepted
+  non-terminal jobs must be below its depth (`ENOSPC`).
+- Destroying a queue handle detaches it: accepted jobs continue to a terminal
+  state and the queue record is freed when the last job reference drops.
+  Queues are quarantined on provider withdrawal (query/destroy allowed, new
+  submission fails `ENXIO`).
+
 ## Exported objects and BOs
 
 - Exportable prototype types are BOs plus descriptor-only fence/lease
@@ -160,3 +194,5 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - Unbind with no matching mapping: `ENOENT`
 - VM/job/mapping admission limit: `ENOSPC`
 - Simulated failed accelerator reset: `EIO`
+- Unknown accelerator engine: `ENOENT`
+- Queue depth or queue admission limit: `ENOSPC`

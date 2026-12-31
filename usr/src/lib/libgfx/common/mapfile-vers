@@ -35,6 +35,10 @@ SYMBOL_VERSION GFX_1.0 {
         gfx_job_query;
         gfx_job_destroy;
         gfx_accel_reset;
+        gfx_engine_query;
+        gfx_queue_create;
+        gfx_queue_query;
+        gfx_queue_destroy;
     local:
         *;
 };

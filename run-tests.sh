@@ -208,3 +208,4 @@ fi
 "$TESTDIR/gate_d_withdraw" "$@"
 "$TESTDIR/gate_d_vm" "$@"
 "$TESTDIR/gate_d_job" "$@"
+"$TESTDIR/gate_d_sched" "$@"

@@ -129,6 +129,24 @@ tables and canonical object IDs like BOs and sync objects.
   provider-bound jobs; no provider callbacks are invoked while holding core
   locks.
 
+## Engines, queues and scheduler helpers (Gate D)
+
+Engine descriptors are copied into the provider record at registration, so
+provider-owned descriptor memory is not referenced after registration returns.
+Queue records are core-owned with per-open handles and canonical ids; a queue
+handle holds one queue reference and each accepted job holds another. Destroying
+a queue handle marks the queue detached and drops the handle reference; live
+jobs keep the queue and its provider reference alive until they terminalize and
+are freed.
+
+The software scheduler runs under `gfx_lock` from dependency progress, job
+terminalization and submission. It scans the bounded queue and job registries
+(no provider callbacks, no sleeping), selects one runnable queue head per pass
+and dispatches it. Reentrant dispatch caused by an immediately terminalizing
+job is collapsed with an active/rerun flag instead of recursion, and every job
+handled by the scheduler holds a temporary reference across activation or
+terminalization so freeing cannot invalidate a scan.
+
 ## Memory domains
 
 Domains are registry entries with owner, name, capability set, import mask,

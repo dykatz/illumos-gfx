@@ -305,10 +305,13 @@ propagation, poll integration and both cross-role wait flows;
 quarantine; `gate_d_vm` covers VM bind/replace/unbind, validation, aliasing,
 VA reuse, limits, lifetime and contention; `gate_d_job` covers submission
 acceptance and idempotent retry, completion fences, dependency waits, storage
-retention across timeout/failed reset, role-scoped reset and admission limits.
-Controlled delayed/stuck test execution and reset flags stand in for provider
-execution and are not hardware evidence. Optional scheduler helpers and
-provider-callback completion remain future work.
+retention across timeout/failed reset, role-scoped reset and admission limits;
+`gate_d_sched` covers engine capability discovery, queue lifecycle, in-order
+queue dispatch, priority selection, bounded starvation aging, queue depth
+admission and cross-open ownership. Controlled delayed/stuck test execution and
+reset flags stand in for provider execution and are not hardware evidence.
+Provider-callback completion and additional reset-race stress remain future
+work.
 
 Deliver core-owned completion fences, required binary/timeline operations, native event-loop integration, cross-role fence import/wait, optional accelerator scheduler helpers and accelerator VM bind/unbind transactions. Display providers must not require GPUVM or scheduler support. A controlled test signal source may precede real submission.
 
@@ -404,18 +407,20 @@ Implemented and runtime-tested on illumos:
 - Gates A–C: role-specific nodes/registries, exported FD prototypes, BOs,
   mappings, sharing, attachments, withdrawal/quarantine, constraints, fault
   injection, accounting baselines and synthetic scanout/job references.
-- Gate D synchronization, jobs and VM transactions: core-owned completion
-  fences, binary sync objects and timelines; wait-any/all, timeout,
-  interruption and error propagation; pollable exported fence descriptors;
-  cross-role export/import; provider-death terminalization; accelerator VM
-  bind/replace/unbind; job submission with dependency waits, storage pinning,
-  idempotent token acceptance and role-scoped reset
-  (`gate_d_sync`, `gate_d_withdraw`, `gate_d_vm`, `gate_d_job`).
+- Gate D synchronization, jobs, VM transactions and scheduler helpers:
+  core-owned completion fences, binary sync objects and timelines;
+  wait-any/all, timeout, interruption and error propagation; pollable exported
+  fence descriptors; cross-role export/import; provider-death terminalization;
+  accelerator VM bind/replace/unbind; job submission with dependency waits,
+  storage pinning, idempotent token acceptance and role-scoped reset; engine
+  capabilities, queues, in-order dispatch, priority selection and bounded
+  starvation aging (`gate_d_sync`, `gate_d_withdraw`, `gate_d_vm`,
+  `gate_d_job`, `gate_d_sched`).
 - `libgfx`, `gfxinfo`, build integration and runtime test harness.
 
-Next implementation work: optional scheduler helpers and provider-callback
-completion, then Gate E display ownership and first-class scanout.
-Physical/virtual hardware work remains behind Gate F and `docs/gfx/targets.md`.
+Next implementation work: provider-callback completion and reset-race stress,
+then Gate E display ownership and first-class scanout. Physical/virtual
+hardware work remains behind Gate F and `docs/gfx/targets.md`.
 
 Before merging any feature, include its contract, negative tests, ownership
 transitions and teardown behavior.

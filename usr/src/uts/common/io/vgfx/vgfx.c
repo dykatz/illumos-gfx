@@ -41,6 +41,7 @@ typedef struct vgfx_state {
 	char vs_accel_mem_name[GFX_MEMORY_DOMAIN_NAME_MAX];
 	gfx_display_provider_t vs_display_provider;
 	gfx_accel_provider_t vs_accel_provider;
+	gfx_engine_desc_t vs_engine;
 	gfx_memory_domain_t vs_core_memory;
 	gfx_memory_domain_t vs_display_memory;
 	gfx_memory_domain_t vs_accel_memory;
@@ -144,10 +145,23 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_display_provider.gdp_name = st->vs_name;
 	st->vs_display_provider.gdp_capabilities = GFX_CAP_DISPLAY;
 
+	(void) memset(&st->vs_engine, 0, sizeof (st->vs_engine));
+	st->vs_engine.ged_size = sizeof (gfx_engine_desc_t);
+	st->vs_engine.ged_version = GFX_ENGINE_DESC_VERSION;
+	st->vs_engine.ged_id = 0;
+	st->vs_engine.ged_capabilities = GFX_ENGINE_CAP_SOFTWARE_SCHED;
+	st->vs_engine.ged_priorities = 4;
+	st->vs_engine.ged_max_queue_depth = 16;
+	st->vs_engine.ged_max_active = 1;
+	(void) strlcpy(st->vs_engine.ged_name, "vgfx-engine0",
+	    sizeof (st->vs_engine.ged_name));
+
 	st->vs_accel_provider.gac_size = sizeof (gfx_accel_provider_t);
 	st->vs_accel_provider.gac_version = GFX_ACCEL_PROVIDER_VERSION;
 	st->vs_accel_provider.gac_name = st->vs_name;
 	st->vs_accel_provider.gac_capabilities = GFX_CAP_RENDER;
+	st->vs_accel_provider.gac_engine_count = 1;
+	st->vs_accel_provider.gac_engines = &st->vs_engine;
 
 	vgfx_init_domain(&st->vs_core_memory, st->vs_core_mem_name,
 	    GFX_MEMORY_OWNER_CORE,

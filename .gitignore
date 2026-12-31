@@ -38,3 +38,4 @@ pics/
 /usr/src/test/os-tests/tests/gfx/gate_d_withdraw
 /usr/src/test/os-tests/tests/gfx/gate_d_vm
 /usr/src/test/os-tests/tests/gfx/gate_d_job
+/usr/src/test/os-tests/tests/gfx/gate_d_sched

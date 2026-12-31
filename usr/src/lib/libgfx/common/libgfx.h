@@ -68,5 +68,10 @@ extern int gfx_job_submit(int, gfx_ioc_job_submit_t *);
 extern int gfx_job_query(int, uint32_t, gfx_ioc_job_query_t *);
 extern int gfx_job_destroy(int, uint32_t);
 extern int gfx_accel_reset(int, uint32_t);
+extern int gfx_engine_query(int, gfx_ioc_engine_query_t *);
+extern int gfx_queue_create(int, uint32_t, uint32_t, uint32_t,
+    gfx_ioc_queue_create_t *);
+extern int gfx_queue_query(int, uint32_t, gfx_ioc_queue_query_t *);
+extern int gfx_queue_destroy(int, uint32_t);
 
 #endif /* _LIBGFX_H */

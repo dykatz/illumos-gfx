@@ -598,3 +598,74 @@ gfx_accel_reset(int fd, uint32_t flags)
 	ent.gar_flags = flags;
 	return (ioctl(fd, GFX_IOC_ACCEL_RESET, &ent));
 }
+
+int
+gfx_engine_query(int fd, gfx_ioc_engine_query_t *out)
+{
+	gfx_ioc_engine_query_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.geq_size = sizeof (ent);
+	ent.geq_version = GFX_QUEUE_VERSION;
+	if (ioctl(fd, GFX_IOC_ENGINE_QUERY, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_queue_create(int fd, uint32_t engine, uint32_t priority, uint32_t depth,
+    gfx_ioc_queue_create_t *out)
+{
+	gfx_ioc_queue_create_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gqc_size = sizeof (ent);
+	ent.gqc_version = GFX_QUEUE_VERSION;
+	ent.gqc_engine = engine;
+	ent.gqc_priority = priority;
+	ent.gqc_depth = depth;
+	if (ioctl(fd, GFX_IOC_QUEUE_CREATE, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_queue_query(int fd, uint32_t handle, gfx_ioc_queue_query_t *out)
+{
+	gfx_ioc_queue_query_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gqq_size = sizeof (ent);
+	ent.gqq_version = GFX_QUEUE_VERSION;
+	ent.gqq_handle = handle;
+	if (ioctl(fd, GFX_IOC_QUEUE_QUERY, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_queue_destroy(int fd, uint32_t handle)
+{
+	gfx_ioc_queue_destroy_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gqd_size = sizeof (ent);
+	ent.gqd_version = GFX_QUEUE_VERSION;
+	ent.gqd_handle = handle;
+	return (ioctl(fd, GFX_IOC_QUEUE_DESTROY, &ent));
+}

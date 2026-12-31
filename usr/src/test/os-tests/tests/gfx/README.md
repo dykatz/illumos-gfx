@@ -30,6 +30,7 @@ make
 ./gate_d_withdraw /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_vm /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_job /dev/gfx/display0 /dev/gfx/render0
+./gate_d_sched /dev/gfx/display0 /dev/gfx/render0
 ```
 
 The tests are not installed by the package.
@@ -104,6 +105,14 @@ release, open-close cleanup, and concurrent bind/unbind contention from two
 processes.
 
 ### Gate D jobs and reset
+
+### Gate D scheduler helpers
+
+`gate_d_sched` covers accelerator engine capability discovery, display-node
+rejection, queue create/query/destroy validation and lifecycle, in-order queue
+dispatch, priority selection among runnable queues, bounded starvation aging,
+queue depth admission (`ENOSPC`), live-job queue destruction, cross-open queue
+ownership and per-client queue limits.
 
 `gate_d_job` covers job submit/query/destroy, completion-fence signaling,
 immediate/delayed/out-of-order completion, binary and timeline dependency

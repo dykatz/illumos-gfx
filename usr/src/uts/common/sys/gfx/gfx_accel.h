@@ -15,6 +15,89 @@
 #include <sys/gfx/gfx_sync.h>
 
 /*
+ * Accelerator engine capabilities.  A software-scheduled engine is dispatched
+ * by the core scheduling helpers; a hardware-scheduled engine relies on
+ * provider/firmware scheduling and only advertises its capabilities to
+ * userspace.  Not every accelerator must expose a software-scheduled engine.
+ */
+#define	GFX_ACCEL_MAX_ENGINES		4
+#define	GFX_ENGINE_NAME_MAX		16
+#define	GFX_ENGINE_CAP_SOFTWARE_SCHED	0x00000001U
+#define	GFX_ENGINE_CAP_HARDWARE_SCHED	0x00000002U
+#define	GFX_ENGINE_CAP_PREEMPT		0x00000004U
+#define	GFX_ENGINE_CAP_MASK		\
+	(GFX_ENGINE_CAP_SOFTWARE_SCHED | GFX_ENGINE_CAP_HARDWARE_SCHED | \
+	GFX_ENGINE_CAP_PREEMPT)
+#define	GFX_ENGINE_MAX_PRIORITIES	16U
+#define	GFX_ENGINE_MAX_QUEUE_DEPTH	256U
+#define	GFX_ENGINE_MAX_ACTIVE		16U
+
+/*
+ * Software scheduler aging: a continuously runnable queue gains one effective
+ * priority level for every GFX_SCHED_AGING_SKIPS dispatches that pass it over,
+ * up to the engine's maximum priority.  Equal effective priorities are served
+ * least-recently-dispatched first.
+ */
+#define	GFX_SCHED_AGING_SKIPS		2U
+
+#define	GFX_QUEUE_VERSION		1
+#define	GFX_QUEUE_MAX_PER_CLIENT	16U
+#define	GFX_QUEUE_MAX_GLOBAL		64U
+#define	GFX_QUEUE_DEPTH_DEFAULT		0U
+#define	GFX_QUEUE_FLAG_NONE		0U
+#define	GFX_QUEUE_FLAGS_MASK		0U
+
+typedef struct gfx_ioc_engine_info {
+	uint32_t gei_id;
+	uint32_t gei_capabilities;
+	uint32_t gei_priorities;
+	uint32_t gei_max_queue_depth;
+	uint32_t gei_max_active;
+	uint32_t gei_reserved0;
+	char gei_name[GFX_ENGINE_NAME_MAX];
+} gfx_ioc_engine_info_t;
+
+typedef struct gfx_ioc_engine_query {
+	uint32_t geq_size;
+	uint32_t geq_version;
+	uint32_t geq_count;
+	uint32_t geq_reserved0;
+	gfx_ioc_engine_info_t geq_engines[GFX_ACCEL_MAX_ENGINES];
+	uint64_t geq_reserved1;
+} gfx_ioc_engine_query_t;
+
+typedef struct gfx_ioc_queue_create {
+	uint32_t gqc_size;
+	uint32_t gqc_version;
+	uint32_t gqc_engine;
+	uint32_t gqc_priority;
+	uint32_t gqc_depth;
+	uint32_t gqc_flags;
+	uint32_t gqc_handle;
+	uint32_t gqc_object_id;
+	uint32_t gqc_reserved[2];
+} gfx_ioc_queue_create_t;
+
+typedef struct gfx_ioc_queue_query {
+	uint32_t gqq_size;
+	uint32_t gqq_version;
+	uint32_t gqq_handle;
+	uint32_t gqq_object_id;
+	uint32_t gqq_engine;
+	uint32_t gqq_priority;
+	uint32_t gqq_depth;
+	uint32_t gqq_pending;
+	uint32_t gqq_reserved[2];
+} gfx_ioc_queue_query_t;
+
+typedef struct gfx_ioc_queue_destroy {
+	uint32_t gqd_size;
+	uint32_t gqd_version;
+	uint32_t gqd_handle;
+	uint32_t gqd_reserved;
+} gfx_ioc_queue_destroy_t;
+
+/*
  * Accelerator-only objects and transactions: GPU virtual address spaces
  * (VMs), jobs and role-scoped reset.  Display nodes reject these ioctls with
  * ENOTTY; display commits never require a VM or submission service.
@@ -87,7 +170,7 @@ typedef struct gfx_ioc_vm_destroy {
 	uint32_t gvd_reserved;
 } gfx_ioc_vm_destroy_t;
 
-#define	GFX_JOB_VERSION		1
+#define	GFX_JOB_VERSION		2
 #define	GFX_JOB_MAX_DEPS	4U
 #define	GFX_JOB_MAX_PER_CLIENT	32U
 #define	GFX_JOB_MAX_GLOBAL	128U
@@ -130,7 +213,7 @@ typedef struct gfx_ioc_job_submit {
 	uint32_t gjs_fence_handle;
 	uint32_t gjs_fence_id;
 	uint32_t gjs_state;
-	uint32_t gjs_reserved0;
+	uint32_t gjs_queue_handle;
 	uint64_t gjs_token;
 	uint64_t gjs_signal_delay_ns;
 	uint32_t gjs_dep_handles[GFX_JOB_MAX_DEPS];
@@ -177,5 +260,9 @@ typedef struct gfx_ioc_accel_reset {
 #define	GFX_IOC_JOB_QUERY	_IOWR('G', 0x49, gfx_ioc_job_query_t)
 #define	GFX_IOC_JOB_DESTROY	_IOW('G', 0x4a, gfx_ioc_job_destroy_t)
 #define	GFX_IOC_ACCEL_RESET	_IOW('G', 0x4b, gfx_ioc_accel_reset_t)
+#define	GFX_IOC_ENGINE_QUERY	_IOWR('G', 0x4c, gfx_ioc_engine_query_t)
+#define	GFX_IOC_QUEUE_CREATE	_IOWR('G', 0x45, gfx_ioc_queue_create_t)
+#define	GFX_IOC_QUEUE_QUERY	_IOWR('G', 0x46, gfx_ioc_queue_query_t)
+#define	GFX_IOC_QUEUE_DESTROY	_IOW('G', 0x47, gfx_ioc_queue_destroy_t)
 
 #endif /* _SYS_GFX_GFX_ACCEL_H */
