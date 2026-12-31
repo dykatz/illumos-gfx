@@ -17,9 +17,10 @@ first-submission timeout was fixed by programming both Gen8/9 ELSP ports
 (empty port 1 followed by the port 0 context descriptor) and flushing scratch
 DMA with `DDI_DMA_SYNC_FORDEV` before ringing the doorbell. Interrupt setup
 (MSI with fixed fallback), a Gen9 GT/BCS interrupt handler and interrupt-driven
-job wait are implemented but not yet runtime-validated; no GPUVM/PPGTT
-isolation, command validation or display programming is implemented. The host
-was left unbound with `igfx` unloaded and SLiM disabled.
+job wait were runtime-validated (`using MSI interrupt`, jobs completed through
+the BCS user interrupt); no GPUVM/PPGTT isolation, command validation or
+display programming is implemented. The host was left unbound with `igfx`
+unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -128,10 +129,10 @@ separate milestone and is currently blocked on recording the exact output path.
    render node claims yet. Progress: core provider `gao_submit_job`, restricted
    igfx core-BO GGTT mapping/taskq execution with polling and core fence
    completion, and `gate_f_igfx_job` hardware validation are complete for the
-   restricted data path; interrupt-driven completion is implemented pending
-   runtime validation, and GPUVM isolation remains. The first-submission
-   timeout was root-caused to single-port ELSP submission and fixed by writing
-   both execlist ports.
+   restricted data path; interrupt-driven completion was runtime-validated
+   with MSI and GPUVM isolation remains. The first-submission timeout was
+   root-caused to single-port ELSP submission and fixed by writing both
+   execlist ports.
 4. **GPUVM and isolation (`C06`, `C07`, `C08`):** add PPGTT-backed GPUVM
    bind/replace/unbind, translation invalidation, command validation, buffer
    clearing, fault containment and reset/timeout handling. Only then advertise
@@ -200,9 +201,30 @@ IGFX_GGTT_JOB_MAX_PAGES`) because `ddi_umem_alloc` storage is not guaranteed
 physically contiguous, and the 64-bit `dmac_laddress` field rather than the
 32-bit `dmac_address` alias for GGTT PTEs. Offlining and unloading removed
 `render2` cleanly; temporary alias, module copy, config and path mapping were
-removed afterward. This is restricted data-path evidence only: interrupt-driven completion is
-implemented pending runtime validation, and no GPUVM isolation, VM-bearing job
-support, unprivileged submission or display evidence is claimed.
+removed afterward. This is restricted data-path evidence only: interrupt-driven completion was
+runtime-validated with MSI, and no GPUVM isolation, VM-bearing job support,
+unprivileged submission or display evidence is claimed.
+
+## Interrupt-driven job completion result (2026-12-31)
+
+With `bringup_provider=1`, attach allocated and enabled an MSI interrupt
+(falling back to fixed only if MSI is unavailable), configured the Gen9
+GT/BCS user-interrupt path and logged:
+
+```
+igfx: using MSI interrupt
+igfx: accelerator provider registered; restricted core BO job execution enabled
+```
+
+`gate_f_igfx_provider` and repeated `gate_f_igfx_job` runs exited 0 with no
+attempt timeout; job workers waited on the provider condvar and completed via
+the BCS user interrupt rather than polling the destination. Two DDI details
+were required: use `ddi_intr_block_enable` when `DDI_INTR_FLAG_BLOCK` is
+reported (individual `ddi_intr_enable` returned `DDI_EINVAL`), and use
+`cv_reltimedwait` for relative condvar timeouts (`cv_timedwait` takes an
+absolute tick deadline). Detach/unload disabled/removed the interrupt and
+removed `render2` cleanly. This remains restricted accelerator evidence; no
+GPUVM isolation or display evidence is claimed.
 
 ## Restricted blitter self-test result (2026-12-31)
 

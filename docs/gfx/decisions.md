@@ -148,8 +148,10 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `dmac_laddress` field. The provider now allocates an MSI interrupt (fixed
   fallback), enables the Gen9 GT/BCS user-interrupt path, and waits on a
   provider condvar signaled by an interrupt taskq; the high-level handler only
-  acknowledges GT IIR and dispatches that taskq. Runtime validation of this
-  interrupt path is pending.
+  acknowledges GT IIR and dispatches that taskq. This interrupt path was
+  runtime-validated with MSI: block-capable MSI vectors use
+  `ddi_intr_block_enable`, and job waits use `cv_reltimedwait` for relative
+  timeouts.
 - Job execution is therefore asynchronous under provider-certified completion;
   userspace waits on the job's completion fence or queries job state rather
   than expecting immediate completion from submission.
@@ -375,8 +377,8 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   an offline/detach cycle was root-caused to writing only one ELSP descriptor
   pair; writing both Gen8/9 execlist ports and flushing scratch DMA fixed it,
   with selftest/job first attempts now succeeding directly. Interrupt
-  allocation/handler setup and interrupt-driven job completion are implemented
-  pending runtime validation.
+  allocation/handler setup and interrupt-driven job completion were
+  runtime-validated with MSI.
 - Driver recovery is external, not an in-driver self-unload timer: module
   unload requires userland `modunload` and cannot help if attach wedges the
   kernel or loses the console. Approved hardware probes must be loaded/bound

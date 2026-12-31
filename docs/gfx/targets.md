@@ -124,8 +124,8 @@ A restricted core-BO GGTT/taskq job path was runtime-validated with
 `gate_f_igfx_job` (core fence wait and CPU readback, plus fail-closed negative
 cases). The first-submission timeout was fixed by writing both Gen8/9 ELSP
 ports and flushing scratch DMA before submission. Interrupt setup/handler and
-interrupt-driven job completion are implemented pending runtime validation.
-This is not yet a full registered core accelerator-role `I01` result without
+interrupt-driven job completion were runtime-validated with MSI. This is not
+yet a full registered core accelerator-role `I01` result without
 GPUVM/isolation evidence. The host was left unbound with
 `igfx` unloaded and no alias. Hardware execution test commands will be
 recorded with the Gate F test implementation; the existing synthetic suite is

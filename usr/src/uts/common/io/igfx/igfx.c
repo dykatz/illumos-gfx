@@ -100,6 +100,7 @@ struct igfx_state {
 	int		is_intr_type;
 	boolean_t	is_intr_added;
 	boolean_t	is_intr_enabled;
+	boolean_t	is_intr_block;
 	boolean_t	is_irq_active;
 };
 
@@ -350,18 +351,28 @@ igfx_irq_setup(igfx_state_t *st)
 	int rc;
 	ddi_intr_handle_t h = NULL;
 
-	if (ddi_intr_get_supported_types(st->is_dip, &types) != DDI_SUCCESS)
+	rc = ddi_intr_get_supported_types(st->is_dip, &types);
+	if (rc != DDI_SUCCESS) {
+		cmn_err(CE_WARN, "igfx: intr supported types failed rc=%d",
+		    rc);
 		return (-1);
+	}
 	if ((types & DDI_INTR_TYPE_MSI) != 0) {
 		rc = ddi_intr_alloc(st->is_dip, &h, DDI_INTR_TYPE_MSI, 0,
 		    1, &actual, DDI_INTR_ALLOC_NORMAL);
 		if (rc == DDI_SUCCESS && actual >= 1) {
 			st->is_intr_type = DDI_INTR_TYPE_MSI;
 		} else {
+			cmn_err(CE_WARN,
+			    "igfx: MSI alloc failed rc=%d actual=%d",
+			    rc, actual);
 			if (h != NULL)
 				(void) ddi_intr_free(h);
 			h = NULL;
 		}
+	} else {
+		cmn_err(CE_WARN, "igfx: MSI not supported types=0x%x",
+		    types);
 	}
 	if (h == NULL && (types & DDI_INTR_TYPE_FIXED) != 0) {
 		rc = ddi_intr_alloc(st->is_dip, &h, DDI_INTR_TYPE_FIXED,
@@ -369,6 +380,9 @@ igfx_irq_setup(igfx_state_t *st)
 		if (rc == DDI_SUCCESS && actual >= 1) {
 			st->is_intr_type = DDI_INTR_TYPE_FIXED;
 		} else {
+			cmn_err(CE_WARN,
+			    "igfx: fixed intr alloc failed rc=%d actual=%d",
+			    rc, actual);
 			if (h != NULL)
 				(void) ddi_intr_free(h);
 			h = NULL;
@@ -377,17 +391,44 @@ igfx_irq_setup(igfx_state_t *st)
 	if (h == NULL)
 		return (-1);
 	st->is_intr_handle = h;
-	if (ddi_intr_get_pri(h, &st->is_intr_pri) != DDI_SUCCESS)
+	rc = ddi_intr_get_pri(h, &st->is_intr_pri);
+	if (rc != DDI_SUCCESS) {
+		cmn_err(CE_WARN, "igfx: intr get_pri failed rc=%d", rc);
 		goto fail;
-	if (ddi_intr_add_handler(h, igfx_intr_handler, st, NULL) !=
-	    DDI_SUCCESS)
+	}
+	rc = ddi_intr_add_handler(h, igfx_intr_handler, st, NULL);
+	if (rc != DDI_SUCCESS) {
+		cmn_err(CE_WARN, "igfx: intr add_handler failed rc=%d", rc);
 		goto fail;
+	}
 	st->is_intr_added = B_TRUE;
-	if (ddi_intr_enable(h) != DDI_SUCCESS)
+	{
+		int cap = 0;
+
+		rc = ddi_intr_get_cap(h, &cap);
+		if (rc != DDI_SUCCESS) {
+			cmn_err(CE_WARN, "igfx: intr get_cap failed rc=%d",
+			    rc);
+			goto fail;
+		}
+		st->is_intr_block = (cap & DDI_INTR_FLAG_BLOCK) != 0;
+	}
+	if (st->is_intr_block) {
+		rc = ddi_intr_block_enable(&st->is_intr_handle, 1);
+	} else {
+		rc = ddi_intr_enable(h);
+	}
+	if (rc != DDI_SUCCESS) {
+		cmn_err(CE_WARN,
+		    "igfx: intr enable failed rc=%d block=%d",
+		    rc, st->is_intr_block);
 		goto fail;
+	}
 	st->is_intr_enabled = B_TRUE;
-	if (igfx_irq_hw_enable(st) != 0)
+	if (igfx_irq_hw_enable(st) != 0) {
+		cmn_err(CE_WARN, "igfx: intr hw enable failed");
 		goto fail;
+	}
 	st->is_irq_active = B_TRUE;
 	cmn_err(CE_NOTE, "igfx: using %s interrupt",
 	    st->is_intr_type == DDI_INTR_TYPE_MSI ? "MSI" : "fixed");
@@ -401,7 +442,11 @@ static void
 igfx_irq_teardown(igfx_state_t *st)
 {
 	if (st->is_intr_enabled) {
-		(void) ddi_intr_disable(st->is_intr_handle);
+		if (st->is_intr_block) {
+			(void) ddi_intr_block_disable(&st->is_intr_handle, 1);
+		} else {
+			(void) ddi_intr_disable(st->is_intr_handle);
+		}
 		st->is_intr_enabled = B_FALSE;
 	}
 	if (st->is_intr_handle != NULL)
@@ -814,8 +859,8 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf, uint32_t dest_ggtt,
 				}
 				if (ticks <= 0)
 					break;
-				ticks = cv_timedwait(&st->is_job_cv,
-				    &st->is_job_lock, ticks);
+				ticks = cv_reltimedwait(&st->is_job_cv,
+				    &st->is_job_lock, ticks, TR_CLOCK_TICK);
 				if (ticks < 0)
 					break;
 			}
@@ -1141,6 +1186,7 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_intr_handle = NULL;
 	st->is_intr_added = B_FALSE;
 	st->is_intr_enabled = B_FALSE;
+	st->is_intr_block = B_FALSE;
 	st->is_irq_active = B_FALSE;
 }
 
