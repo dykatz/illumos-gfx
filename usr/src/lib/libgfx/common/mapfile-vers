@@ -26,6 +26,15 @@ SYMBOL_VERSION GFX_1.0 {
         gfx_sync_destroy;
         gfx_sync_export;
         gfx_sync_import;
+        gfx_vm_create;
+        gfx_vm_bind;
+        gfx_vm_unbind;
+        gfx_vm_query;
+        gfx_vm_destroy;
+        gfx_job_submit;
+        gfx_job_query;
+        gfx_job_destroy;
+        gfx_accel_reset;
     local:
         *;
 };

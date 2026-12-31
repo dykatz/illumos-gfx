@@ -14,6 +14,7 @@
 #include <sys/gfx/gfx_export.h>
 #include <sys/gfx/gfx_bo.h>
 #include <sys/gfx/gfx_sync.h>
+#include <sys/gfx/gfx_accel.h>
 
 typedef struct gfx_device_info {
 	uint32_t gdi_version;
@@ -57,5 +58,15 @@ extern int gfx_sync_destroy(int, uint32_t);
 extern int gfx_sync_export(int, uint32_t, uint32_t, uint32_t *, int *);
 extern int gfx_sync_import(int, uint32_t, int, uint32_t *, uint32_t *,
     uint32_t *);
+extern int gfx_vm_create(int, uint64_t, gfx_ioc_vm_create_t *);
+extern int gfx_vm_bind(int, uint32_t, uint32_t, uint64_t, uint64_t,
+    uint32_t, uint32_t, uint32_t *);
+extern int gfx_vm_unbind(int, uint32_t, uint64_t, uint64_t);
+extern int gfx_vm_query(int, uint32_t, gfx_ioc_vm_query_t *);
+extern int gfx_vm_destroy(int, uint32_t);
+extern int gfx_job_submit(int, gfx_ioc_job_submit_t *);
+extern int gfx_job_query(int, uint32_t, gfx_ioc_job_query_t *);
+extern int gfx_job_destroy(int, uint32_t);
+extern int gfx_accel_reset(int, uint32_t);
 
 #endif /* _LIBGFX_H */

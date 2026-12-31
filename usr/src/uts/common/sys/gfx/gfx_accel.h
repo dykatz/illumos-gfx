@@ -1,0 +1,181 @@
+/*
+ * This file and its contents are supplied under the terms of the
+ * Common Development and Distribution License ("CDDL"), version 1.0.
+ * You may only use this file in accordance with the terms of version
+ * 1.0 of the CDDL.
+ */
+
+/* Copyright 2026 Dylan Katz */
+
+#ifndef _SYS_GFX_GFX_ACCEL_H
+#define	_SYS_GFX_GFX_ACCEL_H
+
+#include <sys/types.h>
+#include <sys/ioccom.h>
+#include <sys/gfx/gfx_sync.h>
+
+/*
+ * Accelerator-only objects and transactions: GPU virtual address spaces
+ * (VMs), jobs and role-scoped reset.  Display nodes reject these ioctls with
+ * ENOTTY; display commits never require a VM or submission service.
+ */
+#define	GFX_VM_VERSION		1
+#define	GFX_VM_MAX_VA_SIZE	(1ULL << 30)
+#define	GFX_VM_MAX_MAPPINGS	64U
+#define	GFX_VM_MAX_PER_CLIENT	16U
+#define	GFX_VM_MAX_GLOBAL	64U
+
+#define	GFX_VM_PROT_NONE	0x00000000U
+#define	GFX_VM_PROT_READ	0x00000001U
+#define	GFX_VM_PROT_WRITE	0x00000002U
+#define	GFX_VM_PROT_MASK	(GFX_VM_PROT_READ | GFX_VM_PROT_WRITE)
+
+#define	GFX_VM_BIND_NONE	0x00000000U
+#define	GFX_VM_BIND_REPLACE	0x00000001U
+#define	GFX_VM_BIND_FLAGS_MASK	GFX_VM_BIND_REPLACE
+
+typedef struct gfx_ioc_vm_create {
+	uint32_t gvc_size;
+	uint32_t gvc_version;
+	uint32_t gvc_flags;
+	uint32_t gvc_handle;
+	uint32_t gvc_object_id;
+	uint32_t gvc_reserved0;
+	uint64_t gvc_va_size;
+	uint64_t gvc_reserved1;
+} gfx_ioc_vm_create_t;
+
+typedef struct gfx_ioc_vm_bind {
+	uint32_t gvb_size;
+	uint32_t gvb_version;
+	uint32_t gvb_vm_handle;
+	uint32_t gvb_bo_handle;
+	uint32_t gvb_prot;
+	uint32_t gvb_flags;
+	uint32_t gvb_mapping_id;
+	uint32_t gvb_reserved0;
+	uint64_t gvb_va;
+	uint64_t gvb_length;
+	uint64_t gvb_reserved1;
+} gfx_ioc_vm_bind_t;
+
+typedef struct gfx_ioc_vm_unbind {
+	uint32_t gvu_size;
+	uint32_t gvu_version;
+	uint32_t gvu_vm_handle;
+	uint32_t gvu_reserved0;
+	uint64_t gvu_va;
+	uint64_t gvu_length;
+} gfx_ioc_vm_unbind_t;
+
+typedef struct gfx_ioc_vm_query {
+	uint32_t gvq_size;
+	uint32_t gvq_version;
+	uint32_t gvq_handle;
+	uint32_t gvq_object_id;
+	uint32_t gvq_mappings;
+	uint32_t gvq_reserved0;
+	uint64_t gvq_va_size;
+	uint64_t gvq_bound_bytes;
+	uint64_t gvq_reserved1;
+} gfx_ioc_vm_query_t;
+
+typedef struct gfx_ioc_vm_destroy {
+	uint32_t gvd_size;
+	uint32_t gvd_version;
+	uint32_t gvd_handle;
+	uint32_t gvd_reserved;
+} gfx_ioc_vm_destroy_t;
+
+#define	GFX_JOB_VERSION		1
+#define	GFX_JOB_MAX_DEPS	4U
+#define	GFX_JOB_MAX_PER_CLIENT	32U
+#define	GFX_JOB_MAX_GLOBAL	128U
+#define	GFX_JOB_DELAY_MAX_NS	GFX_SYNC_DELAY_MAX_NS
+
+/*
+ * Gate D controlled test execution sources.  They stand in for provider
+ * command execution until real submission exists and are never hardware
+ * execution evidence.
+ */
+#define	GFX_JOB_FLAG_NONE		0x00000000U
+#define	GFX_JOB_FLAG_TEST_DELAYED	0x00000001U
+#define	GFX_JOB_FLAG_TEST_FAIL		0x00000002U
+#define	GFX_JOB_FLAG_TEST_STUCK		0x00000004U
+#define	GFX_JOB_FLAG_TEST_MASK		\
+	(GFX_JOB_FLAG_TEST_DELAYED | GFX_JOB_FLAG_TEST_FAIL | \
+	GFX_JOB_FLAG_TEST_STUCK)
+
+#define	GFX_JOB_STATE_PENDING		1U
+#define	GFX_JOB_STATE_ACTIVE		2U
+#define	GFX_JOB_STATE_COMPLETED		3U
+#define	GFX_JOB_STATE_ERROR		4U
+
+/*
+ * gjs_token is a caller-chosen nonzero idempotency token.  While a job handle
+ * for the same open still exists, submitting the same token again returns the
+ * existing job instead of accepting duplicate execution; this resolves
+ * ambiguous acceptance when result copyout fails.  A destroyed handle
+ * releases its token.
+ */
+typedef struct gfx_ioc_job_submit {
+	uint32_t gjs_size;
+	uint32_t gjs_version;
+	uint32_t gjs_flags;
+	uint32_t gjs_vm_handle;
+	uint32_t gjs_bo_handle;
+	uint32_t gjs_dep_count;
+	uint32_t gjs_job_handle;
+	uint32_t gjs_job_id;
+	uint32_t gjs_fence_handle;
+	uint32_t gjs_fence_id;
+	uint32_t gjs_state;
+	uint32_t gjs_reserved0;
+	uint64_t gjs_token;
+	uint64_t gjs_signal_delay_ns;
+	uint32_t gjs_dep_handles[GFX_JOB_MAX_DEPS];
+	uint64_t gjs_dep_points[GFX_JOB_MAX_DEPS];
+	uint64_t gjs_reserved1;
+} gfx_ioc_job_submit_t;
+
+typedef struct gfx_ioc_job_query {
+	uint32_t gjq_size;
+	uint32_t gjq_version;
+	uint32_t gjq_handle;
+	uint32_t gjq_job_id;
+	uint32_t gjq_state;
+	uint32_t gjq_reserved0;
+	uint64_t gjq_token;
+	uint64_t gjq_reserved1;
+} gfx_ioc_job_query_t;
+
+typedef struct gfx_ioc_job_destroy {
+	uint32_t gjd_size;
+	uint32_t gjd_version;
+	uint32_t gjd_handle;
+	uint32_t gjd_reserved;
+} gfx_ioc_job_destroy_t;
+
+#define	GFX_RESET_VERSION	1
+#define	GFX_RESET_FLAG_NONE	0x00000000U
+#define	GFX_RESET_FLAG_TEST_FAIL 0x00000001U
+#define	GFX_RESET_FLAGS_MASK	GFX_RESET_FLAG_TEST_FAIL
+
+typedef struct gfx_ioc_accel_reset {
+	uint32_t gar_size;
+	uint32_t gar_version;
+	uint32_t gar_flags;
+	uint32_t gar_reserved;
+} gfx_ioc_accel_reset_t;
+
+#define	GFX_IOC_VM_CREATE	_IOWR('G', 0x40, gfx_ioc_vm_create_t)
+#define	GFX_IOC_VM_BIND		_IOWR('G', 0x41, gfx_ioc_vm_bind_t)
+#define	GFX_IOC_VM_UNBIND	_IOW('G', 0x42, gfx_ioc_vm_unbind_t)
+#define	GFX_IOC_VM_QUERY	_IOWR('G', 0x43, gfx_ioc_vm_query_t)
+#define	GFX_IOC_VM_DESTROY	_IOW('G', 0x44, gfx_ioc_vm_destroy_t)
+#define	GFX_IOC_JOB_SUBMIT	_IOWR('G', 0x48, gfx_ioc_job_submit_t)
+#define	GFX_IOC_JOB_QUERY	_IOWR('G', 0x49, gfx_ioc_job_query_t)
+#define	GFX_IOC_JOB_DESTROY	_IOW('G', 0x4a, gfx_ioc_job_destroy_t)
+#define	GFX_IOC_ACCEL_RESET	_IOW('G', 0x4b, gfx_ioc_accel_reset_t)
+
+#endif /* _SYS_GFX_GFX_ACCEL_H */

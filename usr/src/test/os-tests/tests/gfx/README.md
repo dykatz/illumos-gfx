@@ -28,6 +28,8 @@ make
 ./gate_c_baseline /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_sync /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_withdraw /dev/gfx/display0 /dev/gfx/render0
+./gate_d_vm /dev/gfx/display0 /dev/gfx/render0
+./gate_d_job /dev/gfx/display0 /dev/gfx/render0
 ```
 
 The tests are not installed by the package.
@@ -84,8 +86,32 @@ exported fence descriptors, and both cross-role flows
 Delayed completion uses the Gate D controlled test source
 (`GFX_SYNC_FLAG_TEST_DELAYED`), not hardware execution.
 
-`gate_d_withdraw` covers provider-death fence terminalization: withdrawing the
-synthetic provider errors fences bound to that role, a blocked waiter returns
-`EIO`, a poll waiter sees `POLLERR`, the quarantined fence reports `ERROR`
-status, new mutations on the withdrawn role fail `ENXIO`, and the provider
-module reloads while the quarantined fence is still live.
+`gate_d_withdraw` covers provider-death terminalization: withdrawing the
+synthetic provider errors fences and jobs bound to that role, a blocked fence
+or job-fence waiter returns `EIO`, a poll waiter sees `POLLERR`, the
+quarantined fence reports `ERROR` status, an active job reports `ERROR` while
+its VM binding and BO storage stay pinned, new mutations on the withdrawn role
+fail `ENXIO`, and the provider module reloads while the quarantined objects
+are still live.
+
+### Gate D VM transactions
+
+`gate_d_vm` covers accelerator VM create/query/destroy, bind/replace/unbind,
+VA range and alignment validation, rights, overlap (`EEXIST`), missing unbind
+(`ENOENT`), mapping limits (`ENOSPC`), aliased BOs, VA reuse after unbind,
+display-node rejection (`ENOTTY`), VM binding pinning BO storage until final
+release, open-close cleanup, and concurrent bind/unbind contention from two
+processes.
+
+### Gate D jobs and reset
+
+`gate_d_job` covers job submit/query/destroy, completion-fence signaling,
+immediate/delayed/out-of-order completion, binary and timeline dependency
+waits, dependency error propagation, display-release-to-job and
+render-job-to-display cross-role flows, stuck-job storage retention across
+handle destroy and VM unbind, nonblocking timeout while hardware is active,
+failed reset (`EIO`) retaining active job storage, successful reset
+terminalizing jobs, admission limits (`ENOSPC`), token idempotency, copyout
+failure acceptance recovery and token reuse after handle destruction. Job
+execution uses the controlled test flags (`TEST_DELAYED`, `TEST_FAIL`,
+`TEST_STUCK`) and is not hardware evidence.

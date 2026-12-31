@@ -2,11 +2,12 @@
 
 ## Status
 
-Gate A, Gate C and the Gate D synchronization core are implemented and
-runtime-tested on illumos (`gate_d_sync`, `gate_d_withdraw`).  Gate D jobs,
-accelerator VM transactions and scheduler helpers, plus Gate E objects (display
-ownership and first-class scanout), remain future work.  Physical hardware
-profiles are blocked in `docs/gfx/targets.md`.
+Gate A, Gate C and Gate D (synchronization, accelerator jobs, VM bind/unbind
+transactions and role-scoped reset) are implemented and runtime-tested on
+illumos (`gate_d_sync`, `gate_d_withdraw`, `gate_d_vm`, `gate_d_job`).
+Optional scheduler helpers and provider-callback completion, plus Gate E
+objects (display ownership and first-class scanout), remain future work.
+Physical hardware profiles are blocked in `docs/gfx/targets.md`.
 
 The full roadmap remains in `illumos-gfx-implementation-handoff.md`. Lifetime
 rationale is in `docs/gfx/lifecycle-locking.md`.
@@ -69,6 +70,44 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   that role with `ENXIO`. Quarantined objects still support query, wait and
   destroy.
 
+## Accelerator VMs, jobs and reset
+
+- VM, job and reset ioctls are accelerator-role only. Display nodes reject
+  them with `ENOTTY`; display commits never require a VM or scheduler.
+- A VM is a bounded VA space (page-aligned size, max `GFX_VM_MAX_VA_SIZE`,
+  max `GFX_VM_MAX_MAPPINGS` mappings, per-client and global VM limits). A bind
+  attaches a BO range at a page-aligned VA with explicit READ/WRITE rights and
+  holds an explicit BO reference. Overlaps fail `EEXIST` unless
+  `GFX_VM_BIND_REPLACE` atomically removes overlapped mappings first.
+  Unbind removes mappings fully covered by the range (`ENOENT` if none) and
+  makes the VA range immediately reusable. VM destroy releases all bindings
+  and their BO references; VM handles and mappings are quarantined on
+  provider withdrawal (query/unbind/destroy remain allowed, new binds fail
+  `ENXIO`).
+- A job submission is validated and snapshotted under the core lock: it holds
+  explicit references to the optional VM, the explicit command/input BO and
+  every input dependency fence (binary or timeline point). Jobs are bounded by
+  `GFX_JOB_MAX_DEPS`, per-client and global job limits (`ENOSPC`).
+- Each accepted job owns a core completion fence, returned as a sync handle
+  and exportable across roles (render-job-completion-to-display-wait). Jobs
+  wait for all dependencies before becoming active; a dependency error
+  terminalizes the job and its fence with `ERROR`/`EIO`. Userspace wait
+  timeouts (`ETIME`) do not reclaim active jobs: storage stays pinned until the
+  job reaches a terminal state.
+- `gjs_token` is a nonzero per-open idempotency token. Retrying a token while
+  its job handle is live returns the existing acceptance (same job handle, job
+  id and fence) instead of duplicating execution; this resolves ambiguous
+  acceptance when result copyout fails after the job was linked. Destroying the
+  job handle releases the token.
+- `GFX_IOC_ACCEL_RESET` is role-scoped: successful reset terminalizes all
+  pending and active jobs of that provider with `ERROR`; the simulated failed
+  reset (`GFX_RESET_FLAG_TEST_FAIL`) returns `EIO` and leaves jobs active and
+  storage pinned so failure is never mistaken for reclamation. VM bindings
+  remain valid across reset; provider translation invalidation is internal.
+- Controlled Gate D test execution flags (`GFX_JOB_FLAG_TEST_DELAYED`,
+  `TEST_FAIL`, `TEST_STUCK`) stand in for provider execution and are not
+  hardware evidence.
+
 ## Exported objects and BOs
 
 - Exportable prototype types are BOs plus descriptor-only fence/lease
@@ -117,3 +156,7 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - Synchronization wait interrupted: `EINTR`
 - Synchronization object terminal error: `EIO`
 - Userspace signal/error of a completion fence: `EACCES`
+- Overlapping VM bind without replace: `EEXIST`
+- Unbind with no matching mapping: `ENOENT`
+- VM/job/mapping admission limit: `ENOSPC`
+- Simulated failed accelerator reset: `EIO`

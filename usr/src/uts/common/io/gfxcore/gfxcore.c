@@ -32,6 +32,7 @@
 #include <sys/gfx/gfx_export.h>
 #include <sys/gfx/gfx_bo.h>
 #include <sys/gfx/gfx_sync.h>
+#include <sys/gfx/gfx_accel.h>
 #include <sys/vnode.h>
 #include <sys/vfs_opreg.h>
 #include <sys/fcntl.h>
@@ -94,6 +95,8 @@ typedef struct gfx_open {
 	list_t go_bo_handles;
 	list_t go_attachments;
 	list_t go_sync_handles;
+	list_t go_vm_handles;
+	list_t go_job_handles;
 } gfx_open_t;
 
 typedef struct gfx_export_obj {
@@ -200,6 +203,62 @@ typedef struct gfx_sync_handle {
 	uint32_t gsh_rights;
 } gfx_sync_handle_t;
 
+typedef struct gfx_vm {
+	list_node_t gvm_link;
+	uint32_t gvm_id;
+	uint32_t gvm_refcount;
+	uint32_t gvm_handle_count;
+	uint32_t gvm_mapping_count;
+	uint64_t gvm_va_size;
+	uint64_t gvm_bound_bytes;
+	gfx_provider_inst_t *gvm_provider;
+	list_t gvm_mappings;
+} gfx_vm_t;
+
+typedef struct gfx_vm_mapping {
+	list_node_t gvmm_link;
+	gfx_vm_t *gvmm_vm;
+	gfx_bo_t *gvmm_bo;
+	uint32_t gvmm_id;
+	uint32_t gvmm_prot;
+	uint64_t gvmm_va;
+	uint64_t gvmm_length;
+} gfx_vm_mapping_t;
+
+typedef struct gfx_vm_handle {
+	list_node_t gvh_link;
+	gfx_vm_t *gvh_vm;
+	gfx_open_t *gvh_open;
+	uint32_t gvh_handle;
+} gfx_vm_handle_t;
+
+typedef struct gfx_job {
+	list_node_t gjb_link;
+	uint32_t gjb_id;
+	uint32_t gjb_state;
+	uint32_t gjb_flags;
+	uint32_t gjb_refcount;
+	uint32_t gjb_handle_count;
+	uint64_t gjb_token;
+	uint64_t gjb_delay_ns;
+	boolean_t gjb_timer_pending;
+	timeout_id_t gjb_timer_id;
+	gfx_sync_t *gjb_fence;
+	gfx_vm_t *gjb_vm;
+	gfx_bo_t *gjb_bo;
+	uint32_t gjb_dep_count;
+	gfx_sync_t *gjb_deps[GFX_JOB_MAX_DEPS];
+	uint64_t gjb_dep_points[GFX_JOB_MAX_DEPS];
+	gfx_provider_inst_t *gjb_provider;
+} gfx_job_t;
+
+typedef struct gfx_job_handle {
+	list_node_t gjh_link;
+	gfx_job_t *gjh_job;
+	gfx_open_t *gjh_open;
+	uint32_t gjh_handle;
+} gfx_job_handle_t;
+
 static dev_info_t *gfx_dip;
 static kmutex_t gfx_lock;
 static list_t gfx_display_providers;
@@ -209,12 +268,19 @@ static list_t gfx_export_objects;
 static list_t gfx_bos;
 static list_t gfx_opens;
 static list_t gfx_syncs;
+static list_t gfx_vms;
+static list_t gfx_jobs;
 static kcondvar_t gfx_sync_cv;
 static uint32_t gfx_next_clone_id = 1;
 static uint32_t gfx_next_export_id = 1;
 static uint32_t gfx_next_bo_id = 1;
 static uint32_t gfx_next_attachment_id = 1;
 static uint32_t gfx_next_sync_id = 1;
+static uint32_t gfx_next_vm_id = 1;
+static uint32_t gfx_next_vm_mapping_id = 1;
+static uint32_t gfx_next_job_id = 1;
+static uint32_t gfx_vm_count;
+static uint32_t gfx_job_count;
 static uint64_t gfx_bo_bytes;
 static uint32_t gfx_open_count;
 static vnodeops_t *gfx_export_vnodeops;
@@ -239,6 +305,8 @@ static int gfx_export_vop_poll(vnode_t *, short, int, short *,
 static void gfx_open_release_locked(gfx_open_t *);
 static void gfx_open_bo_cleanup_locked(gfx_open_t *);
 static void gfx_open_sync_cleanup_locked(gfx_open_t *);
+static void gfx_open_vm_cleanup_locked(gfx_open_t *);
+static void gfx_open_job_cleanup_locked(gfx_open_t *);
 static void gfx_bo_hold_locked(gfx_bo_t *);
 static void gfx_bo_release_locked(gfx_bo_t *);
 static void gfx_sync_hold_locked(gfx_sync_t *);
@@ -247,6 +315,28 @@ static void gfx_sync_notify_locked(gfx_sync_t *);
 static void gfx_sync_error_locked(gfx_sync_t *);
 static void gfx_sync_handle_remove_locked(gfx_sync_handle_t *);
 static gfx_sync_handle_t *gfx_sync_handle_find_locked(gfx_open_t *, uint32_t);
+static void gfx_vm_hold_locked(gfx_vm_t *);
+static void gfx_vm_release_locked(gfx_vm_t *);
+static void gfx_vm_handle_remove_locked(gfx_vm_handle_t *);
+static gfx_vm_handle_t *gfx_vm_handle_find_locked(gfx_open_t *, uint32_t);
+static void gfx_job_hold_locked(gfx_job_t *);
+static void gfx_job_release_locked(gfx_job_t *);
+static void gfx_job_terminalize_locked(gfx_job_t *, boolean_t);
+static void gfx_job_progress_locked(void);
+static void gfx_jobs_terminalize_provider_locked(gfx_provider_inst_t *);
+static void gfx_job_handle_remove_locked(gfx_job_handle_t *);
+static gfx_job_handle_t *gfx_job_handle_find_locked(gfx_open_t *, uint32_t);
+static gfx_job_handle_t *gfx_job_handle_find_token_locked(gfx_open_t *,
+    uint64_t);
+static int gfx_ioc_vm_create(dev_t, intptr_t, int);
+static int gfx_ioc_vm_bind(dev_t, intptr_t, int);
+static int gfx_ioc_vm_unbind(dev_t, intptr_t, int);
+static int gfx_ioc_vm_query(dev_t, intptr_t, int);
+static int gfx_ioc_vm_destroy(dev_t, intptr_t, int);
+static int gfx_ioc_job_submit(dev_t, intptr_t, int);
+static int gfx_ioc_job_query(dev_t, intptr_t, int);
+static int gfx_ioc_job_destroy(dev_t, intptr_t, int);
+static int gfx_ioc_accel_reset(dev_t, intptr_t, int);
 static int gfx_ioc_sync_create(dev_t, intptr_t, int);
 static int gfx_ioc_sync_signal(dev_t, intptr_t, int);
 static int gfx_ioc_sync_reset(dev_t, intptr_t, int);
@@ -298,12 +388,17 @@ _init(void)
 	    offsetof(gfx_open_t, go_link));
 	list_create(&gfx_syncs, sizeof (gfx_sync_t),
 	    offsetof(gfx_sync_t, gsy_link));
+	list_create(&gfx_vms, sizeof (gfx_vm_t), offsetof(gfx_vm_t, gvm_link));
+	list_create(&gfx_jobs, sizeof (gfx_job_t),
+	    offsetof(gfx_job_t, gjb_link));
 	cv_init(&gfx_sync_cv, NULL, CV_DEFAULT, NULL);
 
 	error = vn_make_ops("gfx_export", gfx_export_vnodeops_table,
 	    &gfx_export_vnodeops);
 	if (error != 0) {
 		cv_destroy(&gfx_sync_cv);
+		list_destroy(&gfx_jobs);
+		list_destroy(&gfx_vms);
 		list_destroy(&gfx_syncs);
 		list_destroy(&gfx_opens);
 		list_destroy(&gfx_bos);
@@ -319,6 +414,8 @@ _init(void)
 	if (error != 0) {
 		vn_freevnodeops(gfx_export_vnodeops);
 		cv_destroy(&gfx_sync_cv);
+		list_destroy(&gfx_jobs);
+		list_destroy(&gfx_vms);
 		list_destroy(&gfx_syncs);
 		list_destroy(&gfx_opens);
 		list_destroy(&gfx_bos);
@@ -342,6 +439,8 @@ _fini(void)
 	    !list_is_empty(&gfx_export_objects) ||
 	    !list_is_empty(&gfx_bos) ||
 	    !list_is_empty(&gfx_syncs) ||
+	    !list_is_empty(&gfx_vms) ||
+	    !list_is_empty(&gfx_jobs) ||
 	    !list_is_empty(&gfx_memory_domains) ||
 	    !list_is_empty(&gfx_display_providers) ||
 	    !list_is_empty(&gfx_accel_providers)) {
@@ -354,6 +453,8 @@ _fini(void)
 	if (error == 0) {
 		vn_freevnodeops(gfx_export_vnodeops);
 		cv_destroy(&gfx_sync_cv);
+		list_destroy(&gfx_jobs);
+		list_destroy(&gfx_vms);
 		list_destroy(&gfx_syncs);
 		list_destroy(&gfx_opens);
 		list_destroy(&gfx_bos);
@@ -646,6 +747,7 @@ gfx_provider_unregister_common(gfx_provider_role_t role, const void *desc)
 			if (s->gsy_provider == p)
 				gfx_sync_error_locked(s);
 		}
+		gfx_jobs_terminalize_provider_locked(p);
 		list_remove(list, p);
 		dip = gfx_dip;
 		mutex_exit(&gfx_lock);
@@ -872,6 +974,8 @@ gfx_open_release_locked(gfx_open_t *op)
 	list_destroy(&op->go_bo_handles);
 	list_destroy(&op->go_attachments);
 	list_destroy(&op->go_sync_handles);
+	list_destroy(&op->go_vm_handles);
+	list_destroy(&op->go_job_handles);
 	kmem_free(op, sizeof (*op));
 }
 
@@ -1019,6 +1123,24 @@ gfx_open_sync_cleanup_locked(gfx_open_t *op)
 
 	while ((gsh = list_head(&op->go_sync_handles)) != NULL)
 		gfx_sync_handle_remove_locked(gsh);
+}
+
+static void
+gfx_open_vm_cleanup_locked(gfx_open_t *op)
+{
+	gfx_vm_handle_t *gvh;
+
+	while ((gvh = list_head(&op->go_vm_handles)) != NULL)
+		gfx_vm_handle_remove_locked(gvh);
+}
+
+static void
+gfx_open_job_cleanup_locked(gfx_open_t *op)
+{
+	gfx_job_handle_t *gjh;
+
+	while ((gjh = list_head(&op->go_job_handles)) != NULL)
+		gfx_job_handle_remove_locked(gjh);
 }
 
 static gfx_memory_domain_entry_t *
@@ -1596,6 +1718,7 @@ gfx_sync_timer(void *arg)
 			s->gsy_signaled = B_TRUE;
 			gfx_sync_notify_locked(s);
 		}
+		gfx_job_progress_locked();
 		gfx_sync_release_locked(s);
 	}
 	mutex_exit(&gfx_lock);
@@ -1757,7 +1880,6 @@ gfx_ioc_sync_create(dev_t dev, intptr_t arg, int mode)
 	s->gsy_provider = op->go_provider;
 	s->gsy_provider->gpi_sync_count++;
 	gfx_provider_hold_locked(s->gsy_provider);
-	s->gsy_refcount = 1;
 	list_insert_tail(&gfx_syncs, s);
 
 	gsh->gsh_sync = s;
@@ -1856,6 +1978,7 @@ gfx_ioc_sync_signal(dev_t dev, intptr_t arg, int mode)
 		} else if (!s->gsy_signaled) {
 			s->gsy_signaled = B_TRUE;
 			gfx_sync_notify_locked(s);
+			gfx_job_progress_locked();
 		}
 		break;
 	case GFX_SYNC_KIND_TIMELINE:
@@ -1869,6 +1992,7 @@ gfx_ioc_sync_signal(dev_t dev, intptr_t arg, int mode)
 			if (ent.gss_point > s->gsy_pending)
 				s->gsy_pending = ent.gss_point;
 			gfx_sync_notify_locked(s);
+			gfx_job_progress_locked();
 		}
 		break;
 	default:
@@ -1965,6 +2089,7 @@ gfx_ioc_sync_error(dev_t dev, intptr_t arg, int mode)
 		error = EACCES;
 	} else {
 		gfx_sync_error_locked(s);
+		gfx_job_progress_locked();
 	}
 
 out:
@@ -2181,6 +2306,1013 @@ gfx_ioc_sync_destroy(dev_t dev, intptr_t arg, int mode)
 		return (EBADF);
 	}
 	gfx_sync_handle_remove_locked(gsh);
+	mutex_exit(&gfx_lock);
+	return (0);
+}
+
+static int
+gfx_open_accel_role_locked(gfx_open_t *op)
+{
+	if (op == NULL || op->go_closed || op->go_provider == NULL)
+		return (ENXIO);
+	if (op->go_provider->gpi_role != GFX_PROVIDER_ROLE_ACCEL)
+		return (ENOTTY);
+	return (0);
+}
+
+static void
+gfx_vm_hold_locked(gfx_vm_t *vm)
+{
+	vm->gvm_refcount++;
+}
+
+static void
+gfx_vm_free_locked(gfx_vm_t *vm)
+{
+	gfx_vm_mapping_t *m;
+	gfx_provider_inst_t *provider = vm->gvm_provider;
+
+	while ((m = list_head(&vm->gvm_mappings)) != NULL) {
+		list_remove(&vm->gvm_mappings, m);
+		if (vm->gvm_mapping_count > 0)
+			vm->gvm_mapping_count--;
+		vm->gvm_bound_bytes -= m->gvmm_length;
+		gfx_bo_release_locked(m->gvmm_bo);
+		kmem_free(m, sizeof (*m));
+	}
+	list_destroy(&vm->gvm_mappings);
+	list_remove(&gfx_vms, vm);
+	if (provider != NULL)
+		gfx_provider_release_locked(provider);
+	if (gfx_vm_count > 0)
+		gfx_vm_count--;
+	kmem_free(vm, sizeof (*vm));
+}
+
+static void
+gfx_vm_release_locked(gfx_vm_t *vm)
+{
+	ASSERT(vm->gvm_refcount > 0);
+	if (--vm->gvm_refcount == 0)
+		gfx_vm_free_locked(vm);
+}
+
+static gfx_vm_handle_t *
+gfx_vm_handle_find_locked(gfx_open_t *op, uint32_t handle)
+{
+	gfx_vm_handle_t *gvh;
+
+	for (gvh = list_head(&op->go_vm_handles); gvh != NULL;
+	    gvh = list_next(&op->go_vm_handles, gvh)) {
+		if (gvh->gvh_handle == handle)
+			return (gvh);
+	}
+	return (NULL);
+}
+
+static uint32_t
+gfx_vm_handle_alloc_locked(gfx_open_t *op)
+{
+	uint32_t handle;
+
+	for (handle = 1; handle != 0 && handle <= GFX_BO_HANDLE_MAX;
+	    handle++) {
+		if (gfx_vm_handle_find_locked(op, handle) == NULL)
+			return (handle);
+	}
+	return (0);
+}
+
+static void
+gfx_vm_handle_remove_locked(gfx_vm_handle_t *gvh)
+{
+	gfx_vm_t *vm = gvh->gvh_vm;
+
+	list_remove(&gvh->gvh_open->go_vm_handles, gvh);
+	if (vm->gvm_handle_count > 0)
+		vm->gvm_handle_count--;
+	gfx_vm_release_locked(vm);
+	kmem_free(gvh, sizeof (*gvh));
+}
+
+static uint32_t
+gfx_vm_handle_count_locked(gfx_open_t *op)
+{
+	gfx_vm_handle_t *gvh;
+	uint32_t count = 0;
+
+	for (gvh = list_head(&op->go_vm_handles); gvh != NULL;
+	    gvh = list_next(&op->go_vm_handles, gvh)) {
+		count++;
+	}
+	return (count);
+}
+
+static int
+gfx_ioc_vm_create(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_vm_create_t ent;
+	gfx_open_t *op;
+	gfx_vm_t *vm;
+	gfx_vm_handle_t *gvh;
+	uint32_t handle;
+	int error = 0;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gvc_size != sizeof (ent) ||
+	    ent.gvc_version != GFX_VM_VERSION || ent.gvc_flags != 0 ||
+	    ent.gvc_reserved0 != 0 || ent.gvc_reserved1 != 0 ||
+	    ent.gvc_va_size == 0 ||
+	    ent.gvc_va_size > GFX_VM_MAX_VA_SIZE ||
+	    (ent.gvc_va_size & (PAGESIZE - 1)) != 0)
+		return (EINVAL);
+
+	vm = kmem_zalloc(sizeof (*vm), KM_SLEEP);
+	gvh = kmem_zalloc(sizeof (*gvh), KM_SLEEP);
+	if (vm == NULL || gvh == NULL) {
+		if (vm != NULL)
+			kmem_free(vm, sizeof (*vm));
+		if (gvh != NULL)
+			kmem_free(gvh, sizeof (*gvh));
+		return (ENOMEM);
+	}
+	list_link_init(&vm->gvm_link);
+	list_link_init(&gvh->gvh_link);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_accel_role_locked(op);
+	if (error != 0)
+		goto fail;
+	if (op->go_provider->gpi_withdrawn) {
+		error = ENXIO;
+		goto fail;
+	}
+	if (gfx_vm_handle_count_locked(op) >= GFX_VM_MAX_PER_CLIENT ||
+	    gfx_vm_count >= GFX_VM_MAX_GLOBAL) {
+		error = ENOSPC;
+		goto fail;
+	}
+	handle = gfx_vm_handle_alloc_locked(op);
+	if (handle == 0) {
+		error = EMFILE;
+		goto fail;
+	}
+
+	list_create(&vm->gvm_mappings, sizeof (gfx_vm_mapping_t),
+	    offsetof(gfx_vm_mapping_t, gvmm_link));
+	vm->gvm_id = gfx_next_vm_id++;
+	if (gfx_next_vm_id == 0)
+		gfx_next_vm_id = 1;
+	vm->gvm_va_size = ent.gvc_va_size;
+	vm->gvm_provider = op->go_provider;
+	gfx_provider_hold_locked(vm->gvm_provider);
+	vm->gvm_refcount = 1;
+	list_insert_tail(&gfx_vms, vm);
+	gfx_vm_count++;
+
+	gvh->gvh_vm = vm;
+	gvh->gvh_open = op;
+	gvh->gvh_handle = handle;
+	list_insert_tail(&op->go_vm_handles, gvh);
+	vm->gvm_handle_count = 1;
+
+	ent.gvc_handle = handle;
+	ent.gvc_object_id = vm->gvm_id;
+	gfx_open_hold_locked(op);
+	mutex_exit(&gfx_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0) {
+		mutex_enter(&gfx_lock);
+		gvh = gfx_vm_handle_find_locked(op, handle);
+		if (gvh != NULL)
+			gfx_vm_handle_remove_locked(gvh);
+		gfx_open_release_locked(op);
+		mutex_exit(&gfx_lock);
+		return (EFAULT);
+	}
+	mutex_enter(&gfx_lock);
+	gfx_open_release_locked(op);
+	mutex_exit(&gfx_lock);
+	return (0);
+
+fail:
+	mutex_exit(&gfx_lock);
+	kmem_free(vm, sizeof (*vm));
+	kmem_free(gvh, sizeof (*gvh));
+	return (error);
+}
+
+static int
+gfx_ioc_vm_bind(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_vm_bind_t ent;
+	gfx_open_t *op;
+	gfx_vm_handle_t *gvh;
+	gfx_vm_t *vm;
+	gfx_bo_handle_t *gbh;
+	gfx_bo_t *bo;
+	gfx_vm_mapping_t *map;
+	gfx_vm_mapping_t *m;
+	gfx_vm_mapping_t *next;
+	int error = 0;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gvb_size != sizeof (ent) ||
+	    ent.gvb_version != GFX_VM_VERSION ||
+	    (ent.gvb_prot & ~GFX_VM_PROT_MASK) != 0 ||
+	    ent.gvb_prot == GFX_VM_PROT_NONE ||
+	    (ent.gvb_flags & ~GFX_VM_BIND_FLAGS_MASK) != 0 ||
+	    ent.gvb_reserved0 != 0 || ent.gvb_reserved1 != 0 ||
+	    ent.gvb_length == 0 ||
+	    (ent.gvb_va & (PAGESIZE - 1)) != 0 ||
+	    (ent.gvb_length & (PAGESIZE - 1)) != 0)
+		return (EINVAL);
+
+	map = kmem_zalloc(sizeof (*map), KM_SLEEP);
+	if (map == NULL)
+		return (ENOMEM);
+	list_link_init(&map->gvmm_link);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_accel_role_locked(op);
+	if (error != 0)
+		goto fail;
+	if (op->go_provider->gpi_withdrawn) {
+		error = ENXIO;
+		goto fail;
+	}
+	gvh = gfx_vm_handle_find_locked(op, ent.gvb_vm_handle);
+	if (gvh == NULL) {
+		error = EBADF;
+		goto fail;
+	}
+	gbh = gfx_bo_handle_find_locked(op, ent.gvb_bo_handle);
+	if (gbh == NULL) {
+		error = EBADF;
+		goto fail;
+	}
+	if (((ent.gvb_prot & GFX_VM_PROT_READ) != 0 &&
+	    (gbh->gbh_rights & GFX_EXPORT_RIGHT_READ) == 0) ||
+	    ((ent.gvb_prot & GFX_VM_PROT_WRITE) != 0 &&
+	    (gbh->gbh_rights & GFX_EXPORT_RIGHT_WRITE) == 0)) {
+		error = EACCES;
+		goto fail;
+	}
+	vm = gvh->gvh_vm;
+	bo = gbh->gbh_bo;
+	if (ent.gvb_va >= vm->gvm_va_size ||
+	    ent.gvb_length > vm->gvm_va_size - ent.gvb_va ||
+	    ent.gvb_length > bo->gbo_size) {
+		error = EINVAL;
+		goto fail;
+	}
+	if (vm->gvm_mapping_count >= GFX_VM_MAX_MAPPINGS) {
+		error = ENOSPC;
+		goto fail;
+	}
+
+	for (m = list_head(&vm->gvm_mappings); m != NULL; m = next) {
+		next = list_next(&vm->gvm_mappings, m);
+		if (ent.gvb_va >= m->gvmm_va + m->gvmm_length ||
+		    m->gvmm_va >= ent.gvb_va + ent.gvb_length)
+			continue;
+		if ((ent.gvb_flags & GFX_VM_BIND_REPLACE) == 0) {
+			error = EEXIST;
+			goto fail;
+		}
+		list_remove(&vm->gvm_mappings, m);
+		if (vm->gvm_mapping_count > 0)
+			vm->gvm_mapping_count--;
+		vm->gvm_bound_bytes -= m->gvmm_length;
+		gfx_bo_release_locked(m->gvmm_bo);
+		kmem_free(m, sizeof (*m));
+	}
+
+	map->gvmm_id = gfx_next_vm_mapping_id++;
+	if (gfx_next_vm_mapping_id == 0)
+		gfx_next_vm_mapping_id = 1;
+	map->gvmm_vm = vm;
+	map->gvmm_bo = bo;
+	map->gvmm_prot = ent.gvb_prot;
+	map->gvmm_va = ent.gvb_va;
+	map->gvmm_length = ent.gvb_length;
+	list_insert_tail(&vm->gvm_mappings, map);
+	vm->gvm_mapping_count++;
+	vm->gvm_bound_bytes += ent.gvb_length;
+	gfx_bo_hold_locked(bo);
+	ent.gvb_mapping_id = map->gvmm_id;
+	mutex_exit(&gfx_lock);
+	return (0);
+
+fail:
+	mutex_exit(&gfx_lock);
+	kmem_free(map, sizeof (*map));
+	return (error);
+}
+
+static int
+gfx_ioc_vm_unbind(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_vm_unbind_t ent;
+	gfx_open_t *op;
+	gfx_vm_handle_t *gvh;
+	gfx_vm_t *vm;
+	gfx_vm_mapping_t *m;
+	gfx_vm_mapping_t *next;
+	uint32_t removed = 0;
+	int error = 0;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gvu_size != sizeof (ent) ||
+	    ent.gvu_version != GFX_VM_VERSION || ent.gvu_reserved0 != 0 ||
+	    ent.gvu_length == 0 ||
+	    (ent.gvu_va & (PAGESIZE - 1)) != 0 ||
+	    (ent.gvu_length & (PAGESIZE - 1)) != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_accel_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		return (error);
+	}
+	gvh = gfx_vm_handle_find_locked(op, ent.gvu_vm_handle);
+	if (gvh == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	vm = gvh->gvh_vm;
+	if (ent.gvu_va >= vm->gvm_va_size ||
+	    ent.gvu_length > vm->gvm_va_size - ent.gvu_va) {
+		mutex_exit(&gfx_lock);
+		return (EINVAL);
+	}
+	for (m = list_head(&vm->gvm_mappings); m != NULL; m = next) {
+		next = list_next(&vm->gvm_mappings, m);
+		if (m->gvmm_va < ent.gvu_va ||
+		    m->gvmm_va + m->gvmm_length >
+		    ent.gvu_va + ent.gvu_length)
+			continue;
+		list_remove(&vm->gvm_mappings, m);
+		if (vm->gvm_mapping_count > 0)
+			vm->gvm_mapping_count--;
+		vm->gvm_bound_bytes -= m->gvmm_length;
+		gfx_bo_release_locked(m->gvmm_bo);
+		kmem_free(m, sizeof (*m));
+		removed++;
+	}
+	mutex_exit(&gfx_lock);
+	return (removed != 0 ? 0 : ENOENT);
+}
+
+static int
+gfx_ioc_vm_query(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_vm_query_t ent;
+	gfx_open_t *op;
+	gfx_vm_handle_t *gvh;
+	gfx_vm_t *vm;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gvq_size != sizeof (ent) ||
+	    ent.gvq_version != GFX_VM_VERSION || ent.gvq_reserved0 != 0 ||
+	    ent.gvq_reserved1 != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_accel_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		return (error);
+	}
+	gvh = gfx_vm_handle_find_locked(op, ent.gvq_handle);
+	if (gvh == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	vm = gvh->gvh_vm;
+	ent.gvq_object_id = vm->gvm_id;
+	ent.gvq_va_size = vm->gvm_va_size;
+	ent.gvq_mappings = vm->gvm_mapping_count;
+	ent.gvq_bound_bytes = vm->gvm_bound_bytes;
+	mutex_exit(&gfx_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+static int
+gfx_ioc_vm_destroy(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_vm_destroy_t ent;
+	gfx_open_t *op;
+	gfx_vm_handle_t *gvh;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gvd_size != sizeof (ent) ||
+	    ent.gvd_version != GFX_VM_VERSION || ent.gvd_reserved != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_accel_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		return (error);
+	}
+	gvh = gfx_vm_handle_find_locked(op, ent.gvd_handle);
+	if (gvh == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	gfx_vm_handle_remove_locked(gvh);
+	mutex_exit(&gfx_lock);
+	return (0);
+}
+
+static void
+gfx_job_hold_locked(gfx_job_t *job)
+{
+	job->gjb_refcount++;
+}
+
+static void
+gfx_job_free_locked(gfx_job_t *job)
+{
+	uint32_t i;
+	gfx_provider_inst_t *provider = job->gjb_provider;
+
+	list_remove(&gfx_jobs, job);
+	for (i = 0; i < job->gjb_dep_count; i++)
+		gfx_sync_release_locked(job->gjb_deps[i]);
+	if (job->gjb_fence != NULL)
+		gfx_sync_release_locked(job->gjb_fence);
+	if (job->gjb_bo != NULL)
+		gfx_bo_release_locked(job->gjb_bo);
+	if (job->gjb_vm != NULL)
+		gfx_vm_release_locked(job->gjb_vm);
+	if (provider != NULL)
+		gfx_provider_release_locked(provider);
+	if (gfx_job_count > 0)
+		gfx_job_count--;
+	kmem_free(job, sizeof (*job));
+}
+
+static void
+gfx_job_release_locked(gfx_job_t *job)
+{
+	ASSERT(job->gjb_refcount > 0);
+	if (--job->gjb_refcount == 0)
+		gfx_job_free_locked(job);
+}
+
+static void
+gfx_job_terminalize_locked(gfx_job_t *job, boolean_t error)
+{
+	if (job->gjb_state == GFX_JOB_STATE_COMPLETED ||
+	    job->gjb_state == GFX_JOB_STATE_ERROR)
+		return;
+	job->gjb_state = error ? GFX_JOB_STATE_ERROR :
+	    GFX_JOB_STATE_COMPLETED;
+	if (job->gjb_fence != NULL) {
+		if (error) {
+			gfx_sync_error_locked(job->gjb_fence);
+		} else if (!job->gjb_fence->gsy_error &&
+		    !job->gjb_fence->gsy_signaled) {
+			job->gjb_fence->gsy_signaled = B_TRUE;
+			gfx_sync_notify_locked(job->gjb_fence);
+		}
+	}
+	gfx_job_release_locked(job);
+}
+
+static void
+gfx_job_timer(void *arg)
+{
+	gfx_job_t *job = arg;
+
+	mutex_enter(&gfx_lock);
+	if (job->gjb_timer_pending) {
+		job->gjb_timer_pending = B_FALSE;
+		if (job->gjb_state == GFX_JOB_STATE_ACTIVE) {
+			gfx_job_terminalize_locked(job,
+			    (job->gjb_flags & GFX_JOB_FLAG_TEST_FAIL) != 0);
+		}
+		gfx_job_release_locked(job);
+	}
+	mutex_exit(&gfx_lock);
+}
+
+static void
+gfx_job_activate_locked(gfx_job_t *job)
+{
+	uint64_t us;
+	clock_t ticks;
+
+	job->gjb_state = GFX_JOB_STATE_ACTIVE;
+	if ((job->gjb_flags & GFX_JOB_FLAG_TEST_STUCK) != 0)
+		return;
+	if ((job->gjb_flags & GFX_JOB_FLAG_TEST_DELAYED) != 0) {
+		us = (job->gjb_delay_ns + 999ULL) / 1000ULL;
+		if (us == 0)
+			us = 1;
+		ticks = drv_usectohz((clock_t)us);
+		if (ticks <= 0)
+			ticks = 1;
+		job->gjb_timer_pending = B_TRUE;
+		gfx_job_hold_locked(job);
+		job->gjb_timer_id = timeout(gfx_job_timer, job, ticks);
+		return;
+	}
+	gfx_job_terminalize_locked(job,
+	    (job->gjb_flags & GFX_JOB_FLAG_TEST_FAIL) != 0);
+}
+
+static void
+gfx_job_progress_locked(void)
+{
+	gfx_job_t *job;
+	uint32_t i;
+	boolean_t progressed;
+	boolean_t all_sat;
+	boolean_t any_err;
+
+	do {
+		progressed = B_FALSE;
+		for (job = list_head(&gfx_jobs); job != NULL;
+		    job = list_next(&gfx_jobs, job)) {
+			if (job->gjb_state != GFX_JOB_STATE_PENDING)
+				continue;
+			all_sat = B_TRUE;
+			any_err = B_FALSE;
+			for (i = 0; i < job->gjb_dep_count; i++) {
+				if (job->gjb_deps[i]->gsy_error)
+					any_err = B_TRUE;
+				if (!gfx_sync_entry_satisfied_locked(
+				    job->gjb_deps[i],
+				    job->gjb_dep_points[i]))
+					all_sat = B_FALSE;
+			}
+			if (!any_err && !all_sat)
+				continue;
+			gfx_job_hold_locked(job);
+			if (any_err)
+				gfx_job_terminalize_locked(job, B_TRUE);
+			else
+				gfx_job_activate_locked(job);
+			gfx_job_release_locked(job);
+			progressed = B_TRUE;
+			break;
+		}
+	} while (progressed);
+}
+
+static void
+gfx_jobs_terminalize_provider_locked(gfx_provider_inst_t *provider)
+{
+	gfx_job_t *job;
+	boolean_t found;
+
+	do {
+		found = B_FALSE;
+		for (job = list_head(&gfx_jobs); job != NULL;
+		    job = list_next(&gfx_jobs, job)) {
+			if (job->gjb_provider != provider)
+				continue;
+			if (job->gjb_state != GFX_JOB_STATE_PENDING &&
+			    job->gjb_state != GFX_JOB_STATE_ACTIVE)
+				continue;
+			gfx_job_hold_locked(job);
+			gfx_job_terminalize_locked(job, B_TRUE);
+			gfx_job_release_locked(job);
+			found = B_TRUE;
+			break;
+		}
+	} while (found);
+}
+
+static gfx_job_handle_t *
+gfx_job_handle_find_locked(gfx_open_t *op, uint32_t handle)
+{
+	gfx_job_handle_t *gjh;
+
+	for (gjh = list_head(&op->go_job_handles); gjh != NULL;
+	    gjh = list_next(&op->go_job_handles, gjh)) {
+		if (gjh->gjh_handle == handle)
+			return (gjh);
+	}
+	return (NULL);
+}
+
+static gfx_job_handle_t *
+gfx_job_handle_find_token_locked(gfx_open_t *op, uint64_t token)
+{
+	gfx_job_handle_t *gjh;
+
+	for (gjh = list_head(&op->go_job_handles); gjh != NULL;
+	    gjh = list_next(&op->go_job_handles, gjh)) {
+		if (gjh->gjh_job->gjb_token == token)
+			return (gjh);
+	}
+	return (NULL);
+}
+
+static uint32_t
+gfx_job_handle_alloc_locked(gfx_open_t *op)
+{
+	uint32_t handle;
+
+	for (handle = 1; handle != 0 && handle <= GFX_BO_HANDLE_MAX;
+	    handle++) {
+		if (gfx_job_handle_find_locked(op, handle) == NULL)
+			return (handle);
+	}
+	return (0);
+}
+
+static uint32_t
+gfx_job_handle_count_locked(gfx_open_t *op)
+{
+	gfx_job_handle_t *gjh;
+	uint32_t count = 0;
+
+	for (gjh = list_head(&op->go_job_handles); gjh != NULL;
+	    gjh = list_next(&op->go_job_handles, gjh)) {
+		count++;
+	}
+	return (count);
+}
+
+static uint32_t
+gfx_sync_handle_for_sync_locked(gfx_open_t *op, gfx_sync_t *s)
+{
+	gfx_sync_handle_t *gsh;
+
+	for (gsh = list_head(&op->go_sync_handles); gsh != NULL;
+	    gsh = list_next(&op->go_sync_handles, gsh)) {
+		if (gsh->gsh_sync == s)
+			return (gsh->gsh_handle);
+	}
+	return (0);
+}
+
+static void
+gfx_job_handle_remove_locked(gfx_job_handle_t *gjh)
+{
+	gfx_job_t *job = gjh->gjh_job;
+
+	list_remove(&gjh->gjh_open->go_job_handles, gjh);
+	if (job->gjb_handle_count > 0)
+		job->gjb_handle_count--;
+	gfx_job_release_locked(job);
+	kmem_free(gjh, sizeof (*gjh));
+}
+
+static int
+gfx_ioc_job_submit(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_job_submit_t ent;
+	gfx_open_t *op;
+	gfx_job_t *job;
+	gfx_sync_t *fence;
+	gfx_sync_handle_t *fsh;
+	gfx_job_handle_t *gjh;
+	gfx_job_handle_t *existing;
+	gfx_vm_handle_t *gvh = NULL;
+	gfx_bo_handle_t *gbh = NULL;
+	gfx_sync_handle_t *dsh;
+	uint32_t handle;
+	uint32_t fence_handle;
+	uint32_t i;
+	int error = 0;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gjs_size != sizeof (ent) ||
+	    ent.gjs_version != GFX_JOB_VERSION ||
+	    (ent.gjs_flags & ~GFX_JOB_FLAG_TEST_MASK) != 0 ||
+	    ent.gjs_dep_count > GFX_JOB_MAX_DEPS ||
+	    ent.gjs_reserved0 != 0 || ent.gjs_reserved1 != 0 ||
+	    ent.gjs_token == 0)
+		return (EINVAL);
+	if ((ent.gjs_flags & GFX_JOB_FLAG_TEST_STUCK) != 0 &&
+	    (ent.gjs_flags & (GFX_JOB_FLAG_TEST_DELAYED |
+	    GFX_JOB_FLAG_TEST_FAIL)) != 0)
+		return (EINVAL);
+	if ((ent.gjs_flags & GFX_JOB_FLAG_TEST_DELAYED) != 0) {
+		if (ent.gjs_signal_delay_ns == 0 ||
+		    ent.gjs_signal_delay_ns > GFX_JOB_DELAY_MAX_NS)
+			return (EINVAL);
+	} else if (ent.gjs_signal_delay_ns != 0) {
+		return (EINVAL);
+	}
+
+	job = kmem_zalloc(sizeof (*job), KM_SLEEP);
+	fence = kmem_zalloc(sizeof (*fence), KM_SLEEP);
+	fsh = kmem_zalloc(sizeof (*fsh), KM_SLEEP);
+	gjh = kmem_zalloc(sizeof (*gjh), KM_SLEEP);
+	if (job == NULL || fence == NULL || fsh == NULL || gjh == NULL) {
+		if (job != NULL)
+			kmem_free(job, sizeof (*job));
+		if (fence != NULL)
+			kmem_free(fence, sizeof (*fence));
+		if (fsh != NULL)
+			kmem_free(fsh, sizeof (*fsh));
+		if (gjh != NULL)
+			kmem_free(gjh, sizeof (*gjh));
+		return (ENOMEM);
+	}
+	list_link_init(&job->gjb_link);
+	list_link_init(&fence->gsy_link);
+	list_link_init(&fsh->gsh_link);
+	list_link_init(&gjh->gjh_link);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_accel_role_locked(op);
+	if (error != 0)
+		goto fail;
+	if (op->go_provider->gpi_withdrawn) {
+		error = ENXIO;
+		goto fail;
+	}
+
+	/*
+	 * Idempotent retry: a live job handle for the same token means the
+	 * job was already accepted (for example, result copyout failed).
+	 * Return the existing acceptance instead of submitting duplicate work.
+	 */
+	existing = gfx_job_handle_find_token_locked(op, ent.gjs_token);
+	if (existing != NULL) {
+		job = existing->gjh_job;
+		ent.gjs_job_handle = existing->gjh_handle;
+		ent.gjs_job_id = job->gjb_id;
+		ent.gjs_fence_handle = gfx_sync_handle_for_sync_locked(op,
+		    job->gjb_fence);
+		ent.gjs_fence_id = job->gjb_fence->gsy_id;
+		ent.gjs_state = job->gjb_state;
+		mutex_exit(&gfx_lock);
+		kmem_free(fence, sizeof (*fence));
+		kmem_free(fsh, sizeof (*fsh));
+		kmem_free(gjh, sizeof (*gjh));
+		if (ddi_copyout(&ent, (void *)arg, sizeof (ent),
+		    mode) != 0)
+			return (EFAULT);
+		return (0);
+	}
+
+	if (gfx_job_handle_count_locked(op) >= GFX_JOB_MAX_PER_CLIENT ||
+	    gfx_job_count >= GFX_JOB_MAX_GLOBAL) {
+		error = ENOSPC;
+		goto fail;
+	}
+	if (ent.gjs_vm_handle != 0) {
+		gvh = gfx_vm_handle_find_locked(op, ent.gjs_vm_handle);
+		if (gvh == NULL) {
+			error = EBADF;
+			goto fail;
+		}
+	}
+	if (ent.gjs_bo_handle != 0) {
+		gbh = gfx_bo_handle_find_locked(op, ent.gjs_bo_handle);
+		if (gbh == NULL) {
+			error = EBADF;
+			goto fail;
+		}
+	}
+	for (i = 0; i < ent.gjs_dep_count; i++) {
+		dsh = gfx_sync_handle_find_locked(op,
+		    ent.gjs_dep_handles[i]);
+		if (dsh == NULL) {
+			error = EBADF;
+			goto fail_deps;
+		}
+		if ((dsh->gsh_rights & GFX_EXPORT_RIGHT_WAIT) == 0) {
+			error = EACCES;
+			goto fail_deps;
+		}
+		if (dsh->gsh_sync->gsy_kind != GFX_SYNC_KIND_TIMELINE &&
+		    ent.gjs_dep_points[i] != 0) {
+			error = EINVAL;
+			goto fail_deps;
+		}
+		job->gjb_deps[i] = dsh->gsh_sync;
+		job->gjb_dep_points[i] = ent.gjs_dep_points[i];
+		job->gjb_dep_count++;
+		gfx_sync_hold_locked(dsh->gsh_sync);
+	}
+
+	/*
+	 * Reserve both handle numbers before linking any object so no
+	 * allocation can fail after acceptance state exists.
+	 */
+	if (gfx_job_handle_alloc_locked(op) == 0 ||
+	    gfx_sync_handle_alloc_locked(op) == 0) {
+		error = EMFILE;
+		goto fail_deps;
+	}
+
+	/* Internal completion fence, provider-bound like any other fence. */
+	fence->gsy_id = gfx_next_sync_id++;
+	if (gfx_next_sync_id == 0)
+		gfx_next_sync_id = 1;
+	fence->gsy_kind = GFX_SYNC_KIND_FENCE;
+	fence->gsy_flags = 0;
+	fence->gsy_provider = op->go_provider;
+	fence->gsy_provider->gpi_sync_count++;
+	gfx_provider_hold_locked(fence->gsy_provider);
+	fence->gsy_refcount = 1;
+	list_insert_tail(&gfx_syncs, fence);
+
+	fence_handle = gfx_sync_handle_add_locked(op, fence,
+	    GFX_EXPORT_FENCE_RIGHTS, fsh);
+	handle = gfx_job_handle_alloc_locked(op);
+	ASSERT(fence_handle != 0 && handle != 0);
+
+	job->gjb_id = gfx_next_job_id++;
+	if (gfx_next_job_id == 0)
+		gfx_next_job_id = 1;
+	job->gjb_flags = ent.gjs_flags;
+	job->gjb_token = ent.gjs_token;
+	job->gjb_delay_ns = ent.gjs_signal_delay_ns;
+	job->gjb_fence = fence;
+	job->gjb_provider = op->go_provider;
+	gfx_provider_hold_locked(job->gjb_provider);
+	if (gvh != NULL) {
+		job->gjb_vm = gvh->gvh_vm;
+		gfx_vm_hold_locked(job->gjb_vm);
+	}
+	if (gbh != NULL) {
+		job->gjb_bo = gbh->gbh_bo;
+		gfx_bo_hold_locked(job->gjb_bo);
+	}
+	job->gjb_state = GFX_JOB_STATE_PENDING;
+	job->gjb_refcount = 1;	/* active execution reference */
+	list_insert_tail(&gfx_jobs, job);
+	gfx_job_count++;
+
+	gjh->gjh_job = job;
+	gjh->gjh_open = op;
+	gjh->gjh_handle = handle;
+	list_insert_tail(&op->go_job_handles, gjh);
+	job->gjb_handle_count = 1;
+	gfx_job_hold_locked(job);
+
+	if (job->gjb_dep_count == 0)
+		gfx_job_activate_locked(job);
+	else
+		gfx_job_progress_locked();
+
+	ent.gjs_job_handle = handle;
+	ent.gjs_job_id = job->gjb_id;
+	ent.gjs_fence_handle = fence_handle;
+	ent.gjs_fence_id = fence->gsy_id;
+	ent.gjs_state = job->gjb_state;
+	gfx_open_hold_locked(op);
+	mutex_exit(&gfx_lock);
+
+	/*
+	 * Acceptance is final once the job is linked.  A copyout failure leaves
+	 * the job and its handles in place so a retry with the same token
+	 * resolves the ambiguous acceptance without duplicate execution.
+	 */
+	error = ddi_copyout(&ent, (void *)arg, sizeof (ent), mode);
+	mutex_enter(&gfx_lock);
+	gfx_open_release_locked(op);
+	mutex_exit(&gfx_lock);
+	return (error == 0 ? 0 : EFAULT);
+
+fail_deps:
+	while (job->gjb_dep_count > 0) {
+		job->gjb_dep_count--;
+		gfx_sync_release_locked(job->gjb_deps[job->gjb_dep_count]);
+	}
+fail:
+	mutex_exit(&gfx_lock);
+	kmem_free(job, sizeof (*job));
+	kmem_free(fence, sizeof (*fence));
+	kmem_free(fsh, sizeof (*fsh));
+	kmem_free(gjh, sizeof (*gjh));
+	return (error);
+}
+
+static int
+gfx_ioc_job_query(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_job_query_t ent;
+	gfx_open_t *op;
+	gfx_job_handle_t *gjh;
+	gfx_job_t *job;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gjq_size != sizeof (ent) ||
+	    ent.gjq_version != GFX_JOB_VERSION || ent.gjq_reserved0 != 0 ||
+	    ent.gjq_reserved1 != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_accel_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		return (error);
+	}
+	gjh = gfx_job_handle_find_locked(op, ent.gjq_handle);
+	if (gjh == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	job = gjh->gjh_job;
+	ent.gjq_job_id = job->gjb_id;
+	ent.gjq_state = job->gjb_state;
+	ent.gjq_token = job->gjb_token;
+	mutex_exit(&gfx_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+static int
+gfx_ioc_job_destroy(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_job_destroy_t ent;
+	gfx_open_t *op;
+	gfx_job_handle_t *gjh;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gjd_size != sizeof (ent) ||
+	    ent.gjd_version != GFX_JOB_VERSION || ent.gjd_reserved != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_accel_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		return (error);
+	}
+	gjh = gfx_job_handle_find_locked(op, ent.gjd_handle);
+	if (gjh == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	gfx_job_handle_remove_locked(gjh);
+	mutex_exit(&gfx_lock);
+	return (0);
+}
+
+static int
+gfx_ioc_accel_reset(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_accel_reset_t ent;
+	gfx_open_t *op;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gar_size != sizeof (ent) ||
+	    ent.gar_version != GFX_RESET_VERSION ||
+	    (ent.gar_flags & ~GFX_RESET_FLAGS_MASK) != 0 ||
+	    ent.gar_reserved != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_accel_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		return (error);
+	}
+	if (op->go_provider->gpi_withdrawn) {
+		mutex_exit(&gfx_lock);
+		return (ENXIO);
+	}
+	/*
+	 * A failed reset must not report quiescence: jobs and their storage
+	 * stay active so userspace cannot mistake failure for reclamation.
+	 */
+	if ((ent.gar_flags & GFX_RESET_FLAG_TEST_FAIL) != 0) {
+		mutex_exit(&gfx_lock);
+		return (EIO);
+	}
+	gfx_jobs_terminalize_provider_locked(op->go_provider);
 	mutex_exit(&gfx_lock);
 	return (0);
 }
@@ -2762,6 +3894,8 @@ gfx_core_detach(void)
 	    !list_is_empty(&gfx_export_objects) ||
 	    !list_is_empty(&gfx_bos) ||
 	    !list_is_empty(&gfx_syncs) ||
+	    !list_is_empty(&gfx_vms) ||
+	    !list_is_empty(&gfx_jobs) ||
 	    !list_is_empty(&gfx_memory_domains) ||
 	    !list_is_empty(&gfx_display_providers) ||
 	    !list_is_empty(&gfx_accel_providers)) {
@@ -2815,6 +3949,10 @@ gfx_core_open(dev_t *devp, int flag, int otyp, cred_t *credp)
 	    offsetof(gfx_bo_attachment_t, gba_link));
 	list_create(&op->go_sync_handles, sizeof (gfx_sync_handle_t),
 	    offsetof(gfx_sync_handle_t, gsh_link));
+	list_create(&op->go_vm_handles, sizeof (gfx_vm_handle_t),
+	    offsetof(gfx_vm_handle_t, gvh_link));
+	list_create(&op->go_job_handles, sizeof (gfx_job_handle_t),
+	    offsetof(gfx_job_handle_t, gjh_link));
 	op->go_refcount = 1;
 	op->go_closed = B_FALSE;
 
@@ -2847,6 +3985,8 @@ fail:
 	list_destroy(&op->go_bo_handles);
 	list_destroy(&op->go_attachments);
 	list_destroy(&op->go_sync_handles);
+	list_destroy(&op->go_vm_handles);
+	list_destroy(&op->go_job_handles);
 	kmem_free(op, sizeof (*op));
 	return (error);
 }
@@ -2863,6 +4003,8 @@ gfx_core_close(dev_t dev, int flag, int otyp, cred_t *credp)
 
 		list_remove(&gfx_opens, op);
 		op->go_closed = B_TRUE;
+		gfx_open_job_cleanup_locked(op);
+		gfx_open_vm_cleanup_locked(op);
 		gfx_open_sync_cleanup_locked(op);
 		gfx_open_bo_cleanup_locked(op);
 		if (p != NULL) {
@@ -3043,6 +4185,24 @@ gfx_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gfx_ioc_sync_wait(dev, arg, mode));
 	if (cmd == GFX_IOC_SYNC_DESTROY)
 		return (gfx_ioc_sync_destroy(dev, arg, mode));
+	if (cmd == GFX_IOC_VM_CREATE)
+		return (gfx_ioc_vm_create(dev, arg, mode));
+	if (cmd == GFX_IOC_VM_BIND)
+		return (gfx_ioc_vm_bind(dev, arg, mode));
+	if (cmd == GFX_IOC_VM_UNBIND)
+		return (gfx_ioc_vm_unbind(dev, arg, mode));
+	if (cmd == GFX_IOC_VM_QUERY)
+		return (gfx_ioc_vm_query(dev, arg, mode));
+	if (cmd == GFX_IOC_VM_DESTROY)
+		return (gfx_ioc_vm_destroy(dev, arg, mode));
+	if (cmd == GFX_IOC_JOB_SUBMIT)
+		return (gfx_ioc_job_submit(dev, arg, mode));
+	if (cmd == GFX_IOC_JOB_QUERY)
+		return (gfx_ioc_job_query(dev, arg, mode));
+	if (cmd == GFX_IOC_JOB_DESTROY)
+		return (gfx_ioc_job_destroy(dev, arg, mode));
+	if (cmd == GFX_IOC_ACCEL_RESET)
+		return (gfx_ioc_accel_reset(dev, arg, mode));
 	if (cmd != GFX_IOC_QUERY && cmd != GFX_IOC_DISPLAY_QUERY &&
 	    cmd != GFX_IOC_ACCEL_QUERY)
 		return (ENOTTY);

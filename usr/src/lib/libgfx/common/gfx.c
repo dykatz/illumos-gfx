@@ -12,6 +12,7 @@
 #include <sys/gfx/gfx_export.h>
 #include <sys/gfx/gfx_bo.h>
 #include <sys/gfx/gfx_sync.h>
+#include <sys/gfx/gfx_accel.h>
 #include <sys/ioctl.h>
 #include <errno.h>
 #include <string.h>
@@ -452,4 +453,148 @@ gfx_sync_import(int fd, uint32_t rights, int in_fd, uint32_t *object_id,
 	*out_rights = ent.gii_rights;
 	*out_handle = ent.gii_handle;
 	return (0);
+}
+
+int
+gfx_vm_create(int fd, uint64_t va_size, gfx_ioc_vm_create_t *out)
+{
+	gfx_ioc_vm_create_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gvc_size = sizeof (ent);
+	ent.gvc_version = GFX_VM_VERSION;
+	ent.gvc_va_size = va_size;
+	if (ioctl(fd, GFX_IOC_VM_CREATE, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_vm_bind(int fd, uint32_t vm_handle, uint32_t bo_handle, uint64_t va,
+    uint64_t length, uint32_t prot, uint32_t flags, uint32_t *mapping_id)
+{
+	gfx_ioc_vm_bind_t ent;
+
+	if (mapping_id == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gvb_size = sizeof (ent);
+	ent.gvb_version = GFX_VM_VERSION;
+	ent.gvb_vm_handle = vm_handle;
+	ent.gvb_bo_handle = bo_handle;
+	ent.gvb_prot = prot;
+	ent.gvb_flags = flags;
+	ent.gvb_va = va;
+	ent.gvb_length = length;
+	if (ioctl(fd, GFX_IOC_VM_BIND, &ent) != 0)
+		return (-1);
+	*mapping_id = ent.gvb_mapping_id;
+	return (0);
+}
+
+int
+gfx_vm_unbind(int fd, uint32_t vm_handle, uint64_t va, uint64_t length)
+{
+	gfx_ioc_vm_unbind_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gvu_size = sizeof (ent);
+	ent.gvu_version = GFX_VM_VERSION;
+	ent.gvu_vm_handle = vm_handle;
+	ent.gvu_va = va;
+	ent.gvu_length = length;
+	return (ioctl(fd, GFX_IOC_VM_UNBIND, &ent));
+}
+
+int
+gfx_vm_query(int fd, uint32_t handle, gfx_ioc_vm_query_t *out)
+{
+	gfx_ioc_vm_query_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gvq_size = sizeof (ent);
+	ent.gvq_version = GFX_VM_VERSION;
+	ent.gvq_handle = handle;
+	if (ioctl(fd, GFX_IOC_VM_QUERY, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_vm_destroy(int fd, uint32_t handle)
+{
+	gfx_ioc_vm_destroy_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gvd_size = sizeof (ent);
+	ent.gvd_version = GFX_VM_VERSION;
+	ent.gvd_handle = handle;
+	return (ioctl(fd, GFX_IOC_VM_DESTROY, &ent));
+}
+
+int
+gfx_job_submit(int fd, gfx_ioc_job_submit_t *ent)
+{
+	if (ent == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	ent->gjs_size = sizeof (*ent);
+	ent->gjs_version = GFX_JOB_VERSION;
+	return (ioctl(fd, GFX_IOC_JOB_SUBMIT, ent));
+}
+
+int
+gfx_job_query(int fd, uint32_t handle, gfx_ioc_job_query_t *out)
+{
+	gfx_ioc_job_query_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gjq_size = sizeof (ent);
+	ent.gjq_version = GFX_JOB_VERSION;
+	ent.gjq_handle = handle;
+	if (ioctl(fd, GFX_IOC_JOB_QUERY, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_job_destroy(int fd, uint32_t handle)
+{
+	gfx_ioc_job_destroy_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gjd_size = sizeof (ent);
+	ent.gjd_version = GFX_JOB_VERSION;
+	ent.gjd_handle = handle;
+	return (ioctl(fd, GFX_IOC_JOB_DESTROY, &ent));
+}
+
+int
+gfx_accel_reset(int fd, uint32_t flags)
+{
+	gfx_ioc_accel_reset_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gar_size = sizeof (ent);
+	ent.gar_version = GFX_RESET_VERSION;
+	ent.gar_flags = flags;
+	return (ioctl(fd, GFX_IOC_ACCEL_RESET, &ent));
 }

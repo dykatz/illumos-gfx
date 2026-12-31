@@ -99,6 +99,36 @@ those references independently.
   completion that can no longer arrive. Quarantined objects keep supporting
   query, wait and destroy under the same reference rules as BOs.
 
+## Accelerator VMs, jobs and reset (Gate D)
+
+VMs and jobs live in core registries under `gfx_lock`, with per-open handle
+tables and canonical object IDs like BOs and sync objects.
+
+- A VM holds one reference to its provider and one BO reference per binding.
+  VM handles hold VM references; destroying a handle drops only that handle's
+  reference, so a job that references the VM keeps it and its bindings alive.
+  Replacing or unbinding a mapping drops the mapping's BO reference; this is
+  the point where backing storage may be reclaimed if no other reference
+  (handle, export, job, mapping) remains. The VA range itself is reusable as
+  soon as the unbind completes.
+- A job has an active execution reference plus one reference per job handle.
+  Terminalization drops the active reference; handle destruction drops the
+  handle reference; the job is freed when both are gone. A delayed test job
+  holds an extra reference while its `timeout(9F)` is pending, and the timer
+  callback drops it, so callbacks never race job destruction.
+- A job holds explicit references to its VM, explicit BO and dependency sync
+  objects. Those references are the snapshot that guarantees late completion,
+  handle close or VA reuse cannot free backing memory while the job is active.
+- Job progress is driven under `gfx_lock` whenever a dependency sync object
+  changes state (signal, timer completion, error, withdrawal). Iteration holds
+  a temporary job reference and restarts after any terminalization so freeing a
+  job can never invalidate the scan.
+- Reset and provider withdrawal terminalize matching pending/active jobs under
+  the same lock. The failed-reset test flag returns before changing any state.
+  Withdrawal errors provider-bound sync objects first and then terminalizes
+  provider-bound jobs; no provider callbacks are invoked while holding core
+  locks.
+
 ## Memory domains
 
 Domains are registry entries with owner, name, capability set, import mask,

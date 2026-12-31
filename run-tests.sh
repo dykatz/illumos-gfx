@@ -28,14 +28,38 @@ ROOT="$REPO/proto/root_$MACH"
 TESTDIR="$REPO/usr/src/test/os-tests/tests/gfx"
 ENVFILE="$REPO/myenv.sh"
 TMPENV=
+SYSEVENTD_PID=
+SYSEVENTD_PRIV=
 
 cleanup()
 {
 	if [ -n "$TMPENV" ]; then
 		rm -f "$TMPENV"
 	fi
+	if [ -n "$SYSEVENTD_PID" ]; then
+		$SYSEVENTD_PRIV /usr/bin/prun "$SYSEVENTD_PID" 2>/dev/null || true
+		SYSEVENTD_PID=
+	fi
 }
 trap cleanup EXIT INT TERM
+
+#
+# syseventd spawns devfsadm on driver-unload events, which auto-loads the
+# driver back for the existing devinfo nodes and races module swapping and
+# provider-withdrawal tests.  Pause it for the duration of the run.
+#
+pause_syseventd()
+{
+	SYSEVENTD_PID=$(ps -eo pid,comm | awk '$2 == "syseventd" {print $1; exit}')
+	if [ -z "$SYSEVENTD_PID" ]; then
+		return 0
+	fi
+	if $SYSEVENTD_PRIV /usr/bin/pstop "$SYSEVENTD_PID" 2>/dev/null; then
+		return 0
+	fi
+	SYSEVENTD_PID=
+	return 0
+}
 
 load_modules()
 {
@@ -57,6 +81,9 @@ load_modules()
 	MODDIR="$ROOT/kernel/drv/$MACH64"
 	MISCDIR="$ROOT/kernel/misc/$MACH64"
 	CONFDIR="$ROOT/kernel/drv"
+
+	SYSEVENTD_PRIV="$PRIV"
+	pause_syseventd
 
 	unload_module()
 	{
@@ -179,3 +206,5 @@ fi
 "$TESTDIR/gate_c_baseline" "$@"
 "$TESTDIR/gate_d_sync" "$@"
 "$TESTDIR/gate_d_withdraw" "$@"
+"$TESTDIR/gate_d_vm" "$@"
+"$TESTDIR/gate_d_job" "$@"

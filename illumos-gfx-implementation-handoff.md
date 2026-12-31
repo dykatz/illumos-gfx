@@ -297,14 +297,18 @@ Deliver memory domains, BOs, bounded accounting, canonical identity, CPU mapping
 Pass create/map/share/import/destroy tests; exporter exit; mapping inheritance/partial unmap; FD exhaustion; copyout failure; alias handling; incompatible attachments; cross-role export/import in both directions; provider withdrawal while attached, synthetically scanned out or synthetically referenced by a job; zeroing and allocation-limit tests. Reference and charge counts return to baseline after final release. Real scanout/job withdrawal coverage remains Gate D/E work.
 ### Gate D — Synchronization, jobs and VM transactions
 
-Prototype implementation status: the synchronization core is implemented and
-runtime-tested on illumos. `gate_d_sync` covers fences, binary/timeline sync
-objects, delayed/out-of-order completion, wait-any/all, timeout, interruption,
-error propagation, poll integration and both cross-role wait flows;
-`gate_d_withdraw` covers provider-death fence terminalization and quarantine.
-The controlled delayed test completion source stands in for provider
-completion and is not execution evidence. Jobs, accelerator VM bind/unbind
-transactions and scheduler helpers remain Gate D work.
+Prototype implementation status: Gate D is implemented and runtime-tested on
+illumos. `gate_d_sync` covers fences, binary/timeline sync objects,
+delayed/out-of-order completion, wait-any/all, timeout, interruption, error
+propagation, poll integration and both cross-role wait flows;
+`gate_d_withdraw` covers provider-death fence/job terminalization and VM/BO
+quarantine; `gate_d_vm` covers VM bind/replace/unbind, validation, aliasing,
+VA reuse, limits, lifetime and contention; `gate_d_job` covers submission
+acceptance and idempotent retry, completion fences, dependency waits, storage
+retention across timeout/failed reset, role-scoped reset and admission limits.
+Controlled delayed/stuck test execution and reset flags stand in for provider
+execution and are not hardware evidence. Optional scheduler helpers and
+provider-callback completion remain future work.
 
 Deliver core-owned completion fences, required binary/timeline operations, native event-loop integration, cross-role fence import/wait, optional accelerator scheduler helpers and accelerator VM bind/unbind transactions. Display providers must not require GPUVM or scheduler support. A controlled test signal source may precede real submission.
 
@@ -400,17 +404,18 @@ Implemented and runtime-tested on illumos:
 - Gates A–C: role-specific nodes/registries, exported FD prototypes, BOs,
   mappings, sharing, attachments, withdrawal/quarantine, constraints, fault
   injection, accounting baselines and synthetic scanout/job references.
-- Gate D synchronization core: core-owned completion fences, binary sync
-  objects and timelines; wait-any/all, timeout, interruption and error
-  propagation; pollable exported fence descriptors; cross-role export/import;
-  provider-death fence terminalization; controlled test completion source
-  (`gate_d_sync`, `gate_d_withdraw`).
+- Gate D synchronization, jobs and VM transactions: core-owned completion
+  fences, binary sync objects and timelines; wait-any/all, timeout,
+  interruption and error propagation; pollable exported fence descriptors;
+  cross-role export/import; provider-death terminalization; accelerator VM
+  bind/replace/unbind; job submission with dependency waits, storage pinning,
+  idempotent token acceptance and role-scoped reset
+  (`gate_d_sync`, `gate_d_withdraw`, `gate_d_vm`, `gate_d_job`).
 - `libgfx`, `gfxinfo`, build integration and runtime test harness.
 
-Next implementation work: Gate D jobs, accelerator VM bind/unbind transactions
-and optional scheduler helpers, followed by Gate E display ownership and
-first-class scanout. Physical/virtual hardware work remains behind Gate F and
-`docs/gfx/targets.md`.
+Next implementation work: optional scheduler helpers and provider-callback
+completion, then Gate E display ownership and first-class scanout.
+Physical/virtual hardware work remains behind Gate F and `docs/gfx/targets.md`.
 
 Before merging any feature, include its contract, negative tests, ownership
 transitions and teardown behavior.
