@@ -35,8 +35,8 @@ core jobs; failed reset marks the role wedged and rejects new work until a
 successful reset. Read-only VBT discovery now maps the ACPI OpRegion
 physical page (honoring the ASLS offset), parses VBT/BDB headers and logs
 the child-device topology without programming display registers. Full GPUVM
-isolation/security, full fault-containment matrices and display programming
-are not implemented.
+isolation/security, full fault-containment matrices and full display
+modesetting/console recovery are not implemented.
 Restricted display-provider registration is implemented and
 hardware-validated: with `bringup_display=1`, VBT child entries are turned
 into connector/head/plane descriptors (up to the UAPI limit of four
@@ -209,8 +209,9 @@ provider/register programming and console recovery.
    work with no accelerator role registered. Progress: VBT/connector/EDID and
    read-only DDI path probing are hardware-validated; restricted HDMIB/DDI
    B/transcoder A scanout commit programming using captured firmware timing
-   is implemented and awaits hardware validation. PLL/link modesetting and
-   console recovery remain.
+   and the firmware surface GGTT range was hardware-validated
+   (`gate_f_igfx_scanout: ok mode=1920x1080`). PLL/link modesetting, visual
+   verification and console recovery remain.
 6. **Combined-role conformance:** run the common suite plus `I01`/`I02` and
    record per-role PASS/FAIL/BLOCKED/UNSUPPORTED evidence with commit, target,
    firmware state, commands and logs.

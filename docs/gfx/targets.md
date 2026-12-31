@@ -94,7 +94,7 @@ hardware-validated (`gate_f_igfx_scanout: ok mode=1920x1080`; commit,
 replacement/disable/reset release fences and owner scanout state passed).
 This is restricted scanout programming evidence without visual output
 verification; PLL/link modesetting and console recovery remain unimplemented. The console is on the legacy VGA text path via `vgatext`; console
-recovery must be recorded before any hardware modesetting test. The
+recovery must be recorded before claiming display/console acceptance. The
 accelerator role is independent of display output selection.
 
 ### Documentation sources and provenance
