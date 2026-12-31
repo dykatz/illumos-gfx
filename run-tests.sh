@@ -52,6 +52,7 @@ load_modules()
 	fi
 
 	MODDIR="$ROOT/kernel/drv/$MACH64"
+	MISCDIR="$ROOT/kernel/misc/$MACH64"
 	CONFDIR="$ROOT/kernel/drv"
 
 	unload_module()
@@ -68,11 +69,15 @@ load_modules()
 
 	unload_module vgfx || return 1
 	unload_module gfx || return 1
+	unload_module gfxcore || return 1
 
 	$PRIV cp -f "$MODDIR/gfx" "/kernel/drv/$MACH64/gfx"
 	$PRIV cp -f "$MODDIR/vgfx" "/kernel/drv/$MACH64/vgfx"
+	$PRIV cp -f "$MISCDIR/gfxcore" "/kernel/misc/$MACH64/gfxcore"
 	$PRIV cp -f "$CONFDIR/gfx.conf" /kernel/drv/gfx.conf
 	$PRIV cp -f "$CONFDIR/vgfx.conf" /kernel/drv/vgfx.conf
+
+	$PRIV /usr/sbin/modload "/kernel/misc/$MACH64/gfxcore"
 
 	if grep -q '^gfx[[:space:]]' /etc/name_to_major; then
 		$PRIV /usr/sbin/modload "/kernel/drv/$MACH64/gfx"
@@ -87,6 +92,30 @@ load_modules()
 	fi
 
 	$PRIV /usr/sbin/devfsadm -i gfx
+
+	#
+	# devfsadm does not yet have a link rule for the experimental gfx
+	# minor nodes. Create the links and make the prototype nodes
+	# accessible to the invoking user.
+	#
+	if [ -e /devices/pseudo/gfx@0:display0 ] &&
+	    [ ! -e /dev/gfx/display0 ]; then
+		$PRIV mkdir -p /dev/gfx
+		$PRIV ln -sf ../../devices/pseudo/gfx@0:display0 \
+		    /dev/gfx/display0
+	fi
+	if [ -e /devices/pseudo/gfx@0:render0 ] &&
+	    [ ! -e /dev/gfx/render0 ]; then
+		$PRIV mkdir -p /dev/gfx
+		$PRIV ln -sf ../../devices/pseudo/gfx@0:render0 \
+		    /dev/gfx/render0
+	fi
+	if [ -e /devices/pseudo/gfx@0:display0 ]; then
+		$PRIV chmod 0666 /devices/pseudo/gfx@0:display0
+	fi
+	if [ -e /devices/pseudo/gfx@0:render0 ]; then
+		$PRIV chmod 0666 /devices/pseudo/gfx@0:render0
+	fi
 }
 
 if [ ! -x /usr/gcc/7/bin/gcc ]; then

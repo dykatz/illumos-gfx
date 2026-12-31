@@ -118,6 +118,8 @@ Define distinct BO, fence, timeline and lease FD types. Imports must validate ob
 
 FD creation must provide atomic close-on-exec. Define reservation, installation, publication and rollback, including allocation failure and `copyout` failure. Decide supported transport for cross-process FD passing and test it. Exported objects must hold the provider role and memory-domain/module resources needed for safe eventual destruction. If the owning provider withdraws, storage remains pinned or quarantined until all attachments, mappings, jobs and scanout references drop.
 
+Use the native vnode/file lifetime contract for exported FDs. `vop_close` handles per-close state only and must not destroy the exported object; final FD teardown drops the object's FD reference from `vop_inactive` when the vnode reference count reaches zero. Descriptor installation follows the standard `falloc`/`setf`/`unfalloc` contract. Keep the object's core reference count separate from the FD/vnode reference so mappings, attachments, scanout, jobs and leases can outlive the descriptor without inventing a parallel close-count lifetime model.
+
 ### 5.2 Object and mapping lifetimes
 
 Separate handle removal, open-file lifetime, provider-role lifetime, physical driver-context lifetime, memory-domain lifetime, BO storage lifetime, CPU mapping lifetime, per-provider DMA/IOMMU attachment lifetime, VM binding lifetime and active scanout/job references. Destruction of a handle drops a reference; it does not cancel unrelated references.
@@ -126,7 +128,7 @@ A display scanout attachment, accelerator job, VM binding or CPU mapping retains
 
 Specify inherited mappings, partial unmaps, protection changes where supported and mapping-token authorization. Implement mapping duplication callbacks as required [R3]. A guessed or stale mapping token must not expose another client's storage. Publish rules for token and handle reuse, including wraparound.
 
-Model references explicitly and prevent import/re-export cycles from retaining objects forever. Maintain one canonical storage identity across aliases so reservation locking and accounting cannot be bypassed by reimport.
+Model references explicitly and prevent import/re-export cycles from retaining objects forever. Maintain one canonical storage identity across aliases so reservation locking and accounting cannot be bypassed by reimport. The exported FD/vnode reference is one explicit object reference; `vop_inactive` drops that reference when the last descriptor reference is gone, while other core references continue to keep the object alive independently.
 
 ### 5.3 BO storage, residency and CPU access
 

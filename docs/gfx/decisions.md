@@ -6,6 +6,10 @@ Status: experimental, Gate A/B work in progress.
 
 - The common core and providers use native illumos DDI/DKI interfaces. Linux
   DRM is a semantic reference only.
+- The shared core is the `gfxcore` misc module. It exports the provider and
+  memory-domain registration interfaces plus the driver-interface entry points
+  through a linker mapfile. The `gfx` driver module owns the `/dev/gfx` device
+  nodes and calls into `gfxcore`.
 - Display control and command submission are first-class, independently
   registered provider roles. `gfx` owns the display-controller and accelerator
   provider registries, role-specific node dispatch, memory-domain registry and
@@ -56,6 +60,13 @@ Status: experimental, Gate A/B work in progress.
 - An exported FD is a private gfx core file description representing a
   core-owned object plus a set of rights. It is not a raw object ID, not a
   separate `devfs` node per object, and not an LDI connection.
+- Exported FDs follow the native vnode/file lifetime contract. `vop_close`
+  handles per-close state only and does not destroy the exported object. Final
+  FD teardown drops the FD's object reference from `vop_inactive` when the
+  vnode reference count reaches zero. Descriptor installation follows the
+  standard `falloc`/`setf`/`unfalloc` contract. Core object references for
+  mappings, attachments, scanout, jobs and leases remain separate from the
+  FD/vnode reference.
 - BO identity is canonical: repeated export/import references the same core BO
   identity and accounting charge, not a new alias or copy.
 - `dup(2)`, `fork(2)` and descriptor passing share the same underlying object
