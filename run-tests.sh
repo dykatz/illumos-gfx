@@ -473,6 +473,7 @@ igfx_setup()
 			return 1
 		}
 	fi
+	$PRIV chmod 0666 "$IGFX_RENDER_NODE"
 	print "igfx render node: $IGFX_RENDER_NODE"
 }
 
