@@ -245,6 +245,7 @@ main(int argc, char *argv[])
 	gfx_ioc_sync_query_t sq;
 	gfx_ioc_bo_create_t bo_disp, bo_accel, bo_core_d, bo_core_r;
 	gfx_ioc_bo_create_t bo_survive, bo_power;
+	gfx_ioc_bo_create_t bo_def_disp, bo_def_accel;
 	gfx_ioc_bo_query_t bq;
 	gfx_ioc_vm_create_t vmc;
 	gfx_ioc_job_submit_t js;
@@ -266,6 +267,8 @@ main(int argc, char *argv[])
 
 	(void) memset(&js, 0, sizeof (js));
 	(void) memset(&vmc, 0, sizeof (vmc));
+	(void) memset(&bo_def_disp, 0, sizeof (bo_def_disp));
+	(void) memset(&bo_def_accel, 0, sizeof (bo_def_accel));
 	page_size = sysconf(_SC_PAGESIZE);
 	if (page_size <= 0)
 		return (EXIT_FAILURE);
@@ -312,6 +315,25 @@ main(int argc, char *argv[])
 	if (expect_ok(gfx_display_owner_acquire(d1, 0, &owner),
 	    "split display acquire") != 0)
 		goto out;
+
+	/* Provider-specific default domains on split nodes. */
+	if (expect_ok(gfx_bo_create(d1, (uint64_t)page_size, NULL,
+	    GFX_EXPORT_BO_RIGHTS, &bo_def_disp), "default display BO") != 0 ||
+	    expect_ok(gfx_bo_query(d1, bo_def_disp.gbc_handle, &bq),
+	    "default display query") != 0 ||
+	    strcmp(bq.gbq_domain, "vgfxd-display0") != 0 ||
+	    expect_ok(gfx_bo_create(r1, (uint64_t)page_size, NULL,
+	    GFX_EXPORT_BO_RIGHTS, &bo_def_accel), "default accel BO") != 0 ||
+	    expect_ok(gfx_bo_query(r1, bo_def_accel.gbc_handle, &bq),
+	    "default accel query") != 0 ||
+	    strcmp(bq.gbq_domain, "vgfxa-accel0") != 0) {
+		(void) fprintf(stderr, "split default domain mismatch\n");
+		goto out;
+	}
+	(void) gfx_bo_destroy(d1, bo_def_disp.gbc_handle);
+	bo_def_disp.gbc_handle = 0;
+	(void) gfx_bo_destroy(r1, bo_def_accel.gbc_handle);
+	bo_def_accel.gbc_handle = 0;
 
 	/* Memory domain ownership and mismatch rejection. */
 	if (expect_ok(gfx_bo_create(d1, (uint64_t)page_size * 4,
@@ -707,6 +729,10 @@ main(int argc, char *argv[])
 	rc = EXIT_SUCCESS;
 
 out:
+	if (bo_def_accel.gbc_handle != 0 && r1 >= 0)
+		(void) gfx_bo_destroy(r1, bo_def_accel.gbc_handle);
+	if (bo_def_disp.gbc_handle != 0 && d1 >= 0)
+		(void) gfx_bo_destroy(d1, bo_def_disp.gbc_handle);
 	if (d0 >= 0)
 		(void) close(d0);
 	if (r0 >= 0)

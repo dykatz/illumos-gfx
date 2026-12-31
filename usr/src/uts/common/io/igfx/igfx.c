@@ -1497,6 +1497,7 @@ igfx_init_provider(igfx_state_t *st, int instance)
 	st->is_memory_domain.gmd_capabilities = GFX_MEMORY_CAP_SYSTEM |
 	    GFX_MEMORY_CAP_CPU_MAPPABLE | GFX_MEMORY_CAP_COHERENT;
 	st->is_memory_domain.gmd_name = st->is_mem_name;
+	st->is_memory_domain.gmd_provider = st->is_name;
 	st->is_memory_domain.gmd_import_capabilities =
 	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_DISPLAY_LOCAL |
 	    GFX_MEMORY_CAP_DEVICE_LOCAL;

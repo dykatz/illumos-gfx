@@ -328,6 +328,8 @@ main(int argc, char *argv[])
 	gfx_ioc_bo_create_t local;
 	gfx_ioc_bo_create_t accel;
 	gfx_ioc_bo_create_t limit;
+	gfx_ioc_bo_create_t def_disp;
+	gfx_ioc_bo_create_t def_accel;
 	gfx_ioc_bo_query_t query;
 	unsigned char *map = MAP_FAILED;
 	unsigned char *import_map = MAP_FAILED;
@@ -356,6 +358,8 @@ main(int argc, char *argv[])
 	(void) memset(&local, 0, sizeof (local));
 	(void) memset(&accel, 0, sizeof (accel));
 	(void) memset(&limit, 0, sizeof (limit));
+	(void) memset(&def_disp, 0, sizeof (def_disp));
+	(void) memset(&def_accel, 0, sizeof (def_accel));
 	page_size = sysconf(_SC_PAGESIZE);
 	if (page_size <= 0)
 		return (EXIT_FAILURE);
@@ -381,6 +385,21 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "BO query failed\n");
 		goto out;
 	}
+	if (gfx_bo_create(display, (uint64_t)page_size, NULL,
+	    GFX_EXPORT_BO_RIGHTS, &def_disp) != 0 ||
+	    gfx_bo_query(display, def_disp.gbc_handle, &query) != 0 ||
+	    strcmp(query.gbq_domain, "vgfx-display0") != 0 ||
+	    gfx_bo_create(render, (uint64_t)page_size, NULL,
+	    GFX_EXPORT_BO_RIGHTS, &def_accel) != 0 ||
+	    gfx_bo_query(render, def_accel.gbc_handle, &query) != 0 ||
+	    strcmp(query.gbq_domain, "vgfx-accel0") != 0) {
+		(void) fprintf(stderr, "default memory domain mismatch\n");
+		goto out;
+	}
+	(void) gfx_bo_destroy(display, def_disp.gbc_handle);
+	def_disp.gbc_handle = 0;
+	(void) gfx_bo_destroy(render, def_accel.gbc_handle);
+	def_accel.gbc_handle = 0;
 
 	map = map_bo(display, bo.gbc_mmap_offset, (size_t)page_size * 2);
 	if (map == MAP_FAILED)
@@ -577,6 +596,10 @@ out:
 		(void) gfx_bo_destroy(display, local.gbc_handle);
 	if (bo.gbc_handle != 0)
 		(void) gfx_bo_destroy(display, bo.gbc_handle);
+	if (def_accel.gbc_handle != 0)
+		(void) gfx_bo_destroy(render, def_accel.gbc_handle);
+	if (def_disp.gbc_handle != 0)
+		(void) gfx_bo_destroy(display, def_disp.gbc_handle);
 	if (import_map != MAP_FAILED)
 		(void) munmap(import_map, (size_t)page_size);
 	if (map != MAP_FAILED)

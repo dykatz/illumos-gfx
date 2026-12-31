@@ -169,6 +169,7 @@ typedef struct gfx_memory_domain_entry {
 	list_node_t gmde_link;
 	const gfx_memory_domain_t *gmde_desc;
 	char gmde_name[GFX_MEMORY_DOMAIN_NAME_MAX];
+	char gmde_provider[GFX_PROVIDER_NAME_MAX];
 	uint32_t gmde_owner;
 	uint32_t gmde_capabilities;
 	uint32_t gmde_import_capabilities;
@@ -1363,6 +1364,11 @@ gfx_memory_domain_validate(const gfx_memory_domain_t *domain)
 	    strnlen(domain->gmd_name, GFX_MEMORY_DOMAIN_NAME_MAX) >=
 	    GFX_MEMORY_DOMAIN_NAME_MAX)
 		return (EINVAL);
+	if (domain->gmd_provider != NULL &&
+	    (domain->gmd_provider[0] == '\0' ||
+	    strnlen(domain->gmd_provider, GFX_PROVIDER_NAME_MAX) >=
+	    GFX_PROVIDER_NAME_MAX))
+		return (EINVAL);
 	if (domain->gmd_owner != GFX_MEMORY_OWNER_CORE &&
 	    domain->gmd_owner != GFX_MEMORY_OWNER_DISPLAY &&
 	    domain->gmd_owner != GFX_MEMORY_OWNER_ACCEL)
@@ -1454,6 +1460,10 @@ gfx_memory_domain_register(const gfx_memory_domain_t *domain)
 	mde->gmde_withdrawn = B_FALSE;
 	(void) strlcpy(mde->gmde_name, domain->gmd_name,
 	    sizeof (mde->gmde_name));
+	if (domain->gmd_provider != NULL) {
+		(void) strlcpy(mde->gmde_provider, domain->gmd_provider,
+		    sizeof (mde->gmde_provider));
+	}
 	list_insert_tail(&gfx_memory_domains, mde);
 	mutex_exit(&gfx_lock);
 	return (0);
@@ -1713,19 +1723,27 @@ gfx_open_queue_cleanup_locked(gfx_open_t *op)
 }
 
 static gfx_memory_domain_entry_t *
-gfx_default_memory_domain_locked(gfx_provider_role_t role)
+gfx_default_memory_domain_locked(gfx_provider_inst_t *provider)
 {
 	gfx_memory_domain_entry_t *mde;
 	gfx_memory_domain_entry_t *core = NULL;
-	uint32_t owner = gfx_role_memory_owner(role);
+	gfx_memory_domain_entry_t *generic = NULL;
+	uint32_t owner = gfx_role_memory_owner(provider->gpi_role);
 
 	for (mde = list_head(&gfx_memory_domains); mde != NULL;
 	    mde = list_next(&gfx_memory_domains, mde)) {
-		if (mde->gmde_owner == owner)
+		if (mde->gmde_owner == owner &&
+		    mde->gmde_provider[0] != '\0' &&
+		    strcmp(mde->gmde_provider, provider->gpi_name) == 0)
 			return (mde);
+		if (mde->gmde_owner == owner &&
+		    mde->gmde_provider[0] == '\0' && generic == NULL)
+			generic = mde;
 		if (mde->gmde_owner == GFX_MEMORY_OWNER_CORE && core == NULL)
 			core = mde;
 	}
+	if (generic != NULL)
+		return (generic);
 	return (core);
 }
 
@@ -1811,8 +1829,7 @@ gfx_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
 		goto fail;
 	}
 	if (ent.gbc_domain[0] == '\0')
-		domain = gfx_default_memory_domain_locked(
-		    op->go_provider->gpi_role);
+		domain = gfx_default_memory_domain_locked(op->go_provider);
 	else
 		domain = gfx_find_memory_domain_by_name_locked(ent.gbc_domain);
 	if (domain == NULL) {
@@ -2060,8 +2077,7 @@ gfx_ioc_bo_attach(dev_t dev, intptr_t arg, int mode)
 	}
 	bo = gbh->gbh_bo;
 	if (ent.gba_domain[0] == '\0')
-		domain = gfx_default_memory_domain_locked(
-		    op->go_provider->gpi_role);
+		domain = gfx_default_memory_domain_locked(op->go_provider);
 	else
 		domain = gfx_find_memory_domain_by_name_locked(ent.gba_domain);
 	if (domain == NULL) {
@@ -2179,7 +2195,7 @@ gfx_ioc_bo_accounting(dev_t dev, intptr_t arg, int mode)
 	}
 	role = op->go_provider->gpi_role;
 	if (ent.gbz_domain[0] == '\0')
-		domain = gfx_default_memory_domain_locked(role);
+		domain = gfx_default_memory_domain_locked(op->go_provider);
 	else
 		domain = gfx_find_memory_domain_by_name_locked(ent.gbz_domain);
 	if (domain == NULL) {
@@ -6089,7 +6105,7 @@ gfx_ioc_display_commit(dev_t dev, intptr_t arg, int mode)
 		goto fail;
 	}
 
-	domain = gfx_default_memory_domain_locked(GFX_PROVIDER_ROLE_DISPLAY);
+	domain = gfx_default_memory_domain_locked(p);
 	if (domain == NULL) {
 		error = ENOTSUP;
 		goto fail;

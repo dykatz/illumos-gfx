@@ -450,10 +450,10 @@ vgfx_display_reset(void *arg)
 
 static void
 vgfx_init_domain(gfx_memory_domain_t *domain, const char *name,
-    uint32_t owner, uint32_t capabilities, uint32_t import_capabilities,
-    uint64_t max_bytes, uint64_t max_address, uint64_t segment_limit,
-    uint32_t iommu_capabilities, uint32_t iommu_requirements,
-    uint32_t failure_flags)
+    const char *provider, uint32_t owner, uint32_t capabilities,
+    uint32_t import_capabilities, uint64_t max_bytes, uint64_t max_address,
+    uint64_t segment_limit, uint32_t iommu_capabilities,
+    uint32_t iommu_requirements, uint32_t failure_flags)
 {
 	(void) memset(domain, 0, sizeof (*domain));
 	domain->gmd_size = sizeof (*domain);
@@ -461,6 +461,7 @@ vgfx_init_domain(gfx_memory_domain_t *domain, const char *name,
 	domain->gmd_owner = owner;
 	domain->gmd_capabilities = capabilities;
 	domain->gmd_name = name;
+	domain->gmd_provider = provider;
 	domain->gmd_import_capabilities = import_capabilities;
 	domain->gmd_max_bytes = max_bytes;
 	domain->gmd_max_address = max_address;
@@ -562,7 +563,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_accel_provider.gac_ops = &st->vs_ops;
 	st->vs_accel_provider.gac_priv = st;
 
-	vgfx_init_domain(&st->vs_core_memory, st->vs_core_mem_name,
+	vgfx_init_domain(&st->vs_core_memory, st->vs_core_mem_name, NULL,
 	    GFX_MEMORY_OWNER_CORE,
 	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_CPU_MAPPABLE |
 	    GFX_MEMORY_CAP_COHERENT,
@@ -574,7 +575,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	    GFX_MEMORY_FAIL_NONE);
 
 	vgfx_init_domain(&st->vs_display_memory, st->vs_display_mem_name,
-	    GFX_MEMORY_OWNER_DISPLAY,
+	    st->vs_name, GFX_MEMORY_OWNER_DISPLAY,
 	    GFX_MEMORY_CAP_DISPLAY_LOCAL | GFX_MEMORY_CAP_CPU_MAPPABLE,
 	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_DISPLAY_LOCAL,
 	    GFX_BO_MAX_BYTES, 16ULL * 1024ULL * 1024ULL, PAGESIZE,
@@ -582,7 +583,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	    GFX_MEMORY_FAIL_NONE);
 
 	vgfx_init_domain(&st->vs_accel_memory, st->vs_accel_mem_name,
-	    GFX_MEMORY_OWNER_ACCEL,
+	    st->vs_name, GFX_MEMORY_OWNER_ACCEL,
 	    GFX_MEMORY_CAP_DEVICE_LOCAL | GFX_MEMORY_CAP_CPU_MAPPABLE,
 	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_DEVICE_LOCAL,
 	    GFX_BO_MAX_BYTES, 64ULL * 1024ULL * 1024ULL, 2 * PAGESIZE,
@@ -592,7 +593,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	extra = &st->vs_extra[VGFX_EXTRA_FAIL_ALLOC];
 	(void) snprintf(extra->ved_name, sizeof (extra->ved_name),
 	    "%s-fail-alloc%u", VGFX_PROVIDER_PREFIX, instance);
-	vgfx_init_domain(&extra->ved_domain, extra->ved_name,
+	vgfx_init_domain(&extra->ved_domain, extra->ved_name, NULL,
 	    GFX_MEMORY_OWNER_CORE,
 	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_CPU_MAPPABLE |
 	    GFX_MEMORY_CAP_COHERENT,
@@ -606,7 +607,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	extra = &st->vs_extra[VGFX_EXTRA_FAIL_ATTACH];
 	(void) snprintf(extra->ved_name, sizeof (extra->ved_name),
 	    "%s-fail-attach%u", VGFX_PROVIDER_PREFIX, instance);
-	vgfx_init_domain(&extra->ved_domain, extra->ved_name,
+	vgfx_init_domain(&extra->ved_domain, extra->ved_name, st->vs_name,
 	    GFX_MEMORY_OWNER_DISPLAY,
 	    GFX_MEMORY_CAP_DISPLAY_LOCAL | GFX_MEMORY_CAP_CPU_MAPPABLE,
 	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_DISPLAY_LOCAL |
@@ -618,7 +619,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	extra = &st->vs_extra[VGFX_EXTRA_FAIL_MAP];
 	(void) snprintf(extra->ved_name, sizeof (extra->ved_name),
 	    "%s-fail-map%u", VGFX_PROVIDER_PREFIX, instance);
-	vgfx_init_domain(&extra->ved_domain, extra->ved_name,
+	vgfx_init_domain(&extra->ved_domain, extra->ved_name, NULL,
 	    GFX_MEMORY_OWNER_CORE,
 	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_CPU_MAPPABLE |
 	    GFX_MEMORY_CAP_COHERENT,
@@ -632,7 +633,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	extra = &st->vs_extra[VGFX_EXTRA_IOMMU];
 	(void) snprintf(extra->ved_name, sizeof (extra->ved_name),
 	    "%s-iommu%u", VGFX_PROVIDER_PREFIX, instance);
-	vgfx_init_domain(&extra->ved_domain, extra->ved_name,
+	vgfx_init_domain(&extra->ved_domain, extra->ved_name, st->vs_name,
 	    GFX_MEMORY_OWNER_ACCEL,
 	    GFX_MEMORY_CAP_DEVICE_LOCAL | GFX_MEMORY_CAP_CPU_MAPPABLE,
 	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_DISPLAY_LOCAL |
