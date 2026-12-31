@@ -1,6 +1,6 @@
 # Gfx runtime tests
 
-These tests require illumos with the in-tree `gfx`, `gfxcore` and `vgfx`
+These tests require illumos with the in-tree `gfx`, `gdi` and `vgfx`
 modules loaded. Cross-compilation is not runtime evidence.
 
 ## Running

@@ -10,7 +10,7 @@
 #ifndef _SYS_GFX_GFX_PROVIDER_H
 #define	_SYS_GFX_GFX_PROVIDER_H
 
-#include <sys/gfx/gfx.h>
+#include <sys/gdi/gfx.h>
 
 #define	GFX_PROVIDER_VERSION	1
 

@@ -12,7 +12,7 @@
 
 #include <sys/types.h>
 #include <sys/ioccom.h>
-#include <sys/gfx/gfx_memory_provider.h>
+#include <sys/gdi/gfx_memory_provider.h>
 
 #define	GFX_BO_VERSION		1
 

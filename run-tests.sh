@@ -223,19 +223,19 @@ load_modules()
 	unload_module vgfxd || return 1
 	unload_module vgfxa || return 1
 	unload_module gfx || return 1
-	unload_module gfxcore || return 1
+	unload_module gdi || return 1
 
 	$PRIV cp -f "$MODDIR/gfx" "/kernel/drv/$MACH64/gfx"
 	$PRIV cp -f "$MODDIR/vgfx" "/kernel/drv/$MACH64/vgfx"
 	$PRIV cp -f "$MODDIR/vgfxd" "/kernel/drv/$MACH64/vgfxd"
 	$PRIV cp -f "$MODDIR/vgfxa" "/kernel/drv/$MACH64/vgfxa"
-	$PRIV cp -f "$MISCDIR/gfxcore" "/kernel/misc/$MACH64/gfxcore"
+	$PRIV cp -f "$MISCDIR/gdi" "/kernel/misc/$MACH64/gdi"
 	$PRIV cp -f "$CONFDIR/gfx.conf" /kernel/drv/gfx.conf
 	$PRIV cp -f "$CONFDIR/vgfx.conf" /kernel/drv/vgfx.conf
 	$PRIV cp -f "$CONFDIR/vgfxd.conf" /kernel/drv/vgfxd.conf
 	$PRIV cp -f "$CONFDIR/vgfxa.conf" /kernel/drv/vgfxa.conf
 
-	$PRIV /usr/sbin/modload "/kernel/misc/$MACH64/gfxcore"
+	$PRIV /usr/sbin/modload "/kernel/misc/$MACH64/gdi"
 
 	if grep -q '^gfx[[:space:]]' /etc/name_to_major; then
 		$PRIV /usr/sbin/modload "/kernel/drv/$MACH64/gfx"

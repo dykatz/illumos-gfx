@@ -10,9 +10,9 @@
 #ifndef _SYS_GFX_GFX_DISPLAY_PROVIDER_H
 #define	_SYS_GFX_GFX_DISPLAY_PROVIDER_H
 
-#include <sys/gfx/gfx_provider.h>
-#include <sys/gfx/gfx_display.h>
-#include <sys/gfx/gfx_memory_provider.h>
+#include <sys/gdi/gfx_provider.h>
+#include <sys/gdi/gfx_display.h>
+#include <sys/gdi/gfx_memory_provider.h>
 
 #define	GFX_DISPLAY_PROVIDER_VERSION	3
 #define	GFX_DISPLAY_OPS_VERSION		1

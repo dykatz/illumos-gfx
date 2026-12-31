@@ -248,9 +248,9 @@ Suggested logical layout; architecture-specific placement and makefiles must fol
 
 | Location | Contents |
 | --- | --- |
-| `usr/src/uts/common/sys/gfx/` | Experimental UAPI, internal types, common object contracts, role-specific display/accelerator provider ops and memory-domain ops |
+| `usr/src/uts/common/sys/gdi/` | Experimental UAPI, internal types, common object contracts, role-specific display/accelerator provider ops and memory-domain ops |
 | `usr/src/uts/common/io/gfx/` | Device-node driver shim and devfs minor-node interface |
-| `usr/src/uts/common/io/gfxcore/` | Shared core, provider registries, ioctl dispatch, memory domains, BOs, export/import, devmap mappings and attachments |
+| `usr/src/uts/common/io/gdi/` | Shared core, provider registries, ioctl dispatch, memory domains, BOs, export/import, devmap mappings and attachments |
 | Provider directories in appropriate platform trees | vgfx, igfx, nvturinggfx, vboxgfx; later maligfx and rkgfx. Combined drivers may register display and accelerator roles from one directory/module |
 | `usr/src/lib/libgfx/` | Public native library, mapfiles and tests |
 | Userspace integration repositories/patch queues | Mesa, GBM, compositor, Xorg/Xwayland changes pinned to exact revisions |

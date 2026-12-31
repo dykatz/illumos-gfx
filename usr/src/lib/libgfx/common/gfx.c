@@ -8,11 +8,11 @@
 /* Copyright 2026 Dylan Katz */
 
 #include <sys/types.h>
-#include <sys/gfx/gfx.h>
-#include <sys/gfx/gfx_export.h>
-#include <sys/gfx/gfx_bo.h>
-#include <sys/gfx/gfx_sync.h>
-#include <sys/gfx/gfx_accel.h>
+#include <sys/gdi/gfx.h>
+#include <sys/gdi/gfx_export.h>
+#include <sys/gdi/gfx_bo.h>
+#include <sys/gdi/gfx_sync.h>
+#include <sys/gdi/gfx_accel.h>
 #include <sys/ioctl.h>
 #include <errno.h>
 #include <string.h>

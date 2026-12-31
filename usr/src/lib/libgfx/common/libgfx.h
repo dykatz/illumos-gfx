@@ -11,11 +11,11 @@
 #define	_LIBGFX_H
 
 #include <stdint.h>
-#include <sys/gfx/gfx_export.h>
-#include <sys/gfx/gfx_bo.h>
-#include <sys/gfx/gfx_sync.h>
-#include <sys/gfx/gfx_accel.h>
-#include <sys/gfx/gfx_display.h>
+#include <sys/gdi/gfx_export.h>
+#include <sys/gdi/gfx_bo.h>
+#include <sys/gdi/gfx_sync.h>
+#include <sys/gdi/gfx_accel.h>
+#include <sys/gdi/gfx_display.h>
 
 typedef struct gfx_device_info {
 	uint32_t gdi_version;

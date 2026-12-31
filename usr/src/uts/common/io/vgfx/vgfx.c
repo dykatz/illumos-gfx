@@ -14,13 +14,13 @@
 #include <sys/ddi.h>
 #include <sys/sunddi.h>
 #include <sys/cmn_err.h>
-#include <sys/gfx/gfx.h>
-#include <sys/gfx/gfx_provider.h>
-#include <sys/gfx/gfx_display.h>
-#include <sys/gfx/gfx_display_provider.h>
-#include <sys/gfx/gfx_accel_provider.h>
-#include <sys/gfx/gfx_memory_provider.h>
-#include <sys/gfx/gfx_bo.h>
+#include <sys/gdi/gfx.h>
+#include <sys/gdi/gfx_provider.h>
+#include <sys/gdi/gfx_display.h>
+#include <sys/gdi/gfx_display_provider.h>
+#include <sys/gdi/gfx_accel_provider.h>
+#include <sys/gdi/gfx_memory_provider.h>
+#include <sys/gdi/gfx_bo.h>
 
 #ifndef VGFX_PROVIDER_PREFIX
 #define	VGFX_PROVIDER_PREFIX	"vgfx"

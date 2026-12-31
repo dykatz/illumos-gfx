@@ -1,13 +1,13 @@
 set name=pkg.fmri value=pkg:/driver/graphics/gfx@$(PKGVERS)
 set name=pkg.description \
-    value="Experimental gfx core and synthetic display and accelerator providers"
+    value="Experimental gdi core and synthetic display and accelerator providers"
 set name=pkg.send.convert.sunw-to-userland value=true
 set name=pkg.summary value="experimental illumos gfx framework"
 set name=org.opensolaris.consolidation value=skel
 set name=variant.arch value=i386
 dir path=usr/include
 dir path=usr/include/sys
-dir path=usr/include/sys/gfx
+dir path=usr/include/sys/gdi
 dir path=usr/lib
 dir path=usr/share/man/man1
 file path=kernel/drv/$(ARCH64)/gfx
@@ -20,19 +20,19 @@ file path=kernel/drv/igfx.conf
 file path=kernel/drv/vgfxa.conf
 file path=kernel/drv/vgfxd.conf
 file path=kernel/drv/vgfx.conf
-file path=kernel/misc/$(ARCH64)/gfxcore
+file path=kernel/misc/$(ARCH64)/gdi
 file path=usr/bin/gfxinfo mode=0555
 file path=usr/include/libgfx.h
-file path=usr/include/sys/gfx/gfx.h
-file path=usr/include/sys/gfx/gfx_accel_provider.h
-file path=usr/include/sys/gfx/gfx_bo.h
-file path=usr/include/sys/gfx/gfx_display.h
-file path=usr/include/sys/gfx/gfx_display_provider.h
-file path=usr/include/sys/gfx/gfx_export.h
-file path=usr/include/sys/gfx/gfx_memory_provider.h
-file path=usr/include/sys/gfx/gfx_provider.h
-file path=usr/include/sys/gfx/gfx_accel.h
-file path=usr/include/sys/gfx/gfx_sync.h
+file path=usr/include/sys/gdi/gfx.h
+file path=usr/include/sys/gdi/gfx_accel_provider.h
+file path=usr/include/sys/gdi/gfx_bo.h
+file path=usr/include/sys/gdi/gfx_display.h
+file path=usr/include/sys/gdi/gfx_display_provider.h
+file path=usr/include/sys/gdi/gfx_export.h
+file path=usr/include/sys/gdi/gfx_memory_provider.h
+file path=usr/include/sys/gdi/gfx_provider.h
+file path=usr/include/sys/gdi/gfx_accel.h
+file path=usr/include/sys/gdi/gfx_sync.h
 file path=usr/lib/$(ARCH64)/libgfx.so.1
 file path=usr/lib/libgfx.so.1
 file path=usr/share/man/man1/gfxinfo.1

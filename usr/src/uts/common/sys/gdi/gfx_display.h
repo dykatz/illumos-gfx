@@ -12,7 +12,7 @@
 
 #include <sys/types.h>
 #include <sys/ioccom.h>
-#include <sys/gfx/gfx_sync.h>
+#include <sys/gdi/gfx_sync.h>
 
 /*
  * Display-controller objects and transactions.  Display nodes own topology

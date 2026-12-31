@@ -14,7 +14,7 @@
  * the device BAR resources through DDI, exercises Gen9 forcewake/status
  * reads and has a property-gated internal blitter self-test.  With
  * bringup_provider=1 it also registers a restricted accelerator provider
- * role and accelerator-owned system-memory domain with gfxcore, and executes
+ * role and accelerator-owned system-memory domain with gdi, and executes
  * restricted core BO jobs through dynamically allocated GGTT windows or
  * persistent per-VM 3-level PPGTT page tables with interrupt-driven
  * completion.  Restricted accelerator reset, wedged-role rejection and
@@ -39,12 +39,12 @@
 #include <sys/time.h>
 #include <sys/stddef.h>
 
-#include <sys/gfx/gfx.h>
-#include <sys/gfx/gfx_provider.h>
-#include <sys/gfx/gfx_accel_provider.h>
-#include <sys/gfx/gfx_display_provider.h>
-#include <sys/gfx/gfx_memory_provider.h>
-#include <sys/gfx/gfx_bo.h>
+#include <sys/gdi/gfx.h>
+#include <sys/gdi/gfx_provider.h>
+#include <sys/gdi/gfx_accel_provider.h>
+#include <sys/gdi/gfx_display_provider.h>
+#include <sys/gdi/gfx_memory_provider.h>
+#include <sys/gdi/gfx_bo.h>
 
 #include "igfx_reg.h"
 #include "igfx_vbt.h"

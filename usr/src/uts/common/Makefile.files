@@ -56,7 +56,7 @@ GENSTUBS_OBJS += $(COMMON_GENSTUBS_OBJS) $($(MACH)_GENSTUBS_OBJS)
 #	Driver (pseudo-driver) Modules
 #
 
-GFXCORE_OBJS += gfxcore.o
+GDI_OBJS += gdi.o
 GFX_OBJS += gfx.o
 IGFX_OBJS += igfx.o igfx_vbt.o
 VGFX_OBJS += vgfx.o

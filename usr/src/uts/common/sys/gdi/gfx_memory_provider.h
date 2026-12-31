@@ -10,7 +10,7 @@
 #ifndef _SYS_GFX_GFX_MEMORY_PROVIDER_H
 #define	_SYS_GFX_GFX_MEMORY_PROVIDER_H
 
-#include <sys/gfx/gfx_provider.h>
+#include <sys/gdi/gfx_provider.h>
 
 #define	GFX_MEMORY_DOMAIN_VERSION	4
 #define	GFX_MEMORY_DOMAIN_NAME_MAX	32

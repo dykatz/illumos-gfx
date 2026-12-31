@@ -12,7 +12,7 @@
 
 #include <sys/types.h>
 #include <sys/ioccom.h>
-#include <sys/gfx/gfx_sync.h>
+#include <sys/gdi/gfx_sync.h>
 
 /*
  * Accelerator engine capabilities.  A software-scheduled engine is dispatched

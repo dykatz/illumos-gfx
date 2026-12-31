@@ -305,7 +305,7 @@ a domain matching the open provider's name and role, then a generic role-owned
 domain, then a core-owned fallback. `vgfx`, `vgfxd`, `vgfxa` and `igfx`
 register their role domains with their provider names.
 
-Runtime validation on the host with the updated `gfxcore`, `gfx`, `vgfx`,
+Runtime validation on the host with the updated `gdi`, `gfx`, `vgfx`,
 `vgfxd` and `vgfxa` modules passed the full synthetic suite (`run-tests.sh`),
 including new combined/split default-domain assertions in `gate_c_bo` and
 `gate_e_split`. With `bringup_selftest=1; bringup_provider=1`, the restricted
@@ -455,7 +455,7 @@ this was exercised during bring-up after an earlier PPGTT failure, after which
 selftest and repeated PPGTT jobs passed. Timeout diagnostics also log
 IPEIR/IPEHR.
 
-Runtime validation with the updated `gfxcore`/`igfx` modules passed the full
+Runtime validation with the updated `gdi`/`igfx` modules passed the full
 synthetic suite and the restricted `igfx` tests. `gate_f_igfx_provider` passed
 and repeated `gate_f_igfx_job` runs passed, including:
 
@@ -594,7 +594,7 @@ canonical `/pci@0,0/display@2` `path_to_inst` entry.
 
 With `bringup_display=1`, the driver now builds a restricted display
 topology from the parsed VBT child table and registers a display provider
-role (`GFX_CAP_DISPLAY`) with `gfxcore`. Each non-empty VBT child with a
+role (`GFX_CAP_DISPLAY`) with `gdi`. Each non-empty VBT child with a
 known port is mapped to a connector type (HDMIA-D -> HDMI; DPB-F/DPA-DPE ->
 DisplayPort; LVDS/eDP -> DisplayPort; CRT -> VGA) and gets a matching head
 and plane descriptor. The UAPI currently allows four connectors/heads/planes,

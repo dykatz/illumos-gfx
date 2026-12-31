@@ -29,7 +29,8 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 ## Architecture
 
 - Native illumos DDI/DKI only; Linux DRM is semantic reference material.
-- `gfxcore` is a misc module owning provider registries, memory domains, BOs,
+- `gdi` (graphics driver interface) is a misc module owning provider
+  registries, memory domains, BOs,
   mappings, sharing and accounting. `gfx` is a thin device-node shim.
 - Display-controller and accelerator/submission providers are independent
   first-class roles with independent node publication and withdrawal semantics.

@@ -47,7 +47,7 @@ $(OBJS_DIR)/%.o:		$(UTSBASE)/common/io/gfx/%.c
 	$(COMPILE.c) -o $@ $<
 	$(CTFCONVERT_O)
 
-$(OBJS_DIR)/%.o:		$(UTSBASE)/common/io/gfxcore/%.c
+$(OBJS_DIR)/%.o:		$(UTSBASE)/common/io/gdi/%.c
 	$(COMPILE.c) -o $@ $<
 	$(CTFCONVERT_O)
 
@@ -74,7 +74,7 @@ $(OBJS_DIR)/%.o:		$(UTSBASE)/common/io/vgfxa/%.c
 $(LINTS_DIR)/%.ln:		$(UTSBASE)/common/io/gfx/%.c
 	@($(LHEAD) $(LINT.c) $< $(LTAIL))
 
-$(LINTS_DIR)/%.ln:		$(UTSBASE)/common/io/gfxcore/%.c
+$(LINTS_DIR)/%.ln:		$(UTSBASE)/common/io/gdi/%.c
 	@($(LHEAD) $(LINT.c) $< $(LTAIL))
 
 $(LINTS_DIR)/%.ln:		$(UTSBASE)/common/io/igfx/%.c

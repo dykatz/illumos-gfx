@@ -7,7 +7,7 @@ This document explains the implementation lifetime model behind
 ## Locking and registry model
 
 All core registries and identity state are protected by a single `gfx_lock` in
-`gfxcore`:
+`gdi`:
 
 - display and accelerator provider lists;
 - memory-domain list;

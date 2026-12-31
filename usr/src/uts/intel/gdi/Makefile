@@ -1,12 +1,12 @@
 UTSBASE = ../..
-MODULE = gfxcore
-OBJECTS = $(GFXCORE_OBJS:%=$(OBJS_DIR)/%)
-LINTS = $(GFXCORE_OBJS:%.o=$(LINTS_DIR)/%.ln)
+MODULE = gdi
+OBJECTS = $(GDI_OBJS:%=$(OBJS_DIR)/%)
+LINTS = $(GDI_OBJS:%.o=$(LINTS_DIR)/%.ln)
 ROOTMODULE = $(ROOT_MISC_DIR)/$(MODULE)
 
 include $(UTSBASE)/intel/Makefile.intel
 
-LDFLAGS += -M $(UTSBASE)/common/io/gfxcore/gfxcore.map
+LDFLAGS += -M $(UTSBASE)/common/io/gdi/gdi.map
 
 ALL_TARGET = $(BINARY)
 LINT_TARGET = $(MODULE).lint

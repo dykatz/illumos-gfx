@@ -11,7 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include <sys/gfx/gfx.h>
+#include <sys/gdi/gfx.h>
 #include <libgfx.h>
 
 static const char *

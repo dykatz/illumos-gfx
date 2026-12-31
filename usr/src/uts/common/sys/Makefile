@@ -42,16 +42,16 @@ GENHDRS=
 
 # Normal headers
 CHKHDRS= \
-	gfx/gfx.h \
-	gfx/gfx_bo.h \
-	gfx/gfx_provider.h \
-	gfx/gfx_display.h \
-	gfx/gfx_display_provider.h \
-	gfx/gfx_accel_provider.h \
-	gfx/gfx_memory_provider.h \
-	gfx/gfx_export.h \
-	gfx/gfx_sync.h \
-	gfx/gfx_accel.h
+	gdi/gfx.h \
+	gdi/gfx_bo.h \
+	gdi/gfx_provider.h \
+	gdi/gfx_display.h \
+	gdi/gfx_display_provider.h \
+	gdi/gfx_accel_provider.h \
+	gdi/gfx_memory_provider.h \
+	gdi/gfx_export.h \
+	gdi/gfx_sync.h \
+	gdi/gfx_accel.h
 
 HDRS=	$(GENHDRS) $(CHKHDRS)
 
@@ -64,7 +64,7 @@ i386_ROOTHDRS=
 
 ROOTDIRS=			\
 	$(ROOTDIR)		\
-	$(ROOTDIR)/gfx		\
+	$(ROOTDIR)/gdi		\
 	$($(MACH)_ROOTDIRS)
 
 ROOTHDRS=				\

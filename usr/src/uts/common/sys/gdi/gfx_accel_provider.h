@@ -10,8 +10,8 @@
 #ifndef _SYS_GFX_GFX_ACCEL_PROVIDER_H
 #define	_SYS_GFX_GFX_ACCEL_PROVIDER_H
 
-#include <sys/gfx/gfx_provider.h>
-#include <sys/gfx/gfx_accel.h>
+#include <sys/gdi/gfx_provider.h>
+#include <sys/gdi/gfx_accel.h>
 
 #define	GFX_ACCEL_PROVIDER_VERSION	4
 #define	GFX_ACCEL_MAX_ENGINES		4

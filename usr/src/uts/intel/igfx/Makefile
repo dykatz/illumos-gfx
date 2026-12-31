@@ -7,7 +7,7 @@ CONF_SRCDIR = $(UTSBASE)/common/io/igfx
 
 include $(UTSBASE)/intel/Makefile.intel
 
-LDFLAGS += -N misc/gfxcore
+LDFLAGS += -N misc/gdi
 
 ALL_TARGET = $(BINARY) $(SRC_CONFFILE)
 LINT_TARGET = $(MODULE).lint

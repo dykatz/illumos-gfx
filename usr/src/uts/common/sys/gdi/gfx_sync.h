@@ -12,7 +12,7 @@
 
 #include <sys/types.h>
 #include <sys/ioccom.h>
-#include <sys/gfx/gfx_export.h>
+#include <sys/gdi/gfx_export.h>
 
 #define	GFX_SYNC_VERSION	1
 
