@@ -389,12 +389,14 @@ VBT/OpRegion discovery was then implemented and runtime-validated: the probe
 maps the ACPI OpRegion at the raw ASLS offset, parses VBT version 100 / BDB
 version 209 and enumerates the child-device table (DPA, HDMIB, DPC, DPD and
 DPE entries). A restricted display-provider registration path was then
-implemented to expose up to four VBT-derived connectors/heads/planes with
-`UNKNOWN` status and fail-closed `ENOTSUP` commits; it has passed static
-validation and awaits hardware validation. This is not yet a full core
+implemented and runtime-validated to expose up to four VBT-derived
+connectors/heads/planes with `UNKNOWN` status and fail-closed `ENOTSUP`
+commits; `gate_f_igfx_display` verified display-node identity, wrong-node
+rejection, topology, ownership, power/disable/reset, and reported four
+connectors with one VBT entry truncated. This is not yet a full core
 accelerator-role `I01` result or display `I02`/`C10` evidence; full GPUVM
-isolation/security, full fault containment, connected-output confirmation
-and real display programming remain.
+isolation/security, full fault containment, connected-output confirmation,
+real scanout/modesetting and console recovery remain.
 NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
 selection. The full Gate F pass criteria below still apply.
 
@@ -504,11 +506,11 @@ GGTT allocation, provider-specific default memory-domain selection, restricted
 per-job PPGTT execution/reset fallback, restricted persistent per-VM PPGTT
 bind/replace/unbind and restricted provider reset/wedged-role handling) is
 runtime-validated; read-only VBT/OpRegion child enumeration is also
-runtime-validated; restricted display-provider registration is implemented
-and statically validated, with hardware validation pending. Full GPUVM
-isolation/security and full fault-containment work remain, and display
-bring-up remains pending connected-output confirmation, real scanout
-programming and console recovery.
+runtime-validated; restricted display-provider registration/topology is also
+runtime-validated (four VBT-derived connectors, fail-closed commit, no
+scanout). Full GPUVM isolation/security and full fault-containment work
+remain, and display bring-up remains pending connected-output confirmation,
+real scanout/modesetting programming and console recovery.
 `./run-tests.sh --igfx` encodes the approved
 synthetic-plus-igfx validation and cleanup workflow. Runtime hardware
 experiments await explicit approval. NVIDIA, VirtualBox and ARM targets remain blocked on

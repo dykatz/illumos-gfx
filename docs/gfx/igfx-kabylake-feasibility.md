@@ -37,9 +37,9 @@ physical page (honoring the ASLS offset), parses VBT/BDB headers and logs
 the child-device topology without programming display registers. Full GPUVM
 isolation/security, full fault-containment matrices and display programming
 are not implemented.
-Restricted display-provider registration is implemented but has not yet
-been hardware-validated: with `bringup_display=1`, VBT child entries are
-turned into connector/head/plane descriptors (up to the UAPI limit of four
+Restricted display-provider registration is implemented and
+hardware-validated: with `bringup_display=1`, VBT child entries are turned
+into connector/head/plane descriptors (up to the UAPI limit of four
 connectors, status `UNKNOWN`), and commit callbacks fail closed with
 `ENOTSUP` until real scanout programming exists. The host was left unbound
 with `igfx` unloaded and SLiM disabled.
@@ -551,7 +551,7 @@ during the first 60 seconds of boot and `run-tests.sh --igfx` removes the
 temporary PCI alias immediately after attach; cleanup also removes the
 canonical `/pci@0,0/display@2` `path_to_inst` entry.
 
-## Restricted display-provider implementation (pending hardware validation)
+## Restricted display-provider implementation and result (2026-12-31)
 
 With `bringup_display=1`, the driver now builds a restricted display
 topology from the parsed VBT child table and registers a display provider
@@ -568,9 +568,25 @@ commit requests as `ENOTSUP` (fail closed, no scanout programming), and
 acknowledge disable/power/reset without touching display hardware. Display
 provider registration is independent of the accelerator role. A new
 hardware-only `gate_f_igfx_display` test and display-node detection in
-`run-tests.sh --igfx` were added; this implementation has passed static
-checks (`cstyle`, `smatch`, kernel and test builds) only and awaits an
-approved hardware validation run. It is not `I02`/`C10` evidence.
+`run-tests.sh --igfx` were added. On an approved hardware validation run,
+`./run-tests.sh --igfx` exited `0` and reported:
+
+```
+igfx: display topology truncated: 1 VBT connector(s) skipped
+igfx: restricted display provider registered; connectors=4
+igfx render node: /devices/pseudo/gfx@0:render2
+igfx display node: /devices/pseudo/gfx@0:display2
+gate-f-igfx-display: ok connectors=4
+```
+
+The test verified display-node identity, wrong-node rejection, the
+VBT-derived connector/head/plane topology, ownership acquisition/release,
+power off/on, disable and reset; the existing synthetic suite and igfx
+accelerator tests also passed and the host was cleaned back to unbound.
+This is restricted display-topology/provider lifecycle evidence only: no
+connected output was detected, no display register was programmed, no
+scanout/modeset or commit success was exercised, and it is not `I02`/`C10`
+evidence.
 
 ## Blockers and risks
 
@@ -599,10 +615,10 @@ approved hardware validation run. It is not `I02`/`C10` evidence.
   validated, while full GPUVM isolation/security, command validation, full
   fault containment and display programming remain for later stages.
 - **Display output path:** VBT/BDB child topology is now recorded from the
-  OpRegion and a restricted display provider can expose it, but the
-  connected output, DDI/DP/HDMI link state and console recovery path are not
-  yet confirmed. Real display modesetting remains BLOCKED until that is
-  resolved and the restricted provider is hardware-validated.
+  OpRegion and the restricted display provider exposes it on hardware, but
+  the connected output, DDI/DP/HDMI link state and console recovery path are
+  not yet confirmed. Real display modesetting remains BLOCKED until that is
+  resolved.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.
