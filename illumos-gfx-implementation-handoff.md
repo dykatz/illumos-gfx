@@ -297,6 +297,15 @@ Deliver memory domains, BOs, bounded accounting, canonical identity, CPU mapping
 Pass create/map/share/import/destroy tests; exporter exit; mapping inheritance/partial unmap; FD exhaustion; copyout failure; alias handling; incompatible attachments; cross-role export/import in both directions; provider withdrawal while attached, synthetically scanned out or synthetically referenced by a job; zeroing and allocation-limit tests. Reference and charge counts return to baseline after final release. Real scanout/job withdrawal coverage remains Gate D/E work.
 ### Gate D — Synchronization, jobs and VM transactions
 
+Prototype implementation status: the synchronization core is implemented and
+runtime-tested on illumos. `gate_d_sync` covers fences, binary/timeline sync
+objects, delayed/out-of-order completion, wait-any/all, timeout, interruption,
+error propagation, poll integration and both cross-role wait flows;
+`gate_d_withdraw` covers provider-death fence terminalization and quarantine.
+The controlled delayed test completion source stands in for provider
+completion and is not execution evidence. Jobs, accelerator VM bind/unbind
+transactions and scheduler helpers remain Gate D work.
+
 Deliver core-owned completion fences, required binary/timeline operations, native event-loop integration, cross-role fence import/wait, optional accelerator scheduler helpers and accelerator VM bind/unbind transactions. Display providers must not require GPUVM or scheduler support. A controlled test signal source may precede real submission.
 
 Pass delayed/out-of-order completion, dependency waits, interruption, wait-before-signal, bounded unsatisfied dependencies, error propagation, multi-object contention and reset races. Exercise render-completion-to-display-commit and display-release-to-accelerator-wait flows, and provider-death fence terminalization. Test hardware-still-active-after-timeout and failed-reset simulation without unsafe reclamation.
@@ -391,15 +400,12 @@ Implemented and runtime-tested on illumos:
 - Gates A–C: role-specific nodes/registries, exported FD prototypes, BOs,
   mappings, sharing, attachments, withdrawal/quarantine, constraints, fault
   injection, accounting baselines and synthetic scanout/job references.
-- `libgfx`, `gfxinfo`, build integration and runtime test harness.
-
-Implemented and build/static-validated (`cstyle`, `smatch`), runtime tests
-pending execution:
-
 - Gate D synchronization core: core-owned completion fences, binary sync
   objects and timelines; wait-any/all, timeout, interruption and error
   propagation; pollable exported fence descriptors; cross-role export/import;
-  provider-death fence terminalization; controlled test completion source.
+  provider-death fence terminalization; controlled test completion source
+  (`gate_d_sync`, `gate_d_withdraw`).
+- `libgfx`, `gfxinfo`, build integration and runtime test harness.
 
 Next implementation work: Gate D jobs, accelerator VM bind/unbind transactions
 and optional scheduler helpers, followed by Gate E display ownership and

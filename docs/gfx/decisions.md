@@ -2,12 +2,11 @@
 
 ## Status
 
-Gate A and Gate C are implemented and runtime-tested on illumos.  The Gate D
-synchronization core is implemented and passes build, `cstyle` and `smatch`
-validation; its runtime tests (`gate_d_sync`, `gate_d_withdraw`) have not yet
-been executed.  Gate D jobs, accelerator VM transactions and scheduler helpers,
-plus Gate E objects (display ownership and first-class scanout), remain future
-work.  Physical hardware profiles are blocked in `docs/gfx/targets.md`.
+Gate A, Gate C and the Gate D synchronization core are implemented and
+runtime-tested on illumos (`gate_d_sync`, `gate_d_withdraw`).  Gate D jobs,
+accelerator VM transactions and scheduler helpers, plus Gate E objects (display
+ownership and first-class scanout), remain future work.  Physical hardware
+profiles are blocked in `docs/gfx/targets.md`.
 
 The full roadmap remains in `illumos-gfx-implementation-handoff.md`. Lifetime
 rationale is in `docs/gfx/lifecycle-locking.md`.
