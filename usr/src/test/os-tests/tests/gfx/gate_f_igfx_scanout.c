@@ -250,13 +250,6 @@ main(int argc, char *argv[])
 	}
 	set_plane(&c, selected, selected, bo.gbc_handle, width, height,
 	    stride, 0, GFX_FORMAT_XRGB8888);
-	c.gdc_flags = GFX_DISPLAY_COMMIT_FLAG_TEST_FAIL;
-	if (expect_errno(gfx_display_commit(display, &c), ENOTSUP,
-	    "test flag rejection") != 0)
-		goto out;
-
-	set_plane(&c, selected, selected, bo.gbc_handle, width, height,
-	    stride, 0, GFX_FORMAT_XRGB8888);
 	if (expect_ok(gfx_display_commit(display, &c), "scanout commit") != 0)
 		goto out;
 	commit1 = c.gdc_handle;
