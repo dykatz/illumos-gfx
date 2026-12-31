@@ -1381,7 +1381,8 @@ gfx_ioc_bo_accounting(dev_t dev, intptr_t arg, int mode)
 		return (EFAULT);
 	if (ent.gbz_size != sizeof (ent) ||
 	    ent.gbz_version != GFX_BO_VERSION || ent.gbz_reserved[0] != 0 ||
-	    ent.gbz_reserved[1] != 0 || ent.gbz_reserved[2] != 0)
+	    ent.gbz_reserved[1] != 0 || ent.gbz_reserved[2] != 0 ||
+	    ent.gbz_reserved[3] != 0)
 		return (EINVAL);
 
 	mutex_enter(&gfx_lock);
