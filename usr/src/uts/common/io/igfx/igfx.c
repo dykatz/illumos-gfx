@@ -17,8 +17,10 @@
  * role and accelerator-owned system-memory domain with gfxcore, and executes
  * restricted core BO jobs through dynamically allocated GGTT windows or
  * persistent per-VM 3-level PPGTT page tables with interrupt-driven
- * completion.  Full GPUVM isolation/fault containment, display provider
- * registration and unprivileged submission are not implemented.
+ * completion.  Restricted accelerator reset, wedged-role rejection and
+ * engine-fault recovery are implemented; full GPUVM isolation/security,
+ * display provider registration and unprivileged submission are not
+ * implemented.
  */
 
 #include <sys/types.h>
@@ -1513,7 +1515,6 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 	uint32_t ring_tail;
 	uint32_t irq_seq = 0;
 	uint32_t i;
-	uint32_t j;
 	clock_t ticks;
 	uint32_t esr;
 	uint32_t eir;
@@ -1554,6 +1555,14 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 
 		ring = (uint32_t *)(buf->idb_vaddr +
 		    IGFX_SELFTEST_RING_OFF);
+		/*
+		 * The restricted VA range uses only PDP0.  Invalidate
+		 * translations and program PDP0 through the ring LRI below,
+		 * writing UDW before LDW; leave the legacy context PDP slots
+		 * zero.  Populating the context PDP slots on this path
+		 * produced an ESR instruction-error status even though the
+		 * batch executed.
+		 */
 		if (use_ppgtt) {
 			*ring++ = IGFX_MI_ARB_ON_OFF | IGFX_MI_ARB_DISABLE;
 			*ring++ = IGFX_MI_NOOP;
@@ -1564,13 +1573,11 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 			*ring++ = IGFX_LRC_PPHWSP_SCRATCH_ADDR;
 			*ring++ = 0;
 			*ring++ = 0;
-			*ring++ = IGFX_MI_LOAD_REGISTER_IMM(8);
-			for (j = 0; j < 4; j++) {
-				*ring++ = IGFX_RING_PDP_LDW(base, j);
-				*ring++ = (uint32_t)pd_dma;
-				*ring++ = IGFX_RING_PDP_UDW(base, j);
-				*ring++ = (uint32_t)(pd_dma >> 32);
-			}
+			*ring++ = IGFX_MI_LOAD_REGISTER_IMM(2);
+			*ring++ = IGFX_RING_PDP_UDW(base, 0);
+			*ring++ = (uint32_t)(pd_dma >> 32);
+			*ring++ = IGFX_RING_PDP_LDW(base, 0);
+			*ring++ = (uint32_t)pd_dma;
 			*ring++ = IGFX_MI_ARB_ON_OFF | IGFX_MI_ARB_ENABLE;
 		} else {
 			*ring++ = IGFX_MI_ARB_ON_OFF | IGFX_MI_ARB_ENABLE;
@@ -1606,21 +1613,6 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 		*ctx++ = base + 0x09c;
 		*ctx++ = IGFX_MASKED_DISABLE(IGFX_RING_STOP);
 		*ctx++ = IGFX_MI_BATCH_BUFFER_END;
-		if (use_ppgtt) {
-			for (j = 0; j < 4; j++) {
-				uint32_t idx = 0x25 + (3 - j) * 4;
-
-				ctx_base[idx] = (uint32_t)(pd_dma >> 32);
-				ctx_base[idx + 2] = (uint32_t)pd_dma;
-			}
-		} else {
-			for (j = 0; j < 4; j++) {
-				uint32_t idx = 0x25 + (3 - j) * 4;
-
-				ctx_base[idx] = 0;
-				ctx_base[idx + 2] = 0;
-			}
-		}
 
 		batch = (uint32_t *)(buf->idb_vaddr +
 		    IGFX_SELFTEST_BATCH_OFF);
@@ -1715,9 +1707,10 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 				eir = igfx_mmio_read32(st,
 				    IGFX_RING_EIR(base));
 				cmn_err(CE_WARN,
-				    "igfx: %s engine fault esr=0x%x eir=0x%x "
-				    "acthd=0x%x ipeir=0x%x ipehr=0x%x",
-				    label, esr, eir,
+				    "igfx: %s engine fault dest=0x%x "
+				    "esr=0x%x eir=0x%x acthd=0x%x "
+				    "ipeir=0x%x ipehr=0x%x",
+				    label, *dest_cpu, esr, eir,
 				    igfx_mmio_read32(st,
 				    IGFX_RING_ACTHD(base)),
 				    igfx_mmio_read32(st,
@@ -1747,9 +1740,10 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 				eir = igfx_mmio_read32(st,
 				    IGFX_RING_EIR(base));
 				cmn_err(CE_WARN,
-				    "igfx: %s engine fault esr=0x%x eir=0x%x "
-				    "acthd=0x%x ipeir=0x%x ipehr=0x%x",
-				    label, esr, eir,
+				    "igfx: %s engine fault dest=0x%x "
+				    "esr=0x%x eir=0x%x acthd=0x%x "
+				    "ipeir=0x%x ipehr=0x%x",
+				    label, *dest_cpu, esr, eir,
 				    igfx_mmio_read32(st,
 				    IGFX_RING_ACTHD(base)),
 				    igfx_mmio_read32(st,
