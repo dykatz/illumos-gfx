@@ -281,41 +281,20 @@ Pass tests for duplicate registration per role, independent opens, duplicated de
 
 ### Gate C — Storage, mappings and FD sharing
 
-Prototype implementation status: core-, display- and accelerator-owned memory
-domains, bounded BO allocation/accounting, canonical BO handles, devmap CPU
-mappings, BO export/import and per-provider attachments are implemented. The
-`gate_c_bo` runtime test covers create/map/share/import/destroy, mapping
-inheritance and partial unmap, FD exhaustion, copyout rollback, aliases,
-incompatible attachments, both cross-role sharing directions, exporter exit,
-zeroing and allocation limits. `gate_c_withdraw` covers provider withdrawal
-while a BO is attached and mapped, quarantine teardown, and provider module
-reload while old references remain live. Gate C now adds synthetic scanout and
-job hold references (`GFX_BO_ATTACH_SYNTHETIC_*`) that role-check their node
-and pin the BO, domain and provider role until detached. `gate_c_withdraw`
-keeps one scanout and one job reference live across provider withdrawal. Both
-pass on illumos with `gfx`, `gfxcore` and `vgfx` loaded. Memory domains now carry address, segment and
-IOMMU constraints plus synthetic failure-injection flags; `vgfx` registers
-constrained/failing domains and `gate_c_fault` exercises deterministic
-rejection and rollback for allocation, attachment and mapping paths. Both
-`gate_c_withdraw` and `gate_c_fault` pass on illumos. Note that the devmap
-layer reports constraint and injected mapping failures to `mmap(2)` as
-`ENXIO`, while the internal devmap entry returns `ENOTSUP` or `ENOMEM`.
-`GFX_IOC_BO_ACCOUNTING` exposes global, creating-client and per-domain
-accounting counters; `gate_c_baseline` verifies that each handle, export,
-attachment and mapping retains its charge until final release, that all
-counters return to baseline, and that a full client-limit allocation succeeds
-afterwards. The synthetic scanout/job references are Gate C stand-ins only;
-real scanout and job objects and their withdrawal semantics remain Gate D/E
-work.
-
-Gate C acceptance work is complete. Runtime proof for the new synthetic
-scanout/job reference path is still required on illumos before marking the
-implementation PASS.
+Prototype implementation status: Gate C is implemented and runtime-tested on
+illumos. `gate_c_bo` covers storage, mappings, sharing, aliases, exporter exit
+and rollback. `gate_c_withdraw` covers provider withdrawal while a BO is mapped
+and pinned by synthetic scanout and job references. `gate_c_fault` covers
+address/segment/IOMMU constraints and allocation, attachment and mapping
+failure rollback. `gate_c_baseline` verifies global, client and domain
+accounting baselines. The synthetic scanout/job references are Gate C
+stand-ins only; real scanout and job objects and their withdrawal semantics
+remain Gate D/E work. Detailed test coverage is in
+`usr/src/test/os-tests/tests/gfx/README.md`.
 
 Deliver memory domains, BOs, bounded accounting, canonical identity, CPU mappings/access contract, exports/imports and per-provider attachments. Extend the synthetic providers with core-owned, display-owned and accelerator-owned memory domains and distinct address/segment/IOMMU constraints and failure injection.
 
 Pass create/map/share/import/destroy tests; exporter exit; mapping inheritance/partial unmap; FD exhaustion; copyout failure; alias handling; incompatible attachments; cross-role export/import in both directions; provider withdrawal while attached, synthetically scanned out or synthetically referenced by a job; zeroing and allocation-limit tests. Reference and charge counts return to baseline after final release. Real scanout/job withdrawal coverage remains Gate D/E work.
-
 ### Gate D — Synchronization, jobs and VM transactions
 
 Deliver core-owned completion fences, required binary/timeline operations, native event-loop integration, cross-role fence import/wait, optional accelerator scheduler helpers and accelerator VM bind/unbind transactions. Display providers must not require GPUVM or scheduler support. A controlled test signal source may precede real submission.
@@ -405,33 +384,33 @@ Provide DTrace events for provider-role registration/withdrawal, memory-domain a
 
 Record latency/throughput baselines for allocation, sharing, submit-to-completion, presentation and CPU/GPU transfers, plus CPU overhead and memory high-water marks. Set target-specific regression budgets after measurement. Correct output, bounded resources and safety take precedence over performance.
 
-## 11. Immediate implementation assignment
+## 11. Current implementation state and next work
 
-The first code PR remains small:
+Implemented and runtime-tested on illumos:
 
-1. Build integration for gfx core, a shared memory-domain registration skeleton, and minimal vgfx display and accelerator providers.
-2. Experimental common UAPI and role-specific provider headers (display, accelerator, memory domain) with size/capability validation.
-3. Independent role registration/unregistration, a provider registry and native open-file identity for display/render nodes. Retire the singleton combined-provider model.
-4. Meaningful display/render node publication, role capability configurations, and combined-driver two-role plus separate-provider vgfx configurations.
-5. Role-aware version/capability query ioctls, initial libgfx wrappers and gfxinfo.
-6. Tests for independent opens per role, dup semantics, role registration failures, wrong-node rejection, independent role withdrawal and combined-driver partial detach.
-7. Minimal object counters, package metadata, manual descriptions and a short lifecycle/locking rationale including memory-domain ownership and the no-LDI peer boundary.
+- Gates A–C: role-specific nodes/registries, exported FD prototypes, BOs,
+  mappings, sharing, attachments, withdrawal/quarantine, constraints, fault
+  injection, accounting baselines and synthetic scanout/job references.
+- `libgfx`, `gfxinfo`, build integration and runtime test harness.
 
-Do not include full BO sharing, scheduling, full KMS or hardware drivers in that PR; a memory-domain registration skeleton without shared storage objects is enough to establish ownership. Before merging any subsequent feature, include its contract, negative tests, ownership transitions and teardown behavior. Investigate target feasibility early without expanding the first PR.
+Next implementation gate: Gate D — synchronization, jobs and VM transactions.
+Physical/virtual hardware work remains behind Gate F and `docs/gfx/targets.md`.
+
+Before merging any feature, include its contract, negative tests, ownership
+transitions and teardown behavior.
 
 ## 12. Open decisions and release checklist
+
+Resolved framework decisions are recorded in `docs/gfx/decisions.md`. The
+following remain open:
 
 | Decision | Deadline |
 | --- | --- |
 | Exact Intel generation and Turing GTX 16-series variant/PCI IDs | Gate A; before hardware-specific implementation |
 | VirtualBox controller/release and acceleration scope | Gate A |
-| Provider role names/interfaces and node naming (`displayN` vs retained `cardN`) | Gate A; before first provider KPI freeze |
-| Memory-domain ownership, export/import and provider-withdrawal lifetime rules | Gate A/B; before Gate C implementation |
-| Cross-role relationship/constraint model and independent reset/power semantics | Gate A; before Gate E implementation |
-| Combined-driver shared-context versus separate-provider module lifecycle | Gate A/B; before combined hardware bring-up |
-| Native per-open and exported-FD mechanism | Gate A prototype code in place for BO, fence and lease FDs; runtime proof required before Gate C implementation |
+| Cross-role relationship/constraint model and independent reset/power semantics | Before Gate E implementation |
+| Combined-driver shared-context versus separate-provider module lifecycle | Before combined hardware bring-up |
 | Initial Mesa/GBM/compositor versions and port boundaries | Gate A |
-| Memory-domain BO accounting, cross-role attachments and CPU access rules | Before Gate C implementation |
 | Sync protocol baseline and ambiguous-submit resolution | Before Gate D implementation |
 | Display ownership, release and event semantics | Before Gate E implementation |
 | ARM board/platform dependencies and exact output | Before physical ARM work |
@@ -439,7 +418,7 @@ Do not include full BO sharing, scheduling, full KMS or hardware drivers in that
 | Concrete ioctl numbering/errno/extensibility and stable subset | Defined with implementation; reviewed in Gate I |
 | GBM/libdrm packaging, symbols and coexistence | Before installing userspace libraries |
 
-The implementation agent should resolve routine implementation choices using evidence and record them as architecture decisions. Hardware not available to the agent remains BLOCKED with a reproducible test plan. Do not invent results or claim unsupported features.
+The implementation agent should resolve routine implementation choices using evidence and record them as architecture decisions. Hardware not available to the agent remains BLOCKED with a reproducible test plan. Do not invent results or claim unsupported features. Working rules are in `AGENTS.md`.
 
 Release labels must distinguish:
 
@@ -476,4 +455,4 @@ These references support the design constraints; they are not a promise that the
 
 ## Final instruction to the implementation agent
 
-Build the smallest native skeleton first, with first-class display and accelerator provider roles and memory-domain ownership from the start, then validate the hard contracts through distinct providers and existing userspace. Preserve the requested Intel, NVIDIA and VirtualBox targets while narrowing initial device support. Exercise both combined-driver and separate-provider split topologies before the ABI settles, without using LDI as the internal peer transport. Treat memory safety, unprivileged isolation, lifetime correctness and truthful test evidence as release requirements. Hardware knowledge belongs behind providers; display and accelerator roles must remain independently usable and independently recoverable where hardware permits; shared semantics must survive all four architectural cases.
+Continue implementation incrementally: preserve first-class display and accelerator provider roles and memory-domain ownership, then validate the hard contracts through distinct providers and existing userspace. Preserve the requested Intel, NVIDIA and VirtualBox targets while narrowing initial device support. Exercise both combined-driver and separate-provider split topologies before the ABI settles, without using LDI as the internal peer transport. Treat memory safety, unprivileged isolation, lifetime correctness and truthful test evidence as release requirements. Hardware knowledge belongs behind providers; display and accelerator roles must remain independently usable and independently recoverable where hardware permits; shared semantics must survive all four architectural cases.

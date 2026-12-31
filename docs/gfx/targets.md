@@ -9,7 +9,7 @@ performed in this repository.
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED |
 | `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED |
-| `vgfx` | In-tree synthetic combined driver registering display and accelerator roles, with configurable role mask | First-checkpoint skeleton implemented; runtime validation BLOCKED on illumos test environment |
+| `vgfx` | In-tree synthetic combined driver registering display and accelerator roles, with configurable role mask | Gate A/C synthetic contract tests runtime-validated on illumos |
 
 No physical or virtual hardware result is claimed. Before hardware work, each
 row must record exact identifiers, firmware provenance, boot configuration,

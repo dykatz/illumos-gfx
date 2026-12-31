@@ -1,38 +1,54 @@
-This is a skeleton of an "ON" (illumos) build.
+# illumos gfx framework
 
-You can use it to build drivers, libraries, and commands,
-that you might plan to later integrate into illumos, but
-don't want to wait for full illumos builds while you're
-developing your code.
+This ON (illumos) tree contains an experimental native graphics framework:
 
-This tree contains the first experimental gfx framework checkpoint.
-It builds the common gfx core, the synthetic vgfx display and
-accelerator providers, libgfx, and gfxinfo. The core publishes
-/dev/gfx/displayN for display-controller providers and
-/dev/gfx/renderN for accelerator/submission providers. Physical GPU
-providers and buffer, scheduling, and KMS features are intentionally
-not present yet.
+- `gfxcore`: shared core module for provider registries, memory domains, BOs,
+  mappings, sharing and attachments.
+- `gfx`: device-node driver shim publishing `/dev/gfx/displayN` and
+  `/dev/gfx/renderN`.
+- `vgfx`: synthetic combined display/accelerator provider used for contract
+  and fault-injection testing.
+- `libgfx`, `gfxinfo` and os-tests covering Gates A and C.
 
-The Makefile here is a wrappter to build the whole gate
-in a few separate steps.  All steps use the command:
-	bldenv myenv.sh "cd ...; make"
-to setup the environment expected by the gate and
-run make in the necessary places to build it all.
-The rapper makefile supports three targets:
-	make install
-	make package
-	make clean
+Gate C (storage, mappings, FD sharing, withdrawal/quarantine, constraints,
+fault injection, accounting baselines and synthetic scanout/job references) is
+implemented and runtime-tested on illumos. Physical GPU providers, Gate D/E
+objects (real scanout/job/VM/synchronization) and KMS are not implemented yet.
 
-When doing incremental work in the gate, i.e. fixing
-compilation errors, it's handy to run an editor in a
-"bldenv" environment, as follows:
-	ksh93 tools/bldenv -d myenv.sh
+## Build
 
-	usr/src/uts/common/sys/gfx/
-	usr/src/uts/common/io/gfx/
-	usr/src/uts/common/io/vgfx/
-	usr/src/lib/libgfx/
-	usr/src/cmd/gfxinfo/
+Use the wrapper targets or run `bldenv` directly:
 
-For more information about developing device drivers for illumos, please read this document: 
+```sh
+make install    # build kernel, userland, tests and proto area
+make package    # stage packages
+make clean
+```
+
+For incremental work:
+
+```sh
+ksh93 tools/bldenv -d myenv.sh
+```
+
+Key source directories:
+
+- `usr/src/uts/common/sys/gfx/` — UAPI and provider headers
+- `usr/src/uts/common/io/gfx/` — device-node shim
+- `usr/src/uts/common/io/gfxcore/` — shared core
+- `usr/src/uts/common/io/vgfx/` — synthetic provider
+- `usr/src/lib/libgfx/` — userspace library
+- `usr/src/cmd/gfxinfo/` — discovery tool
+- `usr/src/test/os-tests/tests/gfx/` — runtime tests
+
+## Documentation
+
+- `AGENTS.md` — working rules for contributors and coding agents
+- `illumos-gfx-implementation-handoff.md` — architecture, contracts and gates
+- `docs/gfx/decisions.md` — current implementation decisions and pinned UAPI
+- `docs/gfx/lifecycle-locking.md` — lifetime, locking and withdrawal rationale
+- `docs/gfx/targets.md` — target profiles and hardware blockers
+- `usr/src/test/os-tests/tests/gfx/README.md` — runtime test coverage
+
+For illumos driver development background, see:
 https://illumos.org/books/wdd/eqbqn.html
