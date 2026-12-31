@@ -7,7 +7,7 @@ targets remain BLOCKED on unavailable hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
-| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion, dynamic GGTT allocation and provider-specific default memory-domain selection verified; GPUVM/display pending |
+| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion, dynamic GGTT allocation, provider-specific default memory-domain selection and restricted per-job PPGTT execution/reset fallback verified; full GPUVM isolation/display pending |
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
 | `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED (no hardware) |
@@ -129,8 +129,10 @@ GGTT windows were replaced by a locked bitmap allocator over the BAR0 PTE
 region, with selftest and 1/2/9-page BO jobs validated dynamically.
 Provider-specific default memory-domain selection (memory-domain descriptor
 v4) was validated with the full synthetic suite and the igfx hardware tests.
-This is not yet a full registered core accelerator-role `I01` result without
-GPUVM/isolation evidence. The host was left unbound with
+A restricted per-job 3-level PPGTT path and blitter reset fallback were
+runtime-validated, including a 2-page mapping crossing a 2 MiB boundary and
+fail-closed missing-mapping rejection. This is not yet a full registered core
+accelerator-role `I01` result without persistent GPUVM/isolation evidence. The host was left unbound with
 `igfx` unloaded and no alias. Hardware execution test commands will be
 recorded with the Gate F test implementation; the existing synthetic suite is
 `./run-tests.sh` and is not hardware evidence.

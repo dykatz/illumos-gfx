@@ -372,8 +372,11 @@ bitmap allocator over the BAR0 PTE region; selftest and 1/2/9-page BO jobs were
 runtime-validated with dynamic GGTT bases and repeated reuse.
 Provider-specific default memory-domain selection (memory-domain descriptor
 v4) was runtime-validated with the full synthetic suite and the igfx hardware
-tests. This is not yet a full core accelerator-role `I01` result; GPUVM
-isolation and display validation remain. NVIDIA,
+tests. A restricted per-job 3-level PPGTT path (job descriptor v2 with core VM
+mapping snapshot, missing-mapping rejection and blitter reset fallback) was
+runtime-validated for a 2-page mapping crossing a 2 MiB boundary. This is not
+yet a full core accelerator-role `I01` result; persistent GPUVM isolation,
+fault containment and display validation remain. NVIDIA,
 VirtualBox and ARM remain blocked on hardware/configuration selection. The
 full Gate F pass criteria below still apply.
 
@@ -479,9 +482,10 @@ selected Intel target (`igfx`: Kaby Lake HD Graphics 630, `8086:5912`; profile
 in `docs/gfx/targets.md`, feasibility and staged plan in
 `docs/gfx/igfx-kabylake-feasibility.md`). Restricted accelerator execution
 (self-test, provider registration, core-BO jobs, MSI completion, dynamic
-GGTT allocation and provider-specific default memory-domain selection) is
-runtime-validated; GPUVM/PPGTT isolation remains, and display bring-up remains
-blocked on output-path/VBT enumeration. Runtime hardware experiments await explicit
+GGTT allocation, provider-specific default memory-domain selection and
+restricted per-job PPGTT execution/reset fallback) is runtime-validated; full
+persistent GPUVM/PPGTT isolation and fault-containment work remain, and
+display bring-up remains blocked on output-path/VBT enumeration. Runtime hardware experiments await explicit
 approval. NVIDIA, VirtualBox and ARM targets remain blocked on
 hardware/configuration selection; Gate G remains blocked on pinned external
 userspace integration repositories.

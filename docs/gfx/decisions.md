@@ -386,7 +386,14 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   and role before generic-role or core fallbacks. This provider-specific
   default-domain behavior was runtime-validated with the full synthetic suite
   and the igfx hardware tests, which now use default-domain BO creation and
-  assert `igfx0-mem` for igfx.
+  assert `igfx0-mem` for igfx. Accelerator job descriptors are version 2 and
+  carry the snapshot of a core VM mapping for the job BO; core rejects VM jobs
+  whose BO has no live mapping with `ENOENT`. igfx builds a restricted 3-level
+  per-job PPGTT for that mapping, programs PDP registers through ring LRI plus
+  context state, and has a `GEN6_GDRST` blitter-reset fallback; this was
+  runtime-validated with a 2-page mapping crossing a 2 MiB boundary. Full
+  persistent GPUVM isolation, fault containment and unprivileged submission
+  remain deferred to the later isolation work.
 - Driver recovery is external, not an in-driver self-unload timer: module
   unload requires userland `modunload` and cannot help if attach wedges the
   kernel or loses the console. Approved hardware probes must be loaded/bound

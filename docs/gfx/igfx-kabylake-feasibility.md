@@ -21,8 +21,12 @@ job wait were runtime-validated (`using MSI interrupt`, jobs completed through
 the BCS user interrupt). The fixed GGTT test/job windows were replaced by a
 locked bitmap allocator derived from the BAR0 PTE region; selftest and
 1/2/9-page BO jobs passed with dynamically allocated GGTT bases and repeated
-reuse. No GPUVM/PPGTT isolation, command validation or display programming is
-implemented. The host was left unbound with `igfx` unloaded and SLiM disabled.
+reuse. A restricted per-job 3-level PPGTT path was runtime-validated for a
+2-page mapping crossing a 2 MiB boundary, with missing VM mappings rejected
+and a blitter reset fallback recovering a hung engine. Full persistent
+GPUVM bind/replace/unbind isolation, fault containment and display
+programming are not implemented. The host was left unbound with `igfx`
+unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -139,7 +143,10 @@ separate milestone and is currently blocked on recording the exact output path.
 4. **GPUVM and isolation (`C06`, `C07`, `C08`):** add PPGTT-backed GPUVM
    bind/replace/unbind, translation invalidation, command validation, buffer
    clearing, fault containment and reset/timeout handling. Only then advertise
-   unprivileged accelerator submission.
+   unprivileged accelerator submission. Progress: restricted per-job 3-level
+   PPGTT execution and a blitter reset fallback are runtime-validated; full
+   persistent GPUVM isolation, fault containment and unprivileged submission
+   remain unimplemented.
 5. **Display bring-up (`I02`, `C10`):** enumerate VBT/connectors, select one
    real output, implement atomic plane validation/commit/disable/reset,
    scanout release fences and console recovery. Display-only operation must
@@ -247,6 +254,41 @@ including new combined/split default-domain assertions in `gate_c_bo` and
 cleanup unloaded `igfx` and removed its temporary alias/module/configuration;
 the updated synthetic modules remain loaded. This does not yet constitute
 GPUVM isolation or display evidence.
+
+## Restricted per-job PPGTT result (2026-12-31)
+
+The accelerator job descriptor was extended to v2 with the core VM mapping
+(`gajd_vm_va`, `gajd_vm_length`, `gajd_vm_prot`). Core validates that a job
+supplying both a VM and BO has a live VM mapping, snapshots that mapping into
+the job, and rejects missing mappings with `ENOENT`. Jobs without a VM retain
+the GGTT path.
+
+For VM jobs `igfx` builds a restricted 3-level Gen9 PPGTT for the job BO
+mapping (one PD page and up to two PT pages), programs the PDP registers via
+ring `MI_LOAD_REGISTER_IMM` plus LRC context state, executes the blitter store
+through the GPU virtual address, and tears down the page tables after stopping
+the engine. A `GEN6_GDRST` blitter-reset fallback recovers a timed-out engine;
+this was exercised during bring-up after an earlier PPGTT failure, after which
+selftest and repeated PPGTT jobs passed. Timeout diagnostics also log
+IPEIR/IPEHR.
+
+Runtime validation with the updated `gfxcore`/`igfx` modules passed the full
+synthetic suite and the restricted `igfx` tests. `gate_f_igfx_provider` passed
+and repeated `gate_f_igfx_job` runs passed, including:
+
+```
+igfx: job 180 ppgtt scratch=0x209e000 pd=0x1c2387000 va=0x1ff000 pages=2
+igfx: job 180 worker rc=0
+igfx: job 188 ppgtt scratch=0x209e000 pd=0x1bcf87000 va=0x1ff000 pages=2
+igfx: job 188 worker rc=0
+```
+
+The job test binds a 2-page BO at `0x1ff000` across a 2 MiB boundary, verifies
+CPU readback of the GPU-written pattern, and verifies that a VM job with an
+unbound BO fails closed with `ENOENT`. This is restricted per-job PPGTT
+execution evidence, not full persistent GPUVM isolation, fault-containment
+matrix or unprivileged submission evidence. Host cleanup unloaded `igfx` and
+removed its temporary alias/module/configuration/path entry.
 
 ## Dynamic GGTT allocator result (2026-12-31)
 
