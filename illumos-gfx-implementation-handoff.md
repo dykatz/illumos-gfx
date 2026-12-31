@@ -406,12 +406,15 @@ restricted GT interrupt setup fixed the regression and was hardware-validated
 with HDMIB `edid=present` and all accelerator jobs completing. A read-only
 DDI/HDMI path probe was hardware-validated: HDMIB is selected on DDI B with
 its DDI buffer enabled and transcoder A configured; DPC/DPD DDI buffers are
-disabled. A restricted HDMIB/DDI B/transcoder A scanout commit path is
-implemented using captured firmware pipe timing, the firmware display
+disabled. A restricted HDMIB/DDI B/transcoder A scanout commit path was
+hardware-validated using captured firmware pipe timing, the firmware display
 surface's saved contiguous GGTT PTE range, and display-taskq plane/pipe/DDI
-programming with rollback/restore and reset; it awaits hardware validation. This is not yet a full core accelerator-role
-`I01` result or display `I02`/`C10` evidence; full GPUVM isolation/security,
-full fault containment, PLL/link modesetting and console recovery remain.
+programming with rollback/restore and reset (`gate_f_igfx_scanout: ok
+mode=1920x1080`; commit, replacement/disable/reset release fences and owner
+scanout state passed; no visual output inspection). This is not yet a full
+core accelerator-role `I01` result or display `I02`/`C10` evidence; full GPUVM
+isolation/security, full fault containment, PLL/link modesetting, visual
+verification and console recovery remain.
 NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
 selection. The full Gate F pass criteria below still apply.
 
@@ -530,10 +533,12 @@ regression from GMBUS interrupt masking; masking/clearing display/PCH
 interrupt status/mask registers around restricted GT interrupt setup fixed it
 and was hardware-validated. The read-only DDI/HDMI path probe was also
 hardware-validated (HDMIB/DDI B selected; DDI buffer enabled; transcoder A
-configured). Restricted HDMIB/DDI B/transcoder A scanout programming is
-implemented pending hardware validation. Full GPUVM isolation/security and
-full fault-containment work remain, and display bring-up remains pending
-PLL/link modesetting and console recovery.
+configured). Restricted HDMIB/DDI B/transcoder A scanout programming was
+hardware-validated (`gate_f_igfx_scanout: ok mode=1920x1080`, restricted
+fence/lifecycle evidence without visual output inspection). Full GPUVM
+isolation/security and full fault-containment work remain, and display
+bring-up remains pending PLL/link modesetting, visual verification and
+console recovery.
 `./run-tests.sh --igfx` encodes the approved
 synthetic-plus-igfx validation and cleanup workflow. Runtime hardware
 experiments await explicit approval. NVIDIA, VirtualBox and ARM targets remain blocked on
