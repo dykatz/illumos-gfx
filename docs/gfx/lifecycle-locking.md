@@ -147,6 +147,24 @@ job is collapsed with an active/rerun flag instead of recursion, and every job
 handled by the scheduler holds a temporary reference across activation or
 terminalization so freeing cannot invalidate a scan.
 
+## Provider completion callbacks (Gate D)
+
+`gao_submit` and `gao_cancel` execute with `gfx_lock` held. They must not
+sleep, allocate blocking memory, call any gfx core entry point, or invoke
+another provider. A provider that needs deferred work schedules its own timer
+or interrupt and later calls `gfx_accel_job_complete(provider, job_id, status)`
+from thread or high-level interrupt context; that KPI takes `gfx_lock`, looks
+up the provider and job, and terminalizes the job if it is still active and
+provider-owned. If the provider withdrew, the job was reset, or the job is
+already terminal, the completion is ignored and returns success, so late DMA
+or timer completion cannot double-release storage or change terminal state.
+
+Provider callback bookkeeping uses its own lock (for vgfx, `vs_lock`), always
+acquired after `gfx_lock`. Callback paths release their own lock before
+entering the core KPI, so there is no reverse lock order. Provider detach
+unregisters the role (which cancels bound jobs), drains any in-flight
+completion callbacks, and only then frees provider state.
+
 ## Memory domains
 
 Domains are registry entries with owner, name, capability set, import mask,

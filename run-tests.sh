@@ -209,3 +209,4 @@ fi
 "$TESTDIR/gate_d_vm" "$@"
 "$TESTDIR/gate_d_job" "$@"
 "$TESTDIR/gate_d_sched" "$@"
+"$TESTDIR/gate_d_race" "$@"

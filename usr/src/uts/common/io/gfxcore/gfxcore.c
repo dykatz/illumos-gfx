@@ -80,6 +80,9 @@ typedef struct gfx_provider_inst {
 	uint32_t gpi_sync_count;
 	uint32_t gpi_engine_count;
 	gfx_engine_desc_t gpi_engines[GFX_ACCEL_MAX_ENGINES];
+	boolean_t gpi_has_ops;
+	gfx_accel_ops_t gpi_ops;
+	void *gpi_priv;
 	uint32_t gpi_refcount;
 	boolean_t gpi_published;
 	boolean_t gpi_withdrawn;
@@ -267,6 +270,7 @@ typedef struct gfx_job {
 	uint64_t gjb_delay_ns;
 	uint64_t gjb_seq;
 	boolean_t gjb_timer_pending;
+	boolean_t gjb_provider_active;
 	timeout_id_t gjb_timer_id;
 	gfx_sync_t *gjb_fence;
 	gfx_vm_t *gjb_vm;
@@ -328,7 +332,7 @@ int gfx_core_detach(void);
 int gfx_core_getinfo(ddi_info_cmd_t, void *, void **);
 static int gfx_provider_register_common(gfx_provider_role_t, const void *,
     uint32_t, uint32_t, uint32_t, uint32_t, const char *, uint32_t,
-    const gfx_engine_desc_t *, uint32_t);
+    const gfx_engine_desc_t *, uint32_t, const gfx_accel_ops_t *, void *);
 static int gfx_provider_unregister_common(gfx_provider_role_t, const void *);
 static int gfx_export_vop_open(vnode_t **, int, cred_t *, caller_context_t *);
 static int gfx_export_vop_close(vnode_t *, int, int, offset_t, cred_t *,
@@ -719,10 +723,23 @@ gfx_accel_engines_validate(const gfx_engine_desc_t *engines, uint32_t count)
 }
 
 static int
+gfx_accel_ops_validate(const gfx_accel_ops_t *ops, void *priv)
+{
+	if (ops == NULL)
+		return (priv == NULL ? 0 : EINVAL);
+	if (ops->gao_size != sizeof (*ops) ||
+	    ops->gao_version != GFX_ACCEL_OPS_VERSION ||
+	    ops->gao_submit == NULL)
+		return (EINVAL);
+	return (0);
+}
+
+static int
 gfx_provider_register_common(gfx_provider_role_t role, const void *desc,
     uint32_t size, uint32_t version, uint32_t expected_size,
     uint32_t expected_version, const char *name, uint32_t capabilities,
-    const gfx_engine_desc_t *engines, uint32_t engine_count)
+    const gfx_engine_desc_t *engines, uint32_t engine_count,
+    const gfx_accel_ops_t *ops, void *priv)
 {
 	gfx_provider_inst_t *p;
 	list_t *list;
@@ -738,7 +755,10 @@ gfx_provider_register_common(gfx_provider_role_t role, const void *desc,
 		return (error);
 	if (role == GFX_PROVIDER_ROLE_ACCEL) {
 		error = gfx_accel_engines_validate(engines, engine_count);
-	} else if (engines != NULL || engine_count != 0) {
+		if (error == 0)
+			error = gfx_accel_ops_validate(ops, priv);
+	} else if (engines != NULL || engine_count != 0 ||
+	    ops != NULL || priv != NULL) {
 		error = EINVAL;
 	}
 	if (error != 0)
@@ -781,6 +801,11 @@ gfx_provider_register_common(gfx_provider_role_t role, const void *desc,
 	if (engine_count != 0)
 		(void) memcpy(p->gpi_engines, engines,
 		    engine_count * sizeof (gfx_engine_desc_t));
+	if (ops != NULL) {
+		p->gpi_has_ops = B_TRUE;
+		p->gpi_ops = *ops;
+		p->gpi_priv = priv;
+	}
 	p->gpi_refcount = 1;
 	p->gpi_published = B_FALSE;
 	p->gpi_withdrawn = B_FALSE;
@@ -869,7 +894,8 @@ gfx_display_provider_register(const gfx_display_provider_t *provider)
 	return (gfx_provider_register_common(GFX_PROVIDER_ROLE_DISPLAY,
 	    provider, provider->gdp_size, provider->gdp_version,
 	    sizeof (gfx_display_provider_t), GFX_DISPLAY_PROVIDER_VERSION,
-	    provider->gdp_name, provider->gdp_capabilities, NULL, 0));
+	    provider->gdp_name, provider->gdp_capabilities, NULL, 0, NULL,
+	    NULL));
 }
 
 int
@@ -888,7 +914,8 @@ gfx_accel_provider_register(const gfx_accel_provider_t *provider)
 	    provider, provider->gac_size, provider->gac_version,
 	    sizeof (gfx_accel_provider_t), GFX_ACCEL_PROVIDER_VERSION,
 	    provider->gac_name, provider->gac_capabilities,
-	    provider->gac_engines, provider->gac_engine_count));
+	    provider->gac_engines, provider->gac_engine_count,
+	    provider->gac_ops, provider->gac_priv));
 }
 
 int
@@ -896,6 +923,45 @@ gfx_accel_provider_unregister(const gfx_accel_provider_t *provider)
 {
 	return (gfx_provider_unregister_common(GFX_PROVIDER_ROLE_ACCEL,
 	    provider));
+}
+
+int
+gfx_accel_job_complete(const gfx_accel_provider_t *provider,
+    uint64_t job_id, uint32_t status)
+{
+	gfx_provider_inst_t *p;
+	gfx_job_t *job;
+
+	if (provider == NULL ||
+	    (status != GFX_ACCEL_COMPLETE_OK &&
+	    status != GFX_ACCEL_COMPLETE_ERROR))
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	p = gfx_find_provider_by_desc_locked(GFX_PROVIDER_ROLE_ACCEL,
+	    provider);
+	if (p == NULL) {
+		/* Withdrawn provider: late completion is safely ignored. */
+		mutex_exit(&gfx_lock);
+		return (0);
+	}
+	for (job = list_head(&gfx_jobs); job != NULL;
+	    job = list_next(&gfx_jobs, job)) {
+		if (job->gjb_provider != p ||
+		    (uint64_t)job->gjb_id != job_id)
+			continue;
+		if (job->gjb_state == GFX_JOB_STATE_ACTIVE &&
+		    job->gjb_provider_active) {
+			job->gjb_provider_active = B_FALSE;
+			gfx_job_hold_locked(job);
+			gfx_job_terminalize_locked(job,
+			    status != GFX_ACCEL_COMPLETE_OK);
+			gfx_job_release_locked(job);
+		}
+		break;
+	}
+	mutex_exit(&gfx_lock);
+	return (0);
 }
 
 static int
@@ -3243,6 +3309,14 @@ gfx_job_terminalize_locked(gfx_job_t *job, boolean_t error)
 	if (job->gjb_state == GFX_JOB_STATE_COMPLETED ||
 	    job->gjb_state == GFX_JOB_STATE_ERROR)
 		return;
+	if (job->gjb_provider_active) {
+		job->gjb_provider_active = B_FALSE;
+		if (job->gjb_provider->gpi_has_ops &&
+		    job->gjb_provider->gpi_ops.gao_cancel != NULL)
+			job->gjb_provider->gpi_ops.gao_cancel(
+			    job->gjb_provider->gpi_priv,
+			    (uint64_t)job->gjb_id);
+	}
 	job->gjb_state = error ? GFX_JOB_STATE_ERROR :
 	    GFX_JOB_STATE_COMPLETED;
 	if (job->gjb_fence != NULL) {
@@ -3280,8 +3354,26 @@ gfx_job_activate_locked(gfx_job_t *job)
 {
 	uint64_t us;
 	clock_t ticks;
+	uint32_t engine_id;
+	int error;
 
 	job->gjb_state = GFX_JOB_STATE_ACTIVE;
+	if (job->gjb_provider->gpi_has_ops) {
+		if (job->gjb_queue != NULL)
+			engine_id = job->gjb_queue->gqu_engine;
+		else
+			engine_id =
+			    job->gjb_provider->gpi_engines[0].ged_id;
+		job->gjb_provider_active = B_TRUE;
+		error = job->gjb_provider->gpi_ops.gao_submit(
+		    job->gjb_provider->gpi_priv, (uint64_t)job->gjb_id,
+		    engine_id, job->gjb_flags, job->gjb_delay_ns);
+		if (error == 0)
+			return;
+		job->gjb_provider_active = B_FALSE;
+		gfx_job_terminalize_locked(job, B_TRUE);
+		return;
+	}
 	if ((job->gjb_flags & GFX_JOB_FLAG_TEST_STUCK) != 0)
 		return;
 	if ((job->gjb_flags & GFX_JOB_FLAG_TEST_DELAYED) != 0) {

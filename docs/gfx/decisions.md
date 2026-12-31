@@ -3,11 +3,11 @@
 ## Status
 
 Gate A, Gate C and Gate D (synchronization, accelerator jobs, VM bind/unbind
-transactions, role-scoped reset and optional scheduler helpers) are implemented
-and runtime-tested on illumos (`gate_d_sync`, `gate_d_withdraw`, `gate_d_vm`,
-`gate_d_job`, `gate_d_sched`).  Provider-callback completion, reset-race
-stress, plus Gate E objects (display ownership and first-class scanout), remain
-future work.  Physical hardware profiles are blocked in `docs/gfx/targets.md`.
+transactions, role-scoped reset, scheduler helpers and provider-certified
+completion) are implemented and runtime-tested on illumos (`gate_d_sync`,
+`gate_d_withdraw`, `gate_d_vm`, `gate_d_job`, `gate_d_sched`, `gate_d_race`).
+Gate E objects (display ownership and first-class scanout) remain future work.
+Physical hardware profiles are blocked in `docs/gfx/targets.md`.
 
 The full roadmap remains in `illumos-gfx-implementation-handoff.md`. Lifetime
 rationale is in `docs/gfx/lifecycle-locking.md`.
@@ -104,9 +104,24 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   reset (`GFX_RESET_FLAG_TEST_FAIL`) returns `EIO` and leaves jobs active and
   storage pinned so failure is never mistaken for reclamation. VM bindings
   remain valid across reset; provider translation invalidation is internal.
+- Accelerator provider KPI version 3 adds optional `gfx_accel_ops_t`
+  callbacks. `gao_submit(priv, job_id, engine, flags, delay_ns)` is called with
+  the core lock held when a job is dispatched; it must not sleep or call any
+  gfx core entry point and returns 0 to accept execution or an error to
+  terminalize the job with `ERROR`. `gao_cancel(priv, job_id)` is called with
+  the core lock held when an active provider-dispatched job is terminalized by
+  reset, withdrawal or dependency error. Providers report completion later
+  through `gfx_accel_job_complete(provider, job_id, status)`, which is safe
+  from thread or high-level interrupt context; late, duplicate or post-reset
+  completions are ignored without changing terminal state or reclaiming
+  storage early. Providers without callbacks keep the core controlled test
+  completion source.
+- Job execution is therefore asynchronous under provider-certified completion;
+  userspace waits on the job's completion fence or queries job state rather
+  than expecting immediate completion from submission.
 - Controlled Gate D test execution flags (`GFX_JOB_FLAG_TEST_DELAYED`,
-  `TEST_FAIL`, `TEST_STUCK`) stand in for provider execution and are not
-  hardware evidence.
+  `TEST_FAIL`, `TEST_STUCK`) are interpreted by the vgfx provider callback to
+  stand in for hardware execution and are not hardware evidence.
 
 ## Accelerator engines, queues and scheduler helpers
 

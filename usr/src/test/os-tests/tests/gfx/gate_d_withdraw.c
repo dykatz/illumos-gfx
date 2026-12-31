@@ -123,6 +123,7 @@ main(int argc, char *argv[])
 	gfx_ioc_vm_query_t vmq;
 	gfx_ioc_bo_create_t bo;
 	gfx_ioc_job_submit_t js;
+	gfx_ioc_job_submit_t jd;
 	gfx_ioc_job_query_t jq;
 	long page_size;
 	uint64_t base = 0;
@@ -131,6 +132,8 @@ main(int argc, char *argv[])
 	uint32_t map = 0;
 	uint32_t job = 0;
 	uint32_t job_fence = 0;
+	uint32_t delayed_job = 0;
+	uint32_t delayed_fence = 0;
 	uint32_t newvm = 0;
 	uint32_t fence = 0;
 	uint32_t objid = 0;
@@ -151,6 +154,7 @@ main(int argc, char *argv[])
 	(void) memset(&vmc, 0, sizeof (vmc));
 	(void) memset(&bo, 0, sizeof (bo));
 	(void) memset(&js, 0, sizeof (js));
+	(void) memset(&jd, 0, sizeof (jd));
 	page_size = sysconf(_SC_PAGESIZE);
 	if (page_size <= 0)
 		return (EXIT_FAILURE);
@@ -198,6 +202,17 @@ main(int argc, char *argv[])
 	}
 	job = js.gjs_job_handle;
 	job_fence = js.gjs_fence_handle;
+	jd.gjs_flags = GFX_JOB_FLAG_TEST_DELAYED;
+	jd.gjs_signal_delay_ns = 300ULL * 1000ULL * 1000ULL;
+	jd.gjs_token = 79;
+	if (gfx_job_submit(render, &jd) != 0 ||
+	    jd.gjs_state != GFX_JOB_STATE_ACTIVE) {
+		(void) fprintf(stderr, "delayed job submit: %s\n",
+		    strerror(errno));
+		goto out;
+	}
+	delayed_job = jd.gjs_job_handle;
+	delayed_fence = jd.gjs_fence_handle;
 	if (gfx_sync_export(render, job_fence, GFX_EXPORT_FENCE_RIGHTS,
 	    &objid, &job_fence_fd) != 0) {
 		(void) fprintf(stderr, "export job fence: %s\n",
@@ -302,6 +317,12 @@ main(int argc, char *argv[])
 		    "withdrawn job fence did not report ERROR\n");
 		goto out;
 	}
+	if (gfx_job_query(render, delayed_job, &jq) != 0 ||
+	    jq.gjq_state != GFX_JOB_STATE_ERROR) {
+		(void) fprintf(stderr,
+		    "withdrawn delayed job was not terminalized\n");
+		goto out;
+	}
 	if (gfx_vm_query(render, vm, &vmq) != 0 ||
 	    vmq.gvq_mappings != 1 ||
 	    vmq.gvq_bound_bytes != (uint64_t)page_size * 2) {
@@ -377,6 +398,21 @@ main(int argc, char *argv[])
 	}
 	job = 0;
 	job_fence = 0;
+	/* Give any stale provider timer a chance to fire and be ignored. */
+	(void) usleep(400 * 1000);
+	if (gfx_job_query(render, delayed_job, &jq) != 0 ||
+	    jq.gjq_state != GFX_JOB_STATE_ERROR) {
+		(void) fprintf(stderr,
+		    "late provider timer altered withdrawn job\n");
+		goto out;
+	}
+	if (gfx_job_destroy(render, delayed_job) != 0 ||
+	    gfx_sync_destroy(render, delayed_fence) != 0) {
+		(void) fprintf(stderr, "delayed job teardown failed\n");
+		goto out;
+	}
+	delayed_job = 0;
+	delayed_fence = 0;
 	if (gfx_bo_destroy(render, bo.gbc_handle) != 0) {
 		(void) fprintf(stderr, "quarantined BO destroy failed\n");
 		goto out;
@@ -409,6 +445,10 @@ out:
 		(void) gfx_job_destroy(render, job);
 	if (job_fence != 0)
 		(void) gfx_sync_destroy(render, job_fence);
+	if (delayed_job != 0)
+		(void) gfx_job_destroy(render, delayed_job);
+	if (delayed_fence != 0)
+		(void) gfx_sync_destroy(render, delayed_fence);
 	if (vm != 0)
 		(void) gfx_vm_destroy(render, vm);
 	if (bo.gbc_handle != 0)

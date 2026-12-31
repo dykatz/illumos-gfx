@@ -182,7 +182,8 @@ main(int argc, char *argv[])
 	/* 2. Immediate job completes and signals its completion fence. */
 	if (submit_job(render, GFX_JOB_FLAG_NONE, 0, 0, 1, 0, &js) != 0)
 		goto out;
-	if (js.gjs_state != GFX_JOB_STATE_COMPLETED ||
+	if (expect_ok(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
+	    ms(1000)), "wait job fence") != 0 ||
 	    expect_ok(gfx_sync_query(render, js.gjs_fence_handle, &sq),
 	    "query job fence") != 0 ||
 	    sq.gsq_status != GFX_SYNC_STATUS_SIGNALED ||
@@ -190,7 +191,7 @@ main(int argc, char *argv[])
 	    "query job") != 0 ||
 	    jq.gjq_state != GFX_JOB_STATE_COMPLETED ||
 	    expect_ok(gfx_sync_wait_one(render, js.gjs_fence_handle, 0, 0),
-	    "wait job fence") != 0) {
+	    "rewait job fence") != 0) {
 		(void) fprintf(stderr, "immediate job mismatch\n");
 		goto out;
 	}
@@ -203,9 +204,11 @@ main(int argc, char *argv[])
 	/* 3. Immediate failure propagates to job state and fence error. */
 	if (submit_job(render, GFX_JOB_FLAG_TEST_FAIL, 0, 0, 2, 0, &js) != 0)
 		goto out;
-	if (js.gjs_state != GFX_JOB_STATE_ERROR ||
-	    expect_errno(gfx_sync_wait_one(render, js.gjs_fence_handle, 0, 0),
-	    EIO, "wait failed job fence") != 0 ||
+	if (expect_errno(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
+	    ms(1000)), EIO, "wait failed job fence") != 0 ||
+	    expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
+	    "query failed job") != 0 ||
+	    jq.gjq_state != GFX_JOB_STATE_ERROR ||
 	    expect_ok(gfx_sync_query(render, js.gjs_fence_handle, &sq),
 	    "query failed fence") != 0 ||
 	    sq.gsq_status != GFX_SYNC_STATUS_ERROR) {

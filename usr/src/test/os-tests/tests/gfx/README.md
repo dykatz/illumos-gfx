@@ -31,6 +31,7 @@ make
 ./gate_d_vm /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_job /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_sched /dev/gfx/display0 /dev/gfx/render0
+./gate_d_race /dev/gfx/display0 /dev/gfx/render0
 ```
 
 The tests are not installed by the package.
@@ -88,7 +89,8 @@ Delayed completion uses the Gate D controlled test source
 (`GFX_SYNC_FLAG_TEST_DELAYED`), not hardware execution.
 
 `gate_d_withdraw` covers provider-death terminalization: withdrawing the
-synthetic provider errors fences and jobs bound to that role, a blocked fence
+synthetic provider errors fences and jobs bound to that role (including a
+delayed provider-dispatched job whose timer is drained), a blocked fence
 or job-fence waiter returns `EIO`, a poll waiter sees `POLLERR`, the
 quarantined fence reports `ERROR` status, an active job reports `ERROR` while
 its VM binding and BO storage stay pinned, new mutations on the withdrawn role
@@ -103,6 +105,14 @@ VA range and alignment validation, rights, overlap (`EEXIST`), missing unbind
 display-node rejection (`ENOTTY`), VM binding pinning BO storage until final
 release, open-close cleanup, and concurrent bind/unbind contention from two
 processes.
+
+### Gate D reset and concurrency races
+
+`gate_d_race` covers provider-certified completion after reset (late
+completion is ignored), concurrent job submission and reset from multiple
+processes (including a shared queue), concurrent VM bind/unbind and reset, and
+queue destruction racing with submission; it verifies all accepted work
+reaches a terminal state and accounting returns to baseline.
 
 ### Gate D jobs and reset
 
@@ -123,4 +133,5 @@ failed reset (`EIO`) retaining active job storage, successful reset
 terminalizing jobs, admission limits (`ENOSPC`), token idempotency, copyout
 failure acceptance recovery and token reuse after handle destruction. Job
 execution uses the controlled test flags (`TEST_DELAYED`, `TEST_FAIL`,
-`TEST_STUCK`) and is not hardware evidence.
+`TEST_STUCK`) interpreted by the vgfx provider callback and is not hardware
+evidence; provider-certified completion is asynchronous.
