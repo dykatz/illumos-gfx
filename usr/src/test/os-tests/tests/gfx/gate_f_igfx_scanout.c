@@ -139,6 +139,7 @@ main(int argc, char *argv[])
 	uint32_t commit1 = 0, cfence1 = 0, rfence1 = 0;
 	uint32_t commit2 = 0, cfence2 = 0, rfence2 = 0;
 	uint32_t commit3 = 0, cfence3 = 0, rfence3 = 0;
+	uint32_t reset_before = 0;
 	uint32_t i;
 	int have_selected = 0;
 	int display = -1;
@@ -309,10 +310,17 @@ main(int argc, char *argv[])
 	rfence3 = c.gdc_release_fence_handle;
 	if (expect_ok(gfx_sync_wait_one(display, cfence3, 0,
 	    IGFX_SCANOUT_TIMEOUT_NS), "reset base completion") != 0 ||
-	    expect_ok(gfx_display_reset(display,
+	    expect_ok(gfx_display_owner_query(display, &owner),
+	    "owner query") != 0) {
+		(void) fprintf(stderr, "reset base query mismatch\n");
+		goto out;
+	}
+	reset_before = owner.gdo_reset_count;
+	if (expect_ok(gfx_display_reset(display,
 	    GFX_DISPLAY_RESET_FLAG_NONE), "display reset") != 0 ||
 	    expect_ok(gfx_display_owner_query(display, &owner),
-	    "owner query") != 0 || owner.gdo_reset_count != 1 ||
+	    "owner query") != 0 ||
+	    owner.gdo_reset_count != reset_before + 1 ||
 	    owner.gdo_active_scanouts != 0 ||
 	    query_fence(display, rfence3, GFX_SYNC_STATUS_SIGNALED,
 	    "reset release fence") != 0) {
