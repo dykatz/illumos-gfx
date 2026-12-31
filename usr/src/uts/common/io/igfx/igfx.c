@@ -154,6 +154,7 @@ struct igfx_state {
 	uint32_t	is_display_vsync;
 	uint32_t	is_display_pipesrc;
 	uint32_t	is_display_pipeconf;
+	uint32_t	is_display_dspcntr;
 	uint32_t	is_display_ddi_buf;
 	uint32_t	is_display_port_clk_sel;
 	uint32_t	is_display_stride;
@@ -2559,6 +2560,9 @@ igfx_display_disable_locked(igfx_state_t *st)
 	igfx_mmio_write32(st, IGFX_DSPCNTR_A, 0);
 	(void) igfx_mmio_read32(st, IGFX_DSPCNTR_A);
 	igfx_display_restore_orig_locked(st);
+	if (st->is_display_dspcntr != 0)
+		igfx_mmio_write32(st, IGFX_DSPCNTR_A,
+		    st->is_display_dspcntr);
 	st->is_scanout_active = B_FALSE;
 	st->is_scanout_commit = 0;
 }
@@ -3108,6 +3112,7 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		st->is_display_vsync = vsync;
 		st->is_display_pipesrc = pipesrc;
 		st->is_display_pipeconf = pipeconf;
+		st->is_display_dspcntr = dspcntr;
 		st->is_display_ddi_buf = ddi_buf;
 		st->is_display_port_clk_sel = port_clk;
 		cmn_err(CE_NOTE,
@@ -3149,7 +3154,6 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		    vtotal != 0 &&
 		    (port_clk & IGFX_PORT_CLK_SEL_MASK) !=
 		    IGFX_PORT_CLK_SEL_NONE &&
-		    (dspcntr & IGFX_DSPCNTR_ENABLE) != 0 &&
 		    dspsurf != 0xffffffffU &&
 		    (dspsurf & (PAGESIZE - 1)) == 0 &&
 		    surf_pages > 0 && surf_pages <= IGFX_DISPLAY_MAX_PAGES &&
