@@ -478,6 +478,21 @@ igfx_setup()
 		}
 	fi
 	$PRIV chmod 0666 "$IGFX_RENDER_NODE"
+
+	#
+	# Remove the temporary PCI alias as soon as the device is attached.
+	# The device stays attached, but a later panic during the test run will
+	# not leave an auto-binding alias behind for the next boot.
+	#
+	$PRIV sh -c '
+		f=/etc/driver_aliases
+		tmp=$(mktemp /tmp/gfx-alias.XXXXXX) || exit 0
+		grep -F -v "igfx \"$1\"" "$f" > "$tmp" 2>/dev/null || true
+		grep -F -v "igfx \"$2\"" "$tmp" > "$tmp.2" 2>/dev/null ||
+		    true
+		cat "$tmp.2" > "$f"
+		rm -f "$tmp" "$tmp.2"
+	' sh "$IGFX_PCI_ALIAS" "pciex8086,5912" >/dev/null 2>&1 || true
 	print "igfx render node: $IGFX_RENDER_NODE"
 }
 

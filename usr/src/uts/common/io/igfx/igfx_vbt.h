@@ -33,6 +33,8 @@ typedef struct igfx_vbt_child {
 typedef struct igfx_vbt_info {
 	boolean_t	ivi_found;
 	boolean_t	ivi_bdb_found;
+	boolean_t	ivi_from_opregion;
+	uint32_t	ivi_opregion_addr;
 	uint32_t	ivi_rom_addr;
 	uint32_t	ivi_rom_size;
 	uint32_t	ivi_vbt_offset;

@@ -36,6 +36,7 @@
 #include <sys/atomic.h>
 #include <sys/list.h>
 #include <sys/ddi_intr.h>
+#include <sys/time.h>
 #include <sys/stddef.h>
 
 #include <sys/gfx/gfx.h>
@@ -2410,6 +2411,24 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 
 	if (cmd != DDI_ATTACH)
 		return (DDI_FAILURE);
+
+	/*
+	 * Bring-up properties may perform hardware access or display/VBT
+	 * probing.  Refuse them during early boot so a stale temporary driver
+	 * alias/configuration left by a crashed validation run cannot cause a
+	 * boot loop; normal runtime binding happens well after this window.
+	 */
+	if (gethrtime() < (hrtime_t)60 * 1000000000LL &&
+	    (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "bringup_selftest", 0) != 0 ||
+	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "bringup_provider", 0) != 0 ||
+	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "bringup_display", 0) != 0)) {
+		cmn_err(CE_WARN,
+		    "igfx: refusing bring-up attach during early boot");
+		return (DDI_FAILURE);
+	}
 
 	instance = ddi_get_instance(dip);
 	if (ddi_soft_state_zalloc(igfx_state, instance) != DDI_SUCCESS)
