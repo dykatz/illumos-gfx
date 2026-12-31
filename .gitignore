@@ -33,3 +33,4 @@ pics/
 /usr/src/test/os-tests/tests/gfx/gate_c_bo
 /usr/src/test/os-tests/tests/gfx/gate_c_withdraw
 /usr/src/test/os-tests/tests/gfx/gate_c_fault
+/usr/src/test/os-tests/tests/gfx/gate_c_baseline

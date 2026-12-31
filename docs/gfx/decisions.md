@@ -1,8 +1,8 @@
 # Gfx Decisions
 
-Status: experimental; Gate C storage, quarantine, constraints and fault
-injection code is implemented; remaining acceptance work is accounting
-baselines and later-gate scanout/job withdrawal.
+Status: experimental; Gate C storage, quarantine, constraints, fault injection
+and accounting-baseline verification code is implemented; remaining acceptance
+work is later-gate scanout/job withdrawal.
 
 ## Initial decisions
 
@@ -116,6 +116,9 @@ baselines and later-gate scanout/job withdrawal.
 - Prototype accounting is bounded by `GFX_BO_MAX_BYTES` globally and
   `GFX_BO_CLIENT_MAX_BYTES` per creating open, in addition to each domain's
   `gmd_max_bytes`. These are prototype limits, not final resource policy.
+  `GFX_IOC_BO_ACCOUNTING` exposes global, creating-client and selected-domain
+  byte/count baselines so tests and diagnostics can verify that every handle,
+  export, attachment and mapping reference is accounted for and released.
 - CPU mappings use the native `devmap` framework on the display/render node.
   The `mmap` offset encodes the per-open handle in the high 32 bits and a
   page-aligned BO offset in the low 32 bits. Thirty-two-bit consumers must use
@@ -138,10 +141,9 @@ baselines and later-gate scanout/job withdrawal.
 
 ## Open decisions
 
-- Gate A, Gate C storage/mapping/sharing and provider withdrawal/quarantine
-  runtime tests pass on illumos. Synthetic constraints and fault injection are
-  implemented with runtime proof pending; remaining Gate C acceptance work is
-  explicit accounting-baseline verification and deferred scanout/job
+- Gate A, Gate C storage/mapping/sharing, provider withdrawal/quarantine,
+  synthetic constraints, fault injection and accounting-baseline runtime tests
+  pass on illumos. Remaining Gate C acceptance work is deferred scanout/job
   withdrawal cases.
 - Minor naming and devfsadm rules for `/dev/gfx/displayN` and `/dev/gfx/renderN`
   require an illumos integration test before this node implementation is

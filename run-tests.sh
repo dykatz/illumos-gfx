@@ -174,3 +174,4 @@ fi
 "$TESTDIR/gate_c_bo" "$@"
 "$TESTDIR/gate_c_withdraw" "$@"
 "$TESTDIR/gate_c_fault" "$@"
+"$TESTDIR/gate_c_baseline" "$@"

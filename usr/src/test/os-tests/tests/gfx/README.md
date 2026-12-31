@@ -5,7 +5,7 @@ These tests require an illumos execution environment with the in-tree `gfx`,
 
 The repository-level `run-tests.sh` script builds the tree, builds the Gate A and
 Gate C tests, installs/loads the modules with root or `pfexec`, sets the runtime
-linker paths to the proto-area libraries and runs both tests:
+linker paths to the proto-area libraries and runs the tests:
 
     ./run-tests.sh [/dev/gfx/display0 /dev/gfx/render0]
 
@@ -21,6 +21,9 @@ With the modules loaded, run:
 
     ./gate_a_fd /dev/gfx/display0 /dev/gfx/render0
     ./gate_c_bo /dev/gfx/display0 /dev/gfx/render0
+    ./gate_c_withdraw /dev/gfx/display0 /dev/gfx/render0
+    ./gate_c_fault /dev/gfx/display0 /dev/gfx/render0
+    ./gate_c_baseline /dev/gfx/display0 /dev/gfx/render0
 
 ## Gate A exported-FD proof
 
@@ -70,12 +73,25 @@ be marked PASS.
 `gate_c_fault` covers:
 
 - display-domain address-limit rejection with `ENOSPC`;
-- one-page display mapping segment limit and rejection of larger mappings
-  with `ENOTSUP`;
+- one-page display mapping segment limit and rejection of larger mappings;
 - IOMMU-requirement rejection independent of import capability acceptance;
 - injected BO allocation failure with `ENOMEM` and accounting rollback;
 - injected attachment failure with `ENOMEM` and attachment-count rollback; and
-- injected mapping failure with `ENOMEM` and mapping-reference rollback.
+- injected mapping failure and mapping-reference rollback. The devmap layer
+  exposes constraint and injected mapping failures to `mmap(2)` as `ENXIO`.
+
+## Gate C accounting baseline
+
+`gate_c_baseline` uses `GFX_IOC_BO_ACCOUNTING` to verify:
+
+- global, per-client and per-domain byte and object counters increment on BO
+  creation;
+- mapping and attachment counts increment independently;
+- destroying the creating handle leaves the charge while export, attachment or
+  mapping references remain;
+- each reference release removes only its own count; and
+- after all references are gone, counters return to the captured baseline and
+  a full `GFX_BO_CLIENT_MAX_BYTES` allocation succeeds.
 
 ## First-checkpoint contract coverage
 

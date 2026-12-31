@@ -293,17 +293,19 @@ reload while old references remain live. Both pass on illumos with `gfx`,
 `gfxcore` and `vgfx` loaded. Memory domains now carry address, segment and
 IOMMU constraints plus synthetic failure-injection flags; `vgfx` registers
 constrained/failing domains and `gate_c_fault` exercises deterministic
-rejection and rollback for allocation, attachment and mapping paths. Runtime
-proof for `gate_c_fault` is still pending.
+rejection and rollback for allocation, attachment and mapping paths. Both
+`gate_c_withdraw` and `gate_c_fault` pass on illumos. Note that the devmap
+layer reports constraint and injected mapping failures to `mmap(2)` as
+`ENXIO`, while the internal devmap entry returns `ENOTSUP` or `ENOMEM`.
+`GFX_IOC_BO_ACCOUNTING` exposes global, creating-client and per-domain
+accounting counters; `gate_c_baseline` verifies that each handle, export,
+attachment and mapping retains its charge until final release, that all
+counters return to baseline, and that a full client-limit allocation succeeds
+afterwards.
 
 Remaining Gate C acceptance work:
 
-1. Accounting baseline verification. Expose observable global, per-client and
-   per-domain counters, or add a test that releases every handle, export,
-   mapping and attachment and verifies a subsequent full-limit allocation
-   succeeds with charges returned to baseline.
-
-2. Scanned-out and job-referenced withdrawal cases. These require scanout and
+1. Scanned-out and job-referenced withdrawal cases. These require scanout and
    job objects from later gates. Either add synthetic hold references in the
    Gate C test or explicitly record this portion as deferred until Gate D/E
    objects exist; either way, do not claim these cases as covered now.

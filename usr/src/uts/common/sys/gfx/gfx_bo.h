@@ -91,10 +91,27 @@ typedef struct gfx_ioc_bo_detach {
 	uint32_t gbx_reserved;
 } gfx_ioc_bo_detach_t;
 
+typedef struct gfx_ioc_bo_accounting {
+	uint32_t gbz_size;
+	uint32_t gbz_version;
+	char gbz_domain[GFX_MEMORY_DOMAIN_NAME_MAX];
+	uint64_t gbz_client_bytes;
+	uint64_t gbz_domain_bytes;
+	uint64_t gbz_global_bytes;
+	uint32_t gbz_client_handles;
+	uint32_t gbz_client_attachments;
+	uint32_t gbz_domain_bos;
+	uint32_t gbz_domain_attachments;
+	uint32_t gbz_domain_mappings;
+	uint32_t gbz_global_bos;
+	uint32_t gbz_reserved[3];
+} gfx_ioc_bo_accounting_t;
+
 #define	GFX_IOC_BO_CREATE	_IOWR('G', 0x20, gfx_ioc_bo_create_t)
 #define	GFX_IOC_BO_QUERY	_IOWR('G', 0x21, gfx_ioc_bo_query_t)
 #define	GFX_IOC_BO_DESTROY	_IOW('G', 0x22, gfx_ioc_bo_destroy_t)
 #define	GFX_IOC_BO_ATTACH	_IOWR('G', 0x23, gfx_ioc_bo_attach_t)
 #define	GFX_IOC_BO_DETACH	_IOW('G', 0x24, gfx_ioc_bo_detach_t)
+#define	GFX_IOC_BO_ACCOUNTING	_IOWR('G', 0x25, gfx_ioc_bo_accounting_t)
 
 #endif /* _SYS_GFX_GFX_BO_H */

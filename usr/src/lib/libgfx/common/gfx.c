@@ -200,6 +200,28 @@ gfx_bo_detach(int fd, uint32_t attachment_id)
 }
 
 int
+gfx_bo_accounting(int fd, const char *domain,
+    gfx_ioc_bo_accounting_t *out)
+{
+	gfx_ioc_bo_accounting_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gbz_size = sizeof (ent);
+	ent.gbz_version = GFX_BO_VERSION;
+	if (domain != NULL)
+		(void) strlcpy(ent.gbz_domain, domain,
+		    sizeof (ent.gbz_domain));
+	if (ioctl(fd, GFX_IOC_BO_ACCOUNTING, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
 gfx_bo_export(int fd, uint32_t handle, uint32_t rights,
     uint32_t *object_id, int *out_fd)
 {

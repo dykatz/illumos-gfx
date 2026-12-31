@@ -205,6 +205,7 @@ static int gfx_ioc_bo_query(dev_t, intptr_t, int);
 static int gfx_ioc_bo_destroy(dev_t, intptr_t, int);
 static int gfx_ioc_bo_attach(dev_t, intptr_t, int);
 static int gfx_ioc_bo_detach(dev_t, intptr_t, int);
+static int gfx_ioc_bo_accounting(dev_t, intptr_t, int);
 static gfx_open_t *gfx_open_find_locked(minor_t);
 static boolean_t gfx_export_type_rights_valid(uint32_t, uint32_t);
 
@@ -1365,6 +1366,84 @@ gfx_ioc_bo_detach(dev_t dev, intptr_t arg, int mode)
 }
 
 static int
+gfx_ioc_bo_accounting(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_bo_accounting_t ent;
+	gfx_open_t *op;
+	gfx_memory_domain_entry_t *domain;
+	gfx_provider_role_t role;
+	gfx_bo_handle_t *gbh;
+	gfx_bo_attachment_t *gba;
+	gfx_bo_t *bo;
+	uint32_t count;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gbz_size != sizeof (ent) ||
+	    ent.gbz_version != GFX_BO_VERSION || ent.gbz_reserved[0] != 0 ||
+	    ent.gbz_reserved[1] != 0 || ent.gbz_reserved[2] != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	if (op == NULL || op->go_closed || op->go_provider == NULL) {
+		mutex_exit(&gfx_lock);
+		return (ENXIO);
+	}
+	role = op->go_provider->gpi_role;
+	if (ent.gbz_domain[0] == '\0')
+		domain = gfx_default_memory_domain_locked(role);
+	else
+		domain = gfx_find_memory_domain_by_name_locked(ent.gbz_domain);
+	if (domain == NULL) {
+		mutex_exit(&gfx_lock);
+		return (ENOENT);
+	}
+	if (!gfx_bo_domain_role_allowed(domain, role)) {
+		mutex_exit(&gfx_lock);
+		return (EACCES);
+	}
+
+	count = 0;
+	for (gbh = list_head(&op->go_bo_handles); gbh != NULL;
+	    gbh = list_next(&op->go_bo_handles, gbh)) {
+		count++;
+	}
+	ent.gbz_client_handles = count;
+
+	count = 0;
+	for (gba = list_head(&op->go_attachments); gba != NULL;
+	    gba = list_next(&op->go_attachments, gba)) {
+		count++;
+	}
+	ent.gbz_client_attachments = count;
+
+	count = 0;
+	ent.gbz_domain_mappings = 0;
+	for (bo = list_head(&gfx_bos); bo != NULL;
+	    bo = list_next(&gfx_bos, bo)) {
+		count++;
+		if (bo->gbo_domain != domain)
+			continue;
+		ent.gbz_domain_mappings += bo->gbo_mapping_count;
+	}
+
+	ent.gbz_client_bytes = op->go_bo_bytes;
+	ent.gbz_domain_bytes = domain->gmde_bytes;
+	ent.gbz_domain_bos = domain->gmde_bo_count;
+	ent.gbz_domain_attachments = domain->gmde_attachment_count;
+	ent.gbz_global_bytes = gfx_bo_bytes;
+	ent.gbz_global_bos = count;
+	(void) strlcpy(ent.gbz_domain, domain->gmde_name,
+	    sizeof (ent.gbz_domain));
+	mutex_exit(&gfx_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+static int
 gfx_bo_mapping_validate(gfx_bo_handle_t *gbh, offset_t off, size_t len)
 {
 	gfx_bo_t *bo = gbh->gbh_bo;
@@ -2108,6 +2187,8 @@ gfx_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gfx_ioc_bo_attach(dev, arg, mode));
 	if (cmd == GFX_IOC_BO_DETACH)
 		return (gfx_ioc_bo_detach(dev, arg, mode));
+	if (cmd == GFX_IOC_BO_ACCOUNTING)
+		return (gfx_ioc_bo_accounting(dev, arg, mode));
 	if (cmd == GFX_IOC_EXPORT)
 		return (gfx_ioc_export_common(dev, arg, mode));
 	if (cmd == GFX_IOC_IMPORT)

@@ -103,8 +103,10 @@ main(int argc, char *argv[])
 	 */
 	map = mmap(NULL, (size_t)page_size * 2, PROT_READ | PROT_WRITE,
 	    MAP_SHARED, display, (off_t)local.gbc_mmap_offset);
-	if (map != MAP_FAILED || errno != ENOTSUP) {
-		(void) fprintf(stderr, "segment-limit mapping was allowed\n");
+	if (map != MAP_FAILED || errno != ENXIO) {
+		(void) fprintf(stderr,
+		    "segment-limit mapping map=%p errno=%d (%s)\n",
+		    map, errno, strerror(errno));
 		goto out;
 	}
 	map = mmap(NULL, (size_t)page_size, PROT_READ | PROT_WRITE,
@@ -208,8 +210,10 @@ main(int argc, char *argv[])
 	}
 	map = mmap(NULL, (size_t)page_size, PROT_READ | PROT_WRITE,
 	    MAP_SHARED, display, (off_t)fail_map_bo.gbc_mmap_offset);
-	if (map != MAP_FAILED || errno != ENOMEM) {
-		(void) fprintf(stderr, "injected mapping failure missing\n");
+	if (map != MAP_FAILED || errno != ENXIO) {
+		(void) fprintf(stderr,
+		    "injected mapping failure map=%p errno=%d (%s)\n",
+		    map, errno, strerror(errno));
 		goto out;
 	}
 	if (gfx_bo_query(display, fail_map_bo.gbc_handle, &query) != 0 ||
