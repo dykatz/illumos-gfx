@@ -550,11 +550,13 @@ live detach/unload withdrawal. An approved `./run-tests.sh --igfx` run passed
 (`rc=0`) with both recovery modes, seven `display restore ok` logs (2025 PTEs
 and `dspcntr=0x0`/`surf=0x0` matching) and no mismatch/failure. Visual
 console/panel observation remains a separate manual check and was not
-performed on the SSH-only host. P0.2 mode discovery is implemented (EDID
-base-block detailed-timing parser, `GDI_IOC_DISPLAY_MODES`,
-`gdo_get_modes` provider ops version 2, `gate_f_igfx_modes` and synthetic
-negative checks) but not yet hardware-validated; PLL/HDMI modesetting remains
-pending. Runtime hardware experiments await explicit approval. NVIDIA, VirtualBox and ARM targets remain blocked on
+performed on the SSH-only host. P0.2 mode discovery is implemented and hardware-validated (EDID base-block
+detailed-timing parser, `GDI_IOC_DISPLAY_MODES`, `gdo_get_modes` provider ops
+version 2, `gate_f_igfx_modes` and synthetic negative checks): an approved
+`./run-tests.sh --igfx` run passed (`rc=0`) with `gate-f-igfx-modes: ok
+connectors=4 modes=2 preferred=1920x1080@60`, HDMIB reporting 1920x1080@60
+and 1366x768@60 detailed timings. PLL/HDMI modesetting remains pending.
+Runtime hardware experiments await explicit approval. NVIDIA, VirtualBox and ARM targets remain blocked on
 hardware/configuration selection; Gate G remains blocked on pinned external
 userspace integration repositories.
 

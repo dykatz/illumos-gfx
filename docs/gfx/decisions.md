@@ -414,7 +414,12 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   timings into a bounded per-connector list and rejects malformed/out-of-range
   descriptors; standard/inferred timings and extension blocks are not
   fabricated. Mode query is role-checked and validates provider output before
-  copyout; PLL/HDMI modesetting is not yet enabled.
+  copyout; PLL/HDMI modesetting is not yet enabled. An approved
+  `./run-tests.sh --igfx` run passed (`rc=0`) with
+  `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB
+  EDID detailed timings are 1920x1080@60 (148.5 MHz, htotal 2200, vtotal
+  1125, flags 0xe) and 1366x768@60 (85.5 MHz, htotal 1792, vtotal 798, flags
+  0x6), and synthetic malformed/role/connector checks passed.
 - An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):
   it validates `8086:5912`, maps BAR0/BAR2/BAR4 through DDI, exercises Gen9
   forcewake and status reads, and has a property-gated restricted blitter

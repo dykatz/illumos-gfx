@@ -779,17 +779,23 @@ console/panel observation was not performed on the SSH-only host and remains a
 manual check; the automated result is register/PTE restoration and lifecycle
 evidence, not visual console acceptance.
 
-P0.2 mode discovery is now implemented: EDID base-block detailed timings are
-parsed into explicit `gdi_display_mode_desc_t` timing records, stored per
-connector, and exposed through the new `GDI_IOC_DISPLAY_MODES` query and
-`gdo_get_modes` display-provider callback (provider ops version 2). The parser
-accepts progressive digital-separate-sync detailed timings up to 4096x2160 and
-rejects malformed/out-of-range descriptors; it does not infer standard or
-extension-block modes. `gate_f_igfx_modes` and the synthetic mode-query
-negative checks are implemented but not yet hardware-validated. PLL/clock
-programming, HDMI DDI buffer/modeset sequencing, infoframes/audio and hotplug
-remain the next P0.2 steps; actual scanout commits still require the captured
-firmware mode until that path is enabled.
+P0.2 mode discovery is implemented and hardware-validated: EDID base-block
+detailed timings are parsed into explicit `gdi_display_mode_desc_t` timing
+records, stored per connector, and exposed through the new
+`GDI_IOC_DISPLAY_MODES` query and `gdo_get_modes` display-provider callback
+(provider ops version 2). The parser accepts progressive
+digital-separate-sync detailed timings up to 4096x2160 and rejects
+malformed/out-of-range descriptors; it does not infer standard or
+extension-block modes. An approved `./run-tests.sh --igfx` run passed
+(`rc=0`) with `gate-f-igfx-modes: ok connectors=4 modes=2
+preferred=1920x1080@60`; the synthetic negative checks for wrong-node,
+malformed-header and invalid-connector mode queries also passed. HDMIB EDID
+reported two detailed timings: mode 0 `1920x1080@60 clock=148500kHz
+htotal=2200 vtotal=1125 flags=0xe` (preferred, positive H/V sync) and mode 1
+`1366x768@60 clock=85500kHz htotal=1792 vtotal=798 flags=0x6` (positive H/V
+sync). PLL/clock programming, HDMI DDI buffer/modeset sequencing,
+infoframes/audio and hotplug remain the next P0.2 steps; actual scanout
+commits still require the captured firmware mode until that path is enabled.
 
 ## Blockers and risks
 
