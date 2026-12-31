@@ -33,6 +33,8 @@
 #include <libgfx.h>
 
 #define	IGFX_TEST_BO_BYTES	8192ULL
+#define	IGFX_TEST_MIN_BO_BYTES	4096ULL
+#define	IGFX_TEST_MAX_BO_BYTES	(9ULL * 4096ULL)
 #define	IGFX_TEST_BIG_BO_BYTES	(10ULL * 4096ULL)
 #define	IGFX_TEST_TIMEOUT_NS	(5ULL * 1000000000ULL)
 
@@ -119,13 +121,19 @@ main(int argc, char *argv[])
 {
 	const char *render_path = argc > 1 ? argv[1] : "/dev/gfx/render0";
 	gfx_ioc_bo_create_t bo;
+	gfx_ioc_bo_create_t minbo;
+	gfx_ioc_bo_create_t maxbo;
 	gfx_ioc_bo_create_t big;
 	volatile uint32_t *words;
 	void *map = MAP_FAILED;
+	void *minmap = MAP_FAILED;
+	void *maxmap = MAP_FAILED;
 	int render = -1;
 	int rc = EXIT_FAILURE;
 
 	(void) memset(&bo, 0, sizeof (bo));
+	(void) memset(&minbo, 0, sizeof (minbo));
+	(void) memset(&maxbo, 0, sizeof (maxbo));
 	(void) memset(&big, 0, sizeof (big));
 
 	render = open_node(render_path);
@@ -171,6 +179,52 @@ main(int argc, char *argv[])
 	if (run_rejected_job(render, 0, 3) != 0)
 		goto out;
 
+	if (expect_ok(gfx_bo_create(render, IGFX_TEST_MIN_BO_BYTES, NULL, 0,
+	    &minbo), "min bo create") != 0)
+		goto out;
+	minmap = mmap(NULL, (size_t)minbo.gbc_alloc_size,
+	    PROT_READ | PROT_WRITE, MAP_SHARED, render,
+	    (off_t)minbo.gbc_mmap_offset);
+	if (minmap == MAP_FAILED) {
+		(void) fprintf(stderr, "min mmap: %s\n", strerror(errno));
+		goto out;
+	}
+	words = (volatile uint32_t *)minmap;
+	words[0] = 0x0badf00dU;
+	words[1] = 0;
+	__sync_synchronize();
+	if (run_job(render, minbo.gbc_handle, 5) != 0)
+		goto out;
+	if (words[1] != 0x0badf00dU) {
+		(void) fprintf(stderr,
+		    "min bo readback 0x%x, expected 0xbadf00d\n",
+		    words[1]);
+		goto out;
+	}
+
+	if (expect_ok(gfx_bo_create(render, IGFX_TEST_MAX_BO_BYTES, NULL, 0,
+	    &maxbo), "max bo create") != 0)
+		goto out;
+	maxmap = mmap(NULL, (size_t)maxbo.gbc_alloc_size,
+	    PROT_READ | PROT_WRITE, MAP_SHARED, render,
+	    (off_t)maxbo.gbc_mmap_offset);
+	if (maxmap == MAP_FAILED) {
+		(void) fprintf(stderr, "max mmap: %s\n", strerror(errno));
+		goto out;
+	}
+	words = (volatile uint32_t *)maxmap;
+	words[0] = 0x13579bdfU;
+	words[1] = 0;
+	__sync_synchronize();
+	if (run_job(render, maxbo.gbc_handle, 6) != 0)
+		goto out;
+	if (words[1] != 0x13579bdfU) {
+		(void) fprintf(stderr,
+		    "max bo readback 0x%x, expected 0x13579bdf\n",
+		    words[1]);
+		goto out;
+	}
+
 	if (expect_ok(gfx_bo_create(render, IGFX_TEST_BIG_BO_BYTES, NULL, 0,
 	    &big), "big bo create") != 0)
 		goto out;
@@ -181,8 +235,16 @@ main(int argc, char *argv[])
 
 	rc = EXIT_SUCCESS;
 out:
+	if (maxmap != MAP_FAILED)
+		(void) munmap(maxmap, (size_t)maxbo.gbc_alloc_size);
+	if (minmap != MAP_FAILED)
+		(void) munmap(minmap, (size_t)minbo.gbc_alloc_size);
 	if (map != MAP_FAILED)
 		(void) munmap(map, (size_t)bo.gbc_alloc_size);
+	if (maxbo.gbc_handle != 0)
+		(void) gfx_bo_destroy(render, maxbo.gbc_handle);
+	if (minbo.gbc_handle != 0)
+		(void) gfx_bo_destroy(render, minbo.gbc_handle);
 	if (bo.gbc_handle != 0)
 		(void) gfx_bo_destroy(render, bo.gbc_handle);
 	if (big.gbc_handle != 0)

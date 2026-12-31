@@ -14,10 +14,10 @@
  * the device BAR resources through DDI, exercises Gen9 forcewake/status
  * reads and has a property-gated internal blitter self-test.  With
  * bringup_provider=1 it also registers a restricted accelerator provider
- * role and accelerator-owned system-memory domain with gfxcore.  Core job
- * execution is not wired to BO/VM state yet and fails closed; display
- * provider registration, interrupts and unprivileged submission are not
- * implemented.
+ * role and accelerator-owned system-memory domain with gfxcore, and executes
+ * restricted core BO jobs through a dynamically allocated GGTT window with
+ * interrupt-driven completion.  GPUVM/PPGTT isolation, display provider
+ * registration and unprivileged submission are not implemented.
  */
 
 #include <sys/types.h>
@@ -53,6 +53,14 @@
 #define	IGFX_BAR0_MAP_LEN	0x01000000
 
 typedef struct igfx_state igfx_state_t;
+
+typedef struct igfx_ggtt_map {
+	igfx_state_t	*igm_state;
+	uint32_t	igm_base;
+	uint32_t	igm_pages;
+	uint64_t	*igm_saved;
+	boolean_t	igm_mapped;
+} igfx_ggtt_map_t;
 
 typedef struct igfx_job {
 	list_node_t	ij_link;
@@ -102,6 +110,10 @@ struct igfx_state {
 	boolean_t	is_intr_enabled;
 	boolean_t	is_intr_block;
 	boolean_t	is_irq_active;
+	kmutex_t	is_ggtt_lock;
+	uint8_t		*is_ggtt_used;
+	uint32_t	is_ggtt_pages;
+	boolean_t	is_ggtt_ready;
 };
 
 static void *igfx_state;
@@ -697,51 +709,255 @@ fail:
 	return (-1);
 }
 
-static void
-igfx_ggtt_map_pages(igfx_state_t *st, uint32_t base, const uint64_t *pages,
-    uint32_t count, uint64_t *old)
+static uint32_t
+igfx_ggtt_total_pages(igfx_state_t *st)
 {
-	uint32_t pte_index = base / 4096;
-	uint32_t i;
+	off_t map_len = st->is_bar_map_len[IGFX_BAR_GTTMMADR];
+	uint64_t pages;
 
-	for (i = 0; i < count; i++) {
-		uint32_t off = IGFX_GGTT_PTE_OFFSET +
-		    (pte_index + i) * sizeof (uint64_t);
+	if (map_len <= IGFX_GGTT_PTE_OFFSET)
+		return (0);
+	pages = (uint64_t)(map_len - IGFX_GGTT_PTE_OFFSET) /
+	    sizeof (uint64_t);
+	/*
+	 * GGTT addresses used by this restricted path are 32-bit byte
+	 * addresses, so cap the managed table at 4 GiB (1M pages).
+	 */
+	if (pages > (1ULL << 20))
+		pages = 1ULL << 20;
+	if (pages <= 2 * (uint64_t)IGFX_GGTT_GUARD_PAGES)
+		return (0);
+	return ((uint32_t)pages);
+}
 
-		old[i] = igfx_ggtt_read64(st, off);
-		igfx_ggtt_write64(st, off,
-		    pages[i] | IGFX_GGTT_PAGE_PRESENT);
-	}
+static boolean_t
+igfx_ggtt_page_used(const uint8_t *used, uint32_t page)
+{
+	return ((used[page >> 3] & (1U << (page & 7))) != 0);
 }
 
 static void
-igfx_ggtt_restore_pages(igfx_state_t *st, uint32_t base, uint32_t count,
-    const uint64_t *old)
+igfx_ggtt_set_used(uint8_t *used, uint32_t page)
 {
-	uint32_t pte_index = base / 4096;
+	used[page >> 3] |= (uint8_t)(1U << (page & 7));
+}
+
+static void
+igfx_ggtt_clear_used(uint8_t *used, uint32_t page)
+{
+	used[page >> 3] &= (uint8_t)~(1U << (page & 7));
+}
+
+static void
+igfx_ggtt_scan(igfx_state_t *st, uint8_t *used, uint32_t total,
+    uint32_t *used_count)
+{
 	uint32_t i;
+	uint32_t count = 0;
 
-	for (i = 0; i < count; i++) {
+	for (i = 0; i < total; i++) {
 		uint32_t off = IGFX_GGTT_PTE_OFFSET +
-		    (pte_index + i) * sizeof (uint64_t);
+		    i * (uint32_t)sizeof (uint64_t);
 
-		igfx_ggtt_write64(st, off, old[i]);
+		if (igfx_ggtt_read64(st, off) != 0) {
+			igfx_ggtt_set_used(used, i);
+			count++;
+		}
 	}
+	for (i = 0; i < IGFX_GGTT_GUARD_PAGES; i++) {
+		if (!igfx_ggtt_page_used(used, i)) {
+			igfx_ggtt_set_used(used, i);
+			count++;
+		}
+		if (!igfx_ggtt_page_used(used, total - 1 - i)) {
+			igfx_ggtt_set_used(used, total - 1 - i);
+			count++;
+		}
+	}
+	*used_count = count;
 }
 
 static int
-igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf, uint32_t dest_ggtt,
-    volatile uint32_t *dest_cpu, uint32_t pattern, const char *label,
-    igfx_job_t *job, ddi_dma_handle_t dest_dma)
+igfx_ggtt_ensure_init(igfx_state_t *st)
+{
+	uint32_t total;
+	uint32_t used_count = 0;
+	uint8_t *used;
+	size_t bytes;
+	boolean_t ready;
+
+	total = igfx_ggtt_total_pages(st);
+	if (total == 0)
+		return (-1);
+	mutex_enter(&st->is_ggtt_lock);
+	if (st->is_ggtt_ready) {
+		mutex_exit(&st->is_ggtt_lock);
+		return (0);
+	}
+	mutex_exit(&st->is_ggtt_lock);
+
+	bytes = (total + 7) / 8;
+	used = kmem_zalloc(bytes, KM_SLEEP);
+	if (used == NULL)
+		return (-1);
+	igfx_ggtt_scan(st, used, total, &used_count);
+
+	mutex_enter(&st->is_ggtt_lock);
+	if (!st->is_ggtt_ready) {
+		st->is_ggtt_used = used;
+		st->is_ggtt_pages = total;
+		st->is_ggtt_ready = B_TRUE;
+		used = NULL;
+		cmn_err(CE_NOTE,
+		    "igfx: ggtt allocator pages=%u reserved=%u",
+		    total, used_count);
+	}
+	ready = st->is_ggtt_ready;
+	mutex_exit(&st->is_ggtt_lock);
+	if (used != NULL)
+		kmem_free(used, bytes);
+	return (ready ? 0 : -1);
+}
+
+static int
+igfx_ggtt_alloc_locked(igfx_state_t *st, uint32_t count, uint32_t *base_out)
+{
+	uint32_t start = IGFX_GGTT_GUARD_PAGES;
+	uint32_t end = st->is_ggtt_pages - IGFX_GGTT_GUARD_PAGES;
+	uint32_t run = 0;
+	uint32_t i;
+
+	if (count == 0 || count > IGFX_GGTT_MAX_MAP_PAGES ||
+	    end <= start || count > end - start)
+		return (-1);
+	for (i = start; i < end; i++) {
+		uint32_t j;
+
+		if (igfx_ggtt_page_used(st->is_ggtt_used, i)) {
+			run = 0;
+			continue;
+		}
+		run++;
+		if (run != count)
+			continue;
+		for (j = i + 1 - count; j <= i; j++)
+			igfx_ggtt_set_used(st->is_ggtt_used, j);
+		*base_out = (i + 1 - count) * 4096U;
+		return (0);
+	}
+	return (-1);
+}
+
+static void
+igfx_ggtt_release_locked(igfx_state_t *st, uint32_t base_page,
+    uint32_t count)
+{
+	uint32_t i;
+
+	for (i = 0; i < count; i++)
+		igfx_ggtt_clear_used(st->is_ggtt_used, base_page + i);
+}
+
+static int
+igfx_ggtt_map(igfx_state_t *st, const uint64_t *pages, uint32_t count,
+    igfx_ggtt_map_t *map)
+{
+	uint32_t base = 0;
+	uint32_t base_page;
+	uint32_t i;
+	uint64_t *saved;
+
+	(void) memset(map, 0, sizeof (*map));
+	map->igm_state = st;
+	if (pages == NULL || count == 0 || count > IGFX_GGTT_MAX_MAP_PAGES)
+		return (-1);
+	if (igfx_ggtt_ensure_init(st) != 0)
+		return (-1);
+	saved = kmem_alloc(count * sizeof (uint64_t), KM_SLEEP);
+	if (saved == NULL)
+		return (-1);
+
+	mutex_enter(&st->is_ggtt_lock);
+	if (igfx_ggtt_alloc_locked(st, count, &base) != 0) {
+		mutex_exit(&st->is_ggtt_lock);
+		kmem_free(saved, count * sizeof (uint64_t));
+		return (-1);
+	}
+	base_page = base / 4096U;
+	for (i = 0; i < count; i++) {
+		uint32_t off = IGFX_GGTT_PTE_OFFSET +
+		    (base_page + i) * (uint32_t)sizeof (uint64_t);
+
+		saved[i] = igfx_ggtt_read64(st, off);
+		if (saved[i] != 0) {
+			igfx_ggtt_release_locked(st, base_page, count);
+			mutex_exit(&st->is_ggtt_lock);
+			kmem_free(saved, count * sizeof (uint64_t));
+			cmn_err(CE_WARN,
+			    "igfx: ggtt free PTE conflict page=%u pte=0x%llx",
+			    base_page + i, (u_longlong_t)saved[i]);
+			return (-1);
+		}
+	}
+	for (i = 0; i < count; i++) {
+		uint32_t off = IGFX_GGTT_PTE_OFFSET +
+		    (base_page + i) * (uint32_t)sizeof (uint64_t);
+
+		igfx_ggtt_write64(st, off,
+		    pages[i] | IGFX_GGTT_PAGE_PRESENT);
+	}
+	igfx_ggtt_invalidate(st);
+	map->igm_base = base;
+	map->igm_pages = count;
+	map->igm_saved = saved;
+	map->igm_mapped = B_TRUE;
+	mutex_exit(&st->is_ggtt_lock);
+	return (0);
+}
+
+static void
+igfx_ggtt_unmap(igfx_state_t *st, igfx_ggtt_map_t *map)
+{
+	uint32_t base_page;
+	uint32_t count;
+	uint32_t i;
+	uint64_t *saved;
+
+	if (map == NULL || !map->igm_mapped)
+		return;
+	base_page = map->igm_base / 4096U;
+	count = map->igm_pages;
+	saved = map->igm_saved;
+
+	mutex_enter(&st->is_ggtt_lock);
+	for (i = 0; i < count; i++) {
+		uint32_t off = IGFX_GGTT_PTE_OFFSET +
+		    (base_page + i) * (uint32_t)sizeof (uint64_t);
+
+		igfx_ggtt_write64(st, off, saved[i]);
+	}
+	igfx_ggtt_invalidate(st);
+	igfx_ggtt_release_locked(st, base_page, count);
+	map->igm_mapped = B_FALSE;
+	map->igm_saved = NULL;
+	mutex_exit(&st->is_ggtt_lock);
+	kmem_free(saved, count * sizeof (uint64_t));
+}
+
+static int
+igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
+    uint32_t scratch_ggtt, uint32_t dest_ggtt, volatile uint32_t *dest_cpu,
+    uint32_t pattern, const char *label, igfx_job_t *job,
+    ddi_dma_handle_t dest_dma)
 {
 	uint32_t *hws;
 	uint32_t *ctx;
 	uint32_t *ring;
 	uint32_t *batch;
 	uint32_t base = IGFX_BLT_MMIO_BASE;
-	uint32_t ring_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_RING_OFF;
-	uint32_t ctx_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_CTX_OFF;
-	uint32_t batch_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_BATCH_OFF;
+	uint32_t ring_ggtt = scratch_ggtt + IGFX_SELFTEST_RING_OFF;
+	uint32_t ctx_ggtt = scratch_ggtt + IGFX_SELFTEST_CTX_OFF;
+	uint32_t batch_ggtt = scratch_ggtt + IGFX_SELFTEST_BATCH_OFF;
 	uint32_t ring_tail;
 	uint32_t irq_seq = 0;
 	uint32_t i;
@@ -827,7 +1043,7 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf, uint32_t dest_ggtt,
 		igfx_mmio_write32(st, IGFX_RING_MI_MODE(base),
 		    IGFX_MASKED_DISABLE(IGFX_RING_STOP));
 		igfx_mmio_write32(st, IGFX_RING_HWS_PGA(base),
-		    IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_HWS_OFF);
+		    scratch_ggtt + IGFX_SELFTEST_HWS_OFF);
 		(void) igfx_mmio_read32(st, IGFX_RING_HWS_PGA(base));
 		igfx_mmio_write32(st, IGFX_RING_CONTEXT_STATUS_PTR(base),
 		    0xffff0505U);
@@ -911,25 +1127,19 @@ static int
 igfx_selftest(igfx_state_t *st)
 {
 	igfx_dma_buf_t buf;
+	igfx_ggtt_map_t scratch_map;
 	volatile uint32_t *dest;
 	uint32_t dest_ggtt;
-	uint64_t old_ptes[IGFX_GGTT_TEST_PAGES];
-	uint64_t scratch_pages[IGFX_GGTT_TEST_PAGES];
+	uint64_t scratch_pages[IGFX_SELFTEST_PAGES];
 	uint32_t i;
 	int fw_held = 0;
 	int stopped = 0;
 	int rc = -1;
 
 	(void) memset(&buf, 0, sizeof (buf));
+	(void) memset(&scratch_map, 0, sizeof (scratch_map));
 	if (igfx_dma_alloc(st, IGFX_SELFTEST_SIZE, &buf) != 0)
 		return (-1);
-
-	for (i = 0; i < IGFX_GGTT_TEST_PAGES; i++)
-		scratch_pages[i] = buf.idb_cookie.dmac_laddress +
-		    (uint64_t)i * 4096;
-	igfx_ggtt_map_pages(st, IGFX_GGTT_TEST_BASE, scratch_pages,
-	    IGFX_GGTT_TEST_PAGES, old_ptes);
-	igfx_ggtt_invalidate(st);
 
 	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
 		if (igfx_fw_get(st, i) != 0)
@@ -937,11 +1147,20 @@ igfx_selftest(igfx_state_t *st)
 		fw_held = 1;
 	}
 
-	dest_ggtt = IGFX_GGTT_TEST_BASE + IGFX_SELFTEST_DEST_OFF;
+	for (i = 0; i < IGFX_SELFTEST_PAGES; i++)
+		scratch_pages[i] = buf.idb_cookie.dmac_laddress +
+		    (uint64_t)i * 4096;
+	if (igfx_ggtt_map(st, scratch_pages, IGFX_SELFTEST_PAGES,
+	    &scratch_map) != 0) {
+		cmn_err(CE_WARN, "igfx: selftest GGTT map failed");
+		goto out;
+	}
+
+	dest_ggtt = scratch_map.igm_base + IGFX_SELFTEST_DEST_OFF;
 	dest = (volatile uint32_t *)(buf.idb_vaddr +
 	    IGFX_SELFTEST_DEST_OFF);
-	if (igfx_blitter_exec(st, &buf, dest_ggtt, dest,
-	    IGFX_SELFTEST_PATTERN, "selftest", NULL, NULL) != 0)
+	if (igfx_blitter_exec(st, &buf, scratch_map.igm_base, dest_ggtt,
+	    dest, IGFX_SELFTEST_PATTERN, "selftest", NULL, NULL) != 0)
 		goto out;
 
 	cmn_err(CE_NOTE,
@@ -953,20 +1172,18 @@ igfx_selftest(igfx_state_t *st)
 out:
 	if (fw_held && igfx_engine_stop(st) == 0)
 		stopped = 1;
+	if (stopped && scratch_map.igm_mapped)
+		igfx_ggtt_unmap(st, &scratch_map);
 	if (fw_held) {
 		for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++)
 			igfx_fw_put(st, i);
 	}
-	if (stopped) {
-		igfx_ggtt_restore_pages(st, IGFX_GGTT_TEST_BASE,
-		    IGFX_GGTT_TEST_PAGES, old_ptes);
-		igfx_ggtt_invalidate(st);
+	if (stopped || !scratch_map.igm_mapped)
 		igfx_dma_free(&buf);
-	} else {
+	else
 		cmn_err(CE_WARN,
 		    "igfx: leaving selftest mappings pinned; "
 		    "engine stop failed");
-	}
 	return (rc);
 }
 
@@ -975,13 +1192,13 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 {
 	igfx_dma_buf_t buf;
 	igfx_dma_map_t bo_map;
+	igfx_ggtt_map_t scratch_map;
+	igfx_ggtt_map_t bo_ggtt_map;
 	volatile uint32_t *dest;
 	uint32_t pattern;
-	uint32_t dest_ggtt = IGFX_GGTT_JOB_BASE + sizeof (uint32_t);
-	uint64_t scratch_pages[IGFX_GGTT_TEST_PAGES];
-	uint64_t scratch_old[IGFX_GGTT_TEST_PAGES];
+	uint32_t dest_ggtt;
+	uint64_t scratch_pages[IGFX_SELFTEST_PAGES];
 	uint64_t bo_pages[IGFX_GGTT_JOB_MAX_PAGES];
-	uint64_t bo_old[IGFX_GGTT_JOB_MAX_PAGES];
 	uint32_t bo_page_count = 0;
 	uint32_t i;
 	int fw_held = 0;
@@ -1000,37 +1217,47 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 	    sizeof (uint32_t));
 
 	(void) memset(&buf, 0, sizeof (buf));
+	(void) memset(&bo_map, 0, sizeof (bo_map));
+	(void) memset(&scratch_map, 0, sizeof (scratch_map));
+	(void) memset(&bo_ggtt_map, 0, sizeof (bo_ggtt_map));
 	if (igfx_dma_alloc(st, IGFX_SELFTEST_SIZE, &buf) != 0) {
 		cmn_err(CE_WARN, "igfx: job scratch DMA alloc failed");
 		return (-1);
 	}
-	for (i = 0; i < IGFX_GGTT_TEST_PAGES; i++)
-		scratch_pages[i] = buf.idb_cookie.dmac_laddress +
-		    (uint64_t)i * 4096;
-	igfx_ggtt_map_pages(st, IGFX_GGTT_TEST_BASE, scratch_pages,
-	    IGFX_GGTT_TEST_PAGES, scratch_old);
-	if (igfx_dma_bind_pages(st, job->ij_bo_kvaddr, job->ij_bo_size,
-	    &bo_map, bo_pages, &bo_page_count) != 0) {
-		cmn_err(CE_WARN,
-		    "igfx: job BO DMA bind failed size=0x%llx",
-		    (u_longlong_t)job->ij_bo_size);
-		igfx_ggtt_restore_pages(st, IGFX_GGTT_TEST_BASE,
-		    IGFX_GGTT_TEST_PAGES, scratch_old);
-		igfx_ggtt_invalidate(st);
-		igfx_dma_free(&buf);
-		return (-1);
-	}
-	igfx_ggtt_map_pages(st, IGFX_GGTT_JOB_BASE, bo_pages, bo_page_count,
-	    bo_old);
-	igfx_ggtt_invalidate(st);
 
 	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
 		if (igfx_fw_get(st, i) != 0)
 			goto out;
 		fw_held = 1;
 	}
-	if (igfx_blitter_exec(st, &buf, dest_ggtt, dest, pattern,
-	    "job", job, bo_map.idm_handle) != 0) {
+
+	for (i = 0; i < IGFX_SELFTEST_PAGES; i++)
+		scratch_pages[i] = buf.idb_cookie.dmac_laddress +
+		    (uint64_t)i * 4096;
+	if (igfx_ggtt_map(st, scratch_pages, IGFX_SELFTEST_PAGES,
+	    &scratch_map) != 0) {
+		cmn_err(CE_WARN, "igfx: job scratch GGTT map failed");
+		goto out;
+	}
+	if (igfx_dma_bind_pages(st, job->ij_bo_kvaddr, job->ij_bo_size,
+	    &bo_map, bo_pages, &bo_page_count) != 0) {
+		cmn_err(CE_WARN,
+		    "igfx: job BO DMA bind failed size=0x%llx",
+		    (u_longlong_t)job->ij_bo_size);
+		goto out;
+	}
+	if (igfx_ggtt_map(st, bo_pages, bo_page_count,
+	    &bo_ggtt_map) != 0) {
+		cmn_err(CE_WARN, "igfx: job BO GGTT map failed");
+		goto out;
+	}
+	dest_ggtt = bo_ggtt_map.igm_base + sizeof (uint32_t);
+	cmn_err(CE_NOTE,
+	    "igfx: job %llu ggtt scratch=0x%x bo=0x%x pages=%u",
+	    (u_longlong_t)job->ij_job_id, scratch_map.igm_base,
+	    bo_ggtt_map.igm_base, bo_page_count);
+	if (igfx_blitter_exec(st, &buf, scratch_map.igm_base, dest_ggtt,
+	    dest, pattern, "job", job, bo_map.idm_handle) != 0) {
 		cmn_err(CE_WARN, "igfx: job blitter execution failed");
 		goto out;
 	}
@@ -1038,8 +1265,15 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 
 out:
 	safe = 1;
-	if (fw_held) {
+	if (fw_held)
 		safe = igfx_engine_stop(st) == 0;
+	if (safe) {
+		if (bo_ggtt_map.igm_mapped)
+			igfx_ggtt_unmap(st, &bo_ggtt_map);
+		if (scratch_map.igm_mapped)
+			igfx_ggtt_unmap(st, &scratch_map);
+	}
+	if (fw_held) {
 		for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++)
 			igfx_fw_put(st, i);
 	}
@@ -1048,11 +1282,6 @@ out:
 		    "igfx: leaving job mappings pinned; engine stop failed");
 		return (-2);
 	}
-	igfx_ggtt_restore_pages(st, IGFX_GGTT_JOB_BASE, bo_page_count,
-	    bo_old);
-	igfx_ggtt_restore_pages(st, IGFX_GGTT_TEST_BASE,
-	    IGFX_GGTT_TEST_PAGES, scratch_old);
-	igfx_ggtt_invalidate(st);
 	if (bo_map.idm_bound) {
 		(void) ddi_dma_sync(bo_map.idm_handle, 0, 0,
 		    DDI_DMA_SYNC_FORKERNEL);
@@ -1188,6 +1417,10 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_intr_enabled = B_FALSE;
 	st->is_intr_block = B_FALSE;
 	st->is_irq_active = B_FALSE;
+	mutex_init(&st->is_ggtt_lock, NULL, MUTEX_DRIVER, NULL);
+	st->is_ggtt_used = NULL;
+	st->is_ggtt_pages = 0;
+	st->is_ggtt_ready = B_FALSE;
 }
 
 static void
@@ -1204,6 +1437,13 @@ igfx_cleanup_jobs(igfx_state_t *st)
 	list_destroy(&st->is_jobs);
 	cv_destroy(&st->is_job_cv);
 	mutex_destroy(&st->is_job_lock);
+	if (st->is_ggtt_used != NULL) {
+		kmem_free(st->is_ggtt_used, (st->is_ggtt_pages + 7) / 8);
+		st->is_ggtt_used = NULL;
+	}
+	st->is_ggtt_pages = 0;
+	st->is_ggtt_ready = B_FALSE;
+	mutex_destroy(&st->is_ggtt_lock);
 }
 
 static void
