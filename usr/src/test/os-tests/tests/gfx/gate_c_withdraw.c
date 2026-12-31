@@ -136,6 +136,7 @@ main(int argc, char *argv[])
 	unsigned char *map = MAP_FAILED;
 	unsigned char *newmap = MAP_FAILED;
 	uint32_t attachment = 0;
+	uint32_t object_id = 0;
 	int display = -1;
 	int render = -1;
 	int newdisplay = -1;
@@ -162,7 +163,7 @@ main(int argc, char *argv[])
 		goto out;
 	}
 	if (gfx_bo_attach(display, bo.gbc_handle, "vgfx-display0", &attachment,
-	    NULL) != 0) {
+	    &object_id) != 0) {
 		(void) fprintf(stderr, "attach BO: %s\n", strerror(errno));
 		goto out;
 	}
@@ -196,7 +197,7 @@ main(int argc, char *argv[])
 		goto out;
 	}
 	if (gfx_bo_attach(display, bo.gbc_handle, "vgfx-display0", &attachment,
-	    NULL) == 0 || errno != ENXIO) {
+	    &object_id) == 0 || errno != ENXIO) {
 		(void) fprintf(stderr, "withdrawn attach was allowed\n");
 		goto out;
 	}

@@ -111,6 +111,11 @@ typedef struct gfx_memory_domain_entry {
 	uint32_t gmde_import_capabilities;
 	uint32_t gmde_alignment;
 	uint64_t gmde_max_bytes;
+	uint64_t gmde_max_address;
+	uint64_t gmde_segment_limit;
+	uint32_t gmde_iommu_capabilities;
+	uint32_t gmde_iommu_requirements;
+	uint32_t gmde_failure_flags;
 	uint64_t gmde_bytes;
 	uint32_t gmde_bo_count;
 	uint32_t gmde_attachment_count;
@@ -632,7 +637,14 @@ gfx_memory_domain_validate(const gfx_memory_domain_t *domain)
 	    (domain->gmd_capabilities & ~GFX_MEMORY_CAP_ALL) != 0)
 		return (EINVAL);
 	if ((domain->gmd_import_capabilities & ~GFX_MEMORY_CAP_ALL) != 0 ||
-	    domain->gmd_max_bytes == 0 || domain->gmd_reserved != 0)
+	    domain->gmd_max_bytes == 0 || domain->gmd_max_address == 0 ||
+	    domain->gmd_segment_limit == 0 ||
+	    (domain->gmd_segment_limit & (PAGESIZE - 1)) != 0 ||
+	    domain->gmd_reserved != 0)
+		return (EINVAL);
+	if ((domain->gmd_iommu_capabilities & ~GFX_MEMORY_IOMMU_ALL) != 0 ||
+	    (domain->gmd_iommu_requirements & ~GFX_MEMORY_IOMMU_ALL) != 0 ||
+	    (domain->gmd_failure_flags & ~GFX_MEMORY_FAIL_ALL) != 0)
 		return (EINVAL);
 	if (domain->gmd_alignment != 0 &&
 	    (domain->gmd_alignment & (domain->gmd_alignment - 1)) != 0)
@@ -697,6 +709,11 @@ gfx_memory_domain_register(const gfx_memory_domain_t *domain)
 	mde->gmde_import_capabilities = domain->gmd_import_capabilities;
 	mde->gmde_alignment = domain->gmd_alignment;
 	mde->gmde_max_bytes = domain->gmd_max_bytes;
+	mde->gmde_max_address = domain->gmd_max_address;
+	mde->gmde_segment_limit = domain->gmd_segment_limit;
+	mde->gmde_iommu_capabilities = domain->gmd_iommu_capabilities;
+	mde->gmde_iommu_requirements = domain->gmd_iommu_requirements;
+	mde->gmde_failure_flags = domain->gmd_failure_flags;
 	mde->gmde_bytes = 0;
 	mde->gmde_bo_count = 0;
 	mde->gmde_attachment_count = 0;
@@ -949,8 +966,12 @@ gfx_bo_domains_compatible(gfx_memory_domain_entry_t *source,
 {
 	if (source == target)
 		return (B_TRUE);
-	return ((target->gmde_import_capabilities &
-	    source->gmde_capabilities) != 0);
+	if ((target->gmde_import_capabilities &
+	    source->gmde_capabilities) == 0)
+		return (B_FALSE);
+	return ((source->gmde_iommu_capabilities &
+	    target->gmde_iommu_requirements) ==
+	    target->gmde_iommu_requirements);
 }
 
 static void
@@ -1038,6 +1059,7 @@ gfx_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
 	}
 	alloc_size = (ent.gbc_bytes + align - 1) & ~(align - 1);
 	if (alloc_size > GFX_BO_MAX_BYTES ||
+	    alloc_size > domain->gmde_max_address ||
 	    op->go_bo_bytes + alloc_size > GFX_BO_CLIENT_MAX_BYTES ||
 	    gfx_bo_bytes + alloc_size > GFX_BO_MAX_BYTES ||
 	    domain->gmde_bytes + alloc_size > domain->gmde_max_bytes) {
@@ -1050,6 +1072,12 @@ gfx_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
 	domain->gmde_bytes += alloc_size;
 	gfx_bo_bytes += alloc_size;
 	gfx_open_hold_locked(op);
+	if ((domain->gmde_failure_flags & GFX_MEMORY_FAIL_ALLOC) != 0) {
+		gfx_bo_uncharge_locked(op, domain, alloc_size);
+		mutex_exit(&gfx_lock);
+		error = ENOMEM;
+		goto fail;
+	}
 	mutex_exit(&gfx_lock);
 
 	bo->gbo_kvaddr = ddi_umem_alloc(alloc_size, DDI_UMEM_SLEEP,
@@ -1265,6 +1293,11 @@ gfx_ioc_bo_attach(dev_t dev, intptr_t arg, int mode)
 		kmem_free(gba, sizeof (*gba));
 		return (ENOTSUP);
 	}
+	if ((domain->gmde_failure_flags & GFX_MEMORY_FAIL_ATTACH) != 0) {
+		mutex_exit(&gfx_lock);
+		kmem_free(gba, sizeof (*gba));
+		return (ENOMEM);
+	}
 
 	id = gfx_next_attachment_id++;
 	if (gfx_next_attachment_id == 0)
@@ -1348,6 +1381,8 @@ gfx_bo_mapping_validate(gfx_bo_handle_t *gbh, offset_t off, size_t len)
 		return (EINVAL);
 	if (bo_off > bo->gbo_size || len > bo->gbo_size - bo_off)
 		return (EINVAL);
+	if (len > bo->gbo_domain->gmde_segment_limit)
+		return (ENOTSUP);
 	return (0);
 }
 
@@ -1385,6 +1420,12 @@ gfx_bo_devmap_map(devmap_cookie_t dhp, dev_t dev, uint_t flags,
 		mutex_exit(&gfx_lock);
 		kmem_free(map, sizeof (*map));
 		return (error);
+	}
+	if ((gbh->gbh_bo->gbo_domain->gmde_failure_flags &
+	    GFX_MEMORY_FAIL_MAP) != 0) {
+		mutex_exit(&gfx_lock);
+		kmem_free(map, sizeof (*map));
+		return (ENOMEM);
 	}
 	map->gbm_bo = gbh->gbh_bo;
 	map->gbm_dhp = dhp;

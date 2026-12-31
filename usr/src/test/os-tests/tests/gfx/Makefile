@@ -1,5 +1,5 @@
-PROG = gate_a_fd gate_c_bo gate_c_withdraw
-OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o
+PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault
+OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o
 SRCS = $(OBJS:%.o=%.c)
 
 include $(SRC)/cmd/Makefile.cmd
@@ -16,6 +16,9 @@ gate_c_bo: gate_c_bo.o
 
 gate_c_withdraw: gate_c_withdraw.o
 	$(LINK.c) -o $@ gate_c_withdraw.o $(LDLIBS)
+
+gate_c_fault: gate_c_fault.o
+	$(LINK.c) -o $@ gate_c_fault.o $(LDLIBS)
 
 install: all $(ROOTPROG)
 

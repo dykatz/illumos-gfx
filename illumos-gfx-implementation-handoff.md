@@ -287,30 +287,23 @@ mappings, BO export/import and per-provider attachments are implemented. The
 `gate_c_bo` runtime test covers create/map/share/import/destroy, mapping
 inheritance and partial unmap, FD exhaustion, copyout rollback, aliases,
 incompatible attachments, both cross-role sharing directions, exporter exit,
-zeroing and allocation limits. It passes on illumos with `gfx`, `gfxcore` and
-`vgfx` loaded.
+zeroing and allocation limits. `gate_c_withdraw` covers provider withdrawal
+while a BO is attached and mapped, quarantine teardown, and provider module
+reload while old references remain live. Both pass on illumos with `gfx`,
+`gfxcore` and `vgfx` loaded. Memory domains now carry address, segment and
+IOMMU constraints plus synthetic failure-injection flags; `vgfx` registers
+constrained/failing domains and `gate_c_fault` exercises deterministic
+rejection and rollback for allocation, attachment and mapping paths. Runtime
+proof for `gate_c_fault` is still pending.
 
 Remaining Gate C acceptance work:
 
-1. Provider withdrawal and quarantine. This core path is implemented: provider
-   and domain unregistration now withdraw from active lookup while quarantining
-   pinned storage/accounting until references drop. The `gate_c_withdraw` test
-   covers withdrawal with a live attached and mapped BO, rejects new operations
-   with `ENXIO`, reloads the provider module, and drains the old references.
-   Runtime proof for this new test is still pending.
-
-2. Synthetic constraints and failure injection. Extend `vgfx` and the memory
-   domain contract beyond ownership, capabilities, import masks, alignment and
-   byte limits with distinct address/segment/IOMMU constraints and controlled
-   failure injection for allocation, attachment and mapping paths. Test
-   deterministic rejection and rollback for each injected failure.
-
-3. Accounting baseline verification. Expose observable global, per-client and
+1. Accounting baseline verification. Expose observable global, per-client and
    per-domain counters, or add a test that releases every handle, export,
    mapping and attachment and verifies a subsequent full-limit allocation
    succeeds with charges returned to baseline.
 
-4. Scanned-out and job-referenced withdrawal cases. These require scanout and
+2. Scanned-out and job-referenced withdrawal cases. These require scanout and
    job objects from later gates. Either add synthetic hold references in the
    Gate C test or explicitly record this portion as deferred until Gate D/E
    objects exist; either way, do not claim these cases as covered now.

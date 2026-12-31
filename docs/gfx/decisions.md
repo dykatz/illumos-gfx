@@ -1,8 +1,8 @@
 # Gfx Decisions
 
-Status: experimental; Gate C storage/quarantine code is implemented; remaining
-acceptance work is fault injection, accounting baselines and later-gate
-scanout/job withdrawal.
+Status: experimental; Gate C storage, quarantine, constraints and fault
+injection code is implemented; remaining acceptance work is accounting
+baselines and later-gate scanout/job withdrawal.
 
 ## Initial decisions
 
@@ -138,10 +138,11 @@ scanout/job withdrawal.
 
 ## Open decisions
 
-- Gate A and the implemented Gate C prototype pass on illumos. Remaining Gate
-  C acceptance work is runtime proof of provider withdrawal/quarantine, plus
-  synthetic address/segment/IOMMU constraints and fault injection, explicit
-  accounting-baseline verification, and deferred scanout/job withdrawal cases.
+- Gate A, Gate C storage/mapping/sharing and provider withdrawal/quarantine
+  runtime tests pass on illumos. Synthetic constraints and fault injection are
+  implemented with runtime proof pending; remaining Gate C acceptance work is
+  explicit accounting-baseline verification and deferred scanout/job
+  withdrawal cases.
 - Minor naming and devfsadm rules for `/dev/gfx/displayN` and `/dev/gfx/renderN`
   require an illumos integration test before this node implementation is
   considered complete.

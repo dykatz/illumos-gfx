@@ -65,6 +65,18 @@ be marked PASS.
 - reload of the provider module while old objects are still pinned; and
 - mapping access across detach and BO handle close before final unmap.
 
+## Gate C constraints and failure injection
+
+`gate_c_fault` covers:
+
+- display-domain address-limit rejection with `ENOSPC`;
+- one-page display mapping segment limit and rejection of larger mappings
+  with `ENOTSUP`;
+- IOMMU-requirement rejection independent of import capability acceptance;
+- injected BO allocation failure with `ENOMEM` and accounting rollback;
+- injected attachment failure with `ENOMEM` and attachment-count rollback; and
+- injected mapping failure with `ENOMEM` and mapping-reference rollback.
+
 ## First-checkpoint contract coverage
 
 The first checkpoint also requires coverage for:

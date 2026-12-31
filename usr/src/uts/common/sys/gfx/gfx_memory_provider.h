@@ -12,7 +12,7 @@
 
 #include <sys/gfx/gfx_provider.h>
 
-#define	GFX_MEMORY_DOMAIN_VERSION	2
+#define	GFX_MEMORY_DOMAIN_VERSION	3
 #define	GFX_MEMORY_DOMAIN_NAME_MAX	32
 
 #define	GFX_MEMORY_OWNER_CORE		0U
@@ -29,6 +29,22 @@
 	GFX_MEMORY_CAP_DISPLAY_LOCAL | GFX_MEMORY_CAP_CPU_MAPPABLE | \
 	GFX_MEMORY_CAP_COHERENT)
 
+#define	GFX_MEMORY_IOMMU_NONE		0x00000000U
+#define	GFX_MEMORY_IOMMU_IDENTITY	0x00000001U
+#define	GFX_MEMORY_IOMMU_SHARED		0x00000002U
+#define	GFX_MEMORY_IOMMU_COHERENT	0x00000004U
+#define	GFX_MEMORY_IOMMU_ALL		\
+	(GFX_MEMORY_IOMMU_IDENTITY | GFX_MEMORY_IOMMU_SHARED | \
+	GFX_MEMORY_IOMMU_COHERENT)
+
+#define	GFX_MEMORY_FAIL_NONE		0x00000000U
+#define	GFX_MEMORY_FAIL_ALLOC		0x00000001U
+#define	GFX_MEMORY_FAIL_ATTACH		0x00000002U
+#define	GFX_MEMORY_FAIL_MAP		0x00000004U
+#define	GFX_MEMORY_FAIL_ALL		\
+	(GFX_MEMORY_FAIL_ALLOC | GFX_MEMORY_FAIL_ATTACH | \
+	GFX_MEMORY_FAIL_MAP)
+
 typedef struct gfx_memory_domain {
 	uint32_t gmd_size;
 	uint32_t gmd_version;
@@ -38,7 +54,12 @@ typedef struct gfx_memory_domain {
 	uint32_t gmd_import_capabilities;
 	uint32_t gmd_alignment;
 	uint64_t gmd_max_bytes;
-	uint64_t gmd_reserved;
+	uint64_t gmd_max_address;
+	uint64_t gmd_segment_limit;
+	uint32_t gmd_iommu_capabilities;
+	uint32_t gmd_iommu_requirements;
+	uint32_t gmd_failure_flags;
+	uint32_t gmd_reserved;
 } gfx_memory_domain_t;
 
 #ifdef _KERNEL

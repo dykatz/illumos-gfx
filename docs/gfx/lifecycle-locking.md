@@ -76,13 +76,16 @@ LDI calls are used for these cross-role objects.
 
 Memory domains are independent registry entries with an owner (`core`,
 `display` or `accelerator`), name, capability set, import-compatibility mask,
-alignment and byte limit. BO creation charges the global pool, creating client
-and domain before allocation; the charge is released only at final BO free.
-Domain unregistration withdraws the domain from active lookup immediately and
-frees the entry when the last BO or attachment reference drops. The synthetic
-`vgfx` driver registers a core system-memory domain plus role-owned display and
-accelerator domains with deliberately asymmetric import masks to exercise
-incompatible cross-role attachments.
+alignment, byte limit, address limit, mapping segment limit and IOMMU
+capability/requirement masks. BO creation charges the global pool, creating
+client and domain before allocation; the charge is released only at final BO
+free. Allocation, attachment and mapping paths honor synthetic failure flags
+so rollback can be tested deterministically. Domain unregistration withdraws
+the domain from active lookup immediately and frees the entry when the last BO
+or attachment reference drops. The synthetic `vgfx` driver registers a core
+system-memory domain plus role-owned display and accelerator domains with
+deliberately asymmetric import, IOMMU, address and segment constraints and
+extra failing domains for fault-injection tests.
 
 There are no cross-provider callbacks or LDI node opens between provider roles.
 Cross-role operations will be core-mediated through BO, memory-domain, fence,
