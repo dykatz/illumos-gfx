@@ -11,7 +11,9 @@ Guidance for humans and agents working in this repository.
 - `cstyle` and `smatch` must be clean for kernel changes.
 - Cross-compilation is not runtime evidence. Runtime tests must run on illumos
   with the in-tree `gfx`, `gfxcore` and `vgfx` modules loaded.
-- Do not load kernel modules or run `run-tests.sh` without explicit approval.
+- Do not load kernel modules or run runtime tests (`run-tests.sh`, test
+  binaries) without explicit approval. Runtime tests can destabilize or reboot
+  the machine and lose agent context; pause and ask before running them.
 
 ## Architecture
 
