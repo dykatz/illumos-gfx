@@ -444,10 +444,14 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   requires CONNECTOR_CHANGED/SCANOUT_RELEASE/DISPLAY_LOST events, release-fence
   signaling, owner scanout loss, mode clearing and disconnected validation
   rejection, then requires reconnect event, restored modes and a fresh scanout
-  commit. Physical unplug/reconnect hardware validation is still pending an
-  operator; HDMI audio is explicitly unsupported in this restricted
-  display-only path (no HDA integration), and visual console/panel observation
-  remains a manual check. An approved
+  commit. Physical unplug/reconnect hardware validation passed
+  (`gate-f-igfx-hotplug: ok disconnect reconnect scanout modes=2`): HDMIB
+  disconnect logged `reason=nak` with 2025 PTEs restored, reconnect logged
+  `modes=2`, and a fresh 1920x1080 scanout commit/restore passed; the first
+  attempt exposed a test mode-snapshot bug fixed in `4d6108c`. HDMI audio is
+  explicitly unsupported in this restricted display-only path (no HDA
+  integration), and visual console/panel observation remains a manual check.
+  An approved
   `./run-tests.sh --igfx` run passed (`rc=0`) with
   `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB
   EDID detailed timings are 1920x1080@60 (148.5 MHz, htotal 2200, vtotal

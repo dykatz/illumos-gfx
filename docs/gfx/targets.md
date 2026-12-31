@@ -10,7 +10,7 @@ hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
-| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion, dynamic GGTT allocation, provider-specific default memory-domain selection, restricted persistent per-VM PPGTT execution, provider reset/wedged-role handling and read-only VBT/OpRegion child enumeration verified; restricted display-provider registration/topology and restricted scanout/recovery programming hardware-validated; EDID detailed-timing mode query hardware-validated; display-lifecycle hardening (display-only attach, repeated cycles, rollback/accounting checks) hardware-validated; hotplug non-disruptive path hardware-validated (physical unplug/reconnect manual); visual console observation, full GPUVM isolation and HDMI audio (unsupported in restricted path) pending |
+| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion, dynamic GGTT allocation, provider-specific default memory-domain selection, restricted persistent per-VM PPGTT execution, provider reset/wedged-role handling and read-only VBT/OpRegion child enumeration verified; restricted display-provider registration/topology and restricted scanout/recovery programming hardware-validated; EDID detailed-timing mode query hardware-validated; display-lifecycle hardening (display-only attach, repeated cycles, rollback/accounting checks) hardware-validated; hotplug non-disruptive and physical disconnect/reconnect scanout recovery hardware-validated; visual console observation, full GPUVM isolation and HDMI audio (unsupported in restricted path) pending |
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
 | `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED (no hardware) |
@@ -121,10 +121,11 @@ AVI/GCP infoframes and `gate_f_igfx_modeset`) is hardware-validated for
 preferred and alternate EDID modes; hotplug polling/status notifications and
 `gate_f_igfx_hotplug` are hardware-validated for the non-disruptive path
 (`gate-f-igfx-hotplug: ok connectors=4 connected=1 modes=2` in both cycles);
-the operator physical disconnect/reconnect path is implemented in
-`gate_f_igfx_hotplug --wait`/`run-tests.sh --igfx-hotplug-wait` pending
-hardware validation; visual console observation remains a manual check, and
-HDMI audio is explicitly unsupported in this restricted display-only path. P0.3 display-lifecycle
+the operator physical disconnect/reconnect path is hardware-validated with
+`gate_f_igfx_hotplug --wait`/`run-tests.sh --igfx-hotplug-wait`
+(`gate-f-igfx-hotplug: ok disconnect reconnect scanout modes=2`); visual
+console observation remains a manual check, and HDMI audio is explicitly
+unsupported in this restricted display-only path. P0.3 display-lifecycle
 hardening is hardware-validated: a display-only attach cycle without
 accelerator setup (no render node or accelerator setup in dmesg), repeated
 enable/disable recovery cycles, controlled replacement-failure rollback

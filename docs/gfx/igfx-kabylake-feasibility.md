@@ -826,9 +826,12 @@ disconnect; core disconnect also terminalizes pending/active commits for the
 connector. `gate_f_igfx_hotplug --wait` (wrapped by
 `run-tests.sh --igfx-hotplug-wait`) holds an active scanout and verifies
 disconnect events/release/scanout loss/mode clearing/validation rejection,
-then reconnect event, restored modes and fresh scanout commit; physical
-unplug/reconnect hardware validation remains pending an operator. HDMI audio
-is explicitly outside this restricted
+then reconnect event, restored modes and fresh scanout commit. Physical
+unplug/reconnect hardware validation passed
+(`gate-f-igfx-hotplug: ok disconnect reconnect scanout modes=2`): disconnect
+logged `reason=nak` with 2025 PTEs restored, reconnect restored `modes=2`,
+and a fresh 1920x1080 scanout commit/restore passed. HDMI audio is explicitly
+outside this restricted
 display-only path because no HDA audio stack is integrated; visual
 console/panel observation remains a manual open item (the modeset test accepts
 a hold-seconds argument for local observation).
