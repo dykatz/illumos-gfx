@@ -126,6 +126,17 @@
 #define	IGFX_SELFTEST_PATTERN		0x5a5a1234U
 
 /*
+ * Gen8+ 3-level PPGTT (VA < 1 GiB uses PDP0).  LRC context state dword
+ * offsets for PDP0 upper/lower base address.
+ */
+#define	IGFX_PPGTT_MAX_VA		(1ULL << 30)
+#define	IGFX_PPGTT_MAX_PT_PAGES		2U
+#define	IGFX_PPGTT_PAGE_PRESENT		1ULL
+#define	IGFX_PPGTT_PAGE_RW		2ULL
+#define	IGFX_CTX_PDP0_UDW		0x31U
+#define	IGFX_CTX_PDP0_LDW		0x33U
+
+/*
  * Gen8+ MI command encodings used by the restricted blitter self-test.
  */
 #define	IGFX_MI_INSTR(op, flags) \

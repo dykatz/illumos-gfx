@@ -324,6 +324,9 @@ typedef struct gfx_job {
 	gfx_sync_t *gjb_fence;
 	gfx_vm_t *gjb_vm;
 	gfx_bo_t *gjb_bo;
+	uint64_t gjb_vm_va;
+	uint64_t gjb_vm_length;
+	uint32_t gjb_vm_prot;
 	gfx_queue_t *gjb_queue;
 	uint32_t gjb_dep_count;
 	gfx_sync_t *gjb_deps[GFX_JOB_MAX_DEPS];
@@ -3803,8 +3806,12 @@ gfx_job_activate_locked(gfx_job_t *job)
 				desc.gajd_bo_kvaddr =
 				    job->gjb_bo->gbo_kvaddr;
 			}
-			if (job->gjb_vm != NULL)
+			if (job->gjb_vm != NULL) {
 				desc.gajd_vm_id = job->gjb_vm->gvm_id;
+				desc.gajd_vm_va = job->gjb_vm_va;
+				desc.gajd_vm_length = job->gjb_vm_length;
+				desc.gajd_vm_prot = job->gjb_vm_prot;
+			}
 			error = job->gjb_provider->gpi_ops.gao_submit_job(
 			    job->gjb_provider->gpi_priv, &desc);
 		} else {
@@ -4151,6 +4158,8 @@ gfx_ioc_job_submit(dev_t dev, intptr_t arg, int mode)
 	gfx_job_handle_t *existing;
 	gfx_vm_handle_t *gvh = NULL;
 	gfx_bo_handle_t *gbh = NULL;
+	gfx_vm_mapping_t *jmap = NULL;
+	gfx_vm_mapping_t *vm_map;
 	gfx_queue_handle_t *gqh = NULL;
 	gfx_queue_t *queue = NULL;
 	gfx_sync_handle_t *dsh;
@@ -4252,6 +4261,21 @@ gfx_ioc_job_submit(dev_t dev, intptr_t arg, int mode)
 			goto fail;
 		}
 	}
+	if (gvh != NULL && gbh != NULL) {
+		for (vm_map = list_head(&gvh->gvh_vm->gvm_mappings);
+		    vm_map != NULL;
+		    vm_map = list_next(&gvh->gvh_vm->gvm_mappings,
+		    vm_map)) {
+			if (vm_map->gvmm_bo == gbh->gbh_bo) {
+				jmap = vm_map;
+				break;
+			}
+		}
+		if (jmap == NULL) {
+			error = ENOENT;
+			goto fail;
+		}
+	}
 	if (ent.gjs_queue_handle != 0) {
 		gqh = gfx_queue_handle_find_locked(op,
 		    ent.gjs_queue_handle);
@@ -4331,6 +4355,11 @@ gfx_ioc_job_submit(dev_t dev, intptr_t arg, int mode)
 	if (gbh != NULL) {
 		job->gjb_bo = gbh->gbh_bo;
 		gfx_bo_hold_locked(job->gjb_bo);
+	}
+	if (jmap != NULL) {
+		job->gjb_vm_va = jmap->gvmm_va;
+		job->gjb_vm_length = jmap->gvmm_length;
+		job->gjb_vm_prot = jmap->gvmm_prot;
 	}
 	if (queue != NULL) {
 		job->gjb_queue = queue;

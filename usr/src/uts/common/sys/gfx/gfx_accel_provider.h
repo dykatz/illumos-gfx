@@ -33,14 +33,16 @@ typedef struct gfx_engine_desc {
 	char ged_name[GFX_ENGINE_NAME_MAX];
 } gfx_engine_desc_t;
 
-#define	GFX_ACCEL_JOB_DESC_VERSION	1
+#define	GFX_ACCEL_JOB_DESC_VERSION	2
 
 /*
  * Core-owned job context passed to gao_submit_job.  The BO fields describe
  * the optional job BO pinned by core for the lifetime of the active job;
  * gajd_bo_kvaddr is a kernel virtual mapping valid until the provider reports
  * completion or the job is canceled.  Provider code must not retain it after
- * completion.  gajd_vm_id is zero when the job has no VM.
+ * completion.  gajd_vm_id is zero when the job has no VM; when nonzero,
+ * gajd_vm_va/gajd_vm_length/gajd_vm_prot describe the core VM mapping that
+ * covers the job BO at submission time.
  */
 typedef struct gfx_accel_job_desc {
 	uint32_t gajd_size;
@@ -53,6 +55,10 @@ typedef struct gfx_accel_job_desc {
 	uint64_t gajd_bo_size;
 	void *gajd_bo_kvaddr;
 	uint64_t gajd_vm_id;
+	uint64_t gajd_vm_va;
+	uint64_t gajd_vm_length;
+	uint32_t gajd_vm_prot;
+	uint32_t gajd_reserved0;
 	uint64_t gajd_reserved;
 } gfx_accel_job_desc_t;
 
