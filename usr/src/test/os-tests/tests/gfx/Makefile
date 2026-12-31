@@ -4,10 +4,13 @@ PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault gate_c_baseline \
 	gate_e_display \
 	gate_e_split \
 	gate_e_leases \
-	gate_e_authority
+	gate_e_authority \
+	gate_f_igfx_provider
 OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o \
 	gate_c_baseline.o gate_d_sync.o gate_d_withdraw.o gate_d_vm.o \
-	gate_d_job.o gate_d_sched.o gate_d_race.o
+	gate_d_job.o gate_d_sched.o gate_d_race.o \
+	gate_e_display.o gate_e_split.o gate_e_leases.o \
+	gate_e_authority.o gate_f_igfx_provider.o
 SRCS = $(OBJS:%.o=%.c)
 DEPFILES = $(OBJS:%.o=%.d)
 
@@ -67,6 +70,9 @@ gate_e_leases: gate_e_leases.o
 
 gate_e_authority: gate_e_authority.o
 	$(LINK.c) -o $@ gate_e_authority.o $(LDLIBS)
+
+gate_f_igfx_provider: gate_f_igfx_provider.o
+	$(LINK.c) -o $@ gate_f_igfx_provider.o $(LDLIBS)
 
 install: all $(ROOTPROG)
 

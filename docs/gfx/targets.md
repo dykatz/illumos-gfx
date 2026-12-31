@@ -116,8 +116,10 @@ binding attached the probe and repeated load/attach/offline/unload cycles were
 verified over SSH. With `bringup_selftest=1` in `/kernel/drv/igfx.conf`, the
 restricted internal blitter self-test executed `MI_STORE_DWORD_IMM` and
 verified CPU readback of `0x5a5a1234` (see
-`docs/gfx/igfx-kabylake-feasibility.md`). This is not yet a registered core
-accelerator-role `I01` result. The host was left unbound with `igfx` unloaded
-and no alias. Hardware execution test commands will be recorded with the Gate
-F test implementation; the existing synthetic suite is `./run-tests.sh` and is
-not hardware evidence.
+`docs/gfx/igfx-kabylake-feasibility.md`). A property-gated restricted
+accelerator-provider registration path is implemented but not yet
+runtime-validated; it does not wire core job execution. This is not yet a
+registered core accelerator-role `I01` result. The host was left unbound with
+`igfx` unloaded and no alias. Hardware execution test commands will be
+recorded with the Gate F test implementation; the existing synthetic suite is
+`./run-tests.sh` and is not hardware evidence.

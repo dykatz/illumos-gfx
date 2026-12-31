@@ -342,8 +342,11 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   forcewake and status reads, and has a property-gated restricted blitter
   self-test (`bringup_selftest=1`) that maps DMA memory through GGTT, submits
   an execlists blitter context, executes `MI_STORE_DWORD_IMM` and verifies CPU
-  readback of `0x5a5a1234`. It publishes no nodes, registers no roles, requests
-  no interrupts and exposes no user submission path. With the GPU left unbound
+  readback of `0x5a5a1234`. With `bringup_provider=1` it can register a
+  restricted accelerator provider, one blitter engine descriptor and an
+  accelerator-owned system-memory domain; its core submit callback fails
+  `ENOTSUP` until BO/VM/job execution is wired. Requests no interrupts and
+  makes no unprivileged submission claim. With the GPU left unbound
   over SSH, temporary binding attached/detached/reloaded cleanly; final state
   was left unbound with `igfx` unloaded and no alias. The package deliberately
   installs no driver alias so it cannot auto-bind on boot. The first

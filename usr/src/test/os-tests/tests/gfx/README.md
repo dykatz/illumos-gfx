@@ -38,6 +38,14 @@ make
 ./gate_e_authority /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/render1
 ```
 
+`gate_f_igfx_provider` requires an attached igfx device with
+`bringup_provider=1`; pass its render node explicitly and it is not part of
+`run-tests.sh`:
+
+```sh
+./gate_f_igfx_provider /dev/gfx/render0
+```
+
 The tests are not installed by the package.
 
 ## Coverage
@@ -186,3 +194,11 @@ failure acceptance recovery and token reuse after handle destruction. Job
 execution uses the controlled test flags (`TEST_DELAYED`, `TEST_FAIL`,
 `TEST_STUCK`) interpreted by the vgfx provider callback and is not hardware
 evidence; provider-certified completion is asynchronous.
+
+### Gate F igfx provider registration
+
+`gate_f_igfx_provider` covers the registered igfx accelerator role: render-node
+identity, blitter engine discovery, accelerator-owned system-memory BO
+accounting, queue lifecycle, and clean job failure until BO/VM/job execution is
+wired. It requires hardware and `bringup_provider=1`; it is not synthetic
+hardware-execution evidence and does not test the internal blitter self-test.

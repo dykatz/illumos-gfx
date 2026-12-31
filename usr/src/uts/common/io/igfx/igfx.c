@@ -8,14 +8,16 @@
 /* Copyright 2026 Dylan Katz */
 
 /*
- * Preliminary Intel Kaby Lake igfx probe driver (Gate F).
+ * Preliminary Intel Kaby Lake igfx driver (Gate F).
  *
- * This compile-only bring-up stage validates the exact PCI allowlist, maps
- * the device BAR resources through DDI and logs the discovered identity.
- * It deliberately does not program the GPU or display engine, register gfx
- * provider roles or publish device nodes yet.  The probe maps only bounded
- * windows of the MMIO BARs so future attach work can grow into the full
- * resource map without changing the discovery/rollback structure.
+ * This restricted bring-up driver validates the exact PCI allowlist, maps
+ * the device BAR resources through DDI, exercises Gen9 forcewake/status
+ * reads and has a property-gated internal blitter self-test.  With
+ * bringup_provider=1 it also registers a restricted accelerator provider
+ * role and accelerator-owned system-memory domain with gfxcore.  Core job
+ * execution is not wired to BO/VM state yet and fails closed; display
+ * provider registration, interrupts and unprivileged submission are not
+ * implemented.
  */
 
 #include <sys/types.h>
@@ -29,6 +31,12 @@
 #include <sys/cmn_err.h>
 #include <sys/pci.h>
 #include <sys/atomic.h>
+
+#include <sys/gfx/gfx.h>
+#include <sys/gfx/gfx_provider.h>
+#include <sys/gfx/gfx_accel_provider.h>
+#include <sys/gfx/gfx_memory_provider.h>
+#include <sys/gfx/gfx_bo.h>
 
 #include "igfx_reg.h"
 
@@ -55,6 +63,14 @@ typedef struct igfx_state {
 	uint16_t	is_subsys_vendor;
 	uint16_t	is_subsys;
 	uint8_t		is_revision;
+	char		is_name[GFX_PROVIDER_NAME_MAX];
+	char		is_mem_name[GFX_MEMORY_DOMAIN_NAME_MAX];
+	gfx_engine_desc_t is_engine;
+	gfx_accel_ops_t	is_accel_ops;
+	gfx_accel_provider_t is_accel_provider;
+	gfx_memory_domain_t is_memory_domain;
+	boolean_t	is_provider_registered;
+	boolean_t	is_memory_registered;
 } igfx_state_t;
 
 static void *igfx_state;
@@ -85,6 +101,9 @@ static const igfx_fw_domain_t igfx_fw_domains[] = {
 #define	IGFX_FW_DOMAIN_COUNT	\
 	(sizeof (igfx_fw_domains) / sizeof (igfx_fw_domains[0]))
 
+static int igfx_accel_submit(void *, uint64_t, uint32_t, uint32_t,
+    uint64_t);
+static void igfx_accel_cancel(void *, uint64_t);
 static int igfx_attach(dev_info_t *, ddi_attach_cmd_t);
 static int igfx_detach(dev_info_t *, ddi_detach_cmd_t);
 
@@ -544,6 +563,118 @@ out:
 	return (rc);
 }
 
+static int
+igfx_accel_submit(void *arg, uint64_t job_id, uint32_t engine,
+    uint32_t flags, uint64_t delay_ns)
+{
+	(void) arg;
+	(void) job_id;
+	(void) flags;
+	(void) delay_ns;
+
+	/*
+	 * Core job execution is not wired to BO/VM state yet.  Reject rather
+	 * than synthesizing completion so registered jobs fail closed.
+	 */
+	return (engine == 0 ? ENOTSUP : EINVAL);
+}
+
+/*ARGSUSED*/
+static void
+igfx_accel_cancel(void *arg, uint64_t job_id)
+{
+	(void) arg;
+	(void) job_id;
+}
+
+static void
+igfx_init_provider(igfx_state_t *st, int instance)
+{
+	(void) snprintf(st->is_name, sizeof (st->is_name), "igfx%u",
+	    instance);
+	(void) snprintf(st->is_mem_name, sizeof (st->is_mem_name),
+	    "%s-mem", st->is_name);
+
+	(void) memset(&st->is_engine, 0, sizeof (st->is_engine));
+	st->is_engine.ged_size = sizeof (gfx_engine_desc_t);
+	st->is_engine.ged_version = GFX_ENGINE_DESC_VERSION;
+	st->is_engine.ged_id = 0;
+	st->is_engine.ged_capabilities = GFX_ENGINE_CAP_SOFTWARE_SCHED;
+	st->is_engine.ged_priorities = 1;
+	st->is_engine.ged_max_queue_depth = 16;
+	st->is_engine.ged_max_active = 1;
+	(void) strlcpy(st->is_engine.ged_name, "igfx-bcs0",
+	    sizeof (st->is_engine.ged_name));
+
+	(void) memset(&st->is_accel_ops, 0, sizeof (st->is_accel_ops));
+	st->is_accel_ops.gao_size = sizeof (gfx_accel_ops_t);
+	st->is_accel_ops.gao_version = GFX_ACCEL_OPS_VERSION;
+	st->is_accel_ops.gao_submit = igfx_accel_submit;
+	st->is_accel_ops.gao_cancel = igfx_accel_cancel;
+
+	(void) memset(&st->is_accel_provider, 0,
+	    sizeof (st->is_accel_provider));
+	st->is_accel_provider.gac_size = sizeof (gfx_accel_provider_t);
+	st->is_accel_provider.gac_version = GFX_ACCEL_PROVIDER_VERSION;
+	st->is_accel_provider.gac_name = st->is_name;
+	st->is_accel_provider.gac_capabilities = GFX_CAP_RENDER;
+	st->is_accel_provider.gac_engine_count = 1;
+	st->is_accel_provider.gac_engines = &st->is_engine;
+	st->is_accel_provider.gac_ops = &st->is_accel_ops;
+	st->is_accel_provider.gac_priv = st;
+
+	(void) memset(&st->is_memory_domain, 0,
+	    sizeof (st->is_memory_domain));
+	st->is_memory_domain.gmd_size = sizeof (gfx_memory_domain_t);
+	st->is_memory_domain.gmd_version = GFX_MEMORY_DOMAIN_VERSION;
+	st->is_memory_domain.gmd_owner = GFX_MEMORY_OWNER_ACCEL;
+	st->is_memory_domain.gmd_capabilities = GFX_MEMORY_CAP_SYSTEM |
+	    GFX_MEMORY_CAP_CPU_MAPPABLE | GFX_MEMORY_CAP_COHERENT;
+	st->is_memory_domain.gmd_name = st->is_mem_name;
+	st->is_memory_domain.gmd_import_capabilities =
+	    GFX_MEMORY_CAP_SYSTEM | GFX_MEMORY_CAP_DISPLAY_LOCAL |
+	    GFX_MEMORY_CAP_DEVICE_LOCAL;
+	st->is_memory_domain.gmd_alignment = PAGESIZE;
+	st->is_memory_domain.gmd_max_bytes = GFX_BO_MAX_BYTES;
+	st->is_memory_domain.gmd_max_address = GFX_BO_MAX_BYTES;
+	st->is_memory_domain.gmd_segment_limit = GFX_BO_MAX_BYTES;
+	st->is_memory_domain.gmd_iommu_capabilities =
+	    GFX_MEMORY_IOMMU_IDENTITY | GFX_MEMORY_IOMMU_SHARED |
+	    GFX_MEMORY_IOMMU_COHERENT;
+	st->is_memory_domain.gmd_iommu_requirements =
+	    GFX_MEMORY_IOMMU_IDENTITY;
+	st->is_memory_domain.gmd_failure_flags = GFX_MEMORY_FAIL_NONE;
+}
+
+static void
+igfx_cleanup_registration(igfx_state_t *st)
+{
+	if (st->is_provider_registered) {
+		(void) gfx_accel_provider_unregister(&st->is_accel_provider);
+		st->is_provider_registered = B_FALSE;
+	}
+	if (st->is_memory_registered) {
+		(void) gfx_memory_domain_unregister(&st->is_memory_domain);
+		st->is_memory_registered = B_FALSE;
+	}
+}
+
+static int
+igfx_register_provider(igfx_state_t *st)
+{
+	if (gfx_memory_domain_register(&st->is_memory_domain) != 0)
+		return (-1);
+	st->is_memory_registered = B_TRUE;
+
+	if (gfx_accel_provider_register(&st->is_accel_provider) != 0) {
+		st->is_memory_registered = B_FALSE;
+		(void) gfx_memory_domain_unregister(&st->is_memory_domain);
+		return (-1);
+	}
+	st->is_provider_registered = B_TRUE;
+	return (0);
+}
+
 static void
 igfx_release(igfx_state_t *st)
 {
@@ -596,6 +727,7 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		return (DDI_FAILURE);
 	}
 	st->is_dip = dip;
+	igfx_init_provider(st, instance);
 
 	if (pci_config_setup(dip, &st->is_cfg) != DDI_SUCCESS) {
 		cmn_err(CE_WARN, "igfx: pci_config_setup failed");
@@ -708,9 +840,22 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 			goto fail;
 	}
 
+	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "bringup_provider", 0) != 0) {
+		if (igfx_register_provider(st) != 0) {
+			cmn_err(CE_WARN,
+			    "igfx: accelerator provider registration failed");
+			goto fail;
+		}
+		cmn_err(CE_NOTE,
+		    "igfx: accelerator provider registered; core job "
+		    "execution is not implemented yet");
+	}
+
 	return (DDI_SUCCESS);
 
 fail:
+	igfx_cleanup_registration(st);
 	igfx_release(st);
 	ddi_soft_state_free(igfx_state, instance);
 	return (DDI_FAILURE);
@@ -730,6 +875,7 @@ igfx_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 	if (st == NULL)
 		return (DDI_FAILURE);
 
+	igfx_cleanup_registration(st);
 	igfx_release(st);
 	ddi_soft_state_free(igfx_state, instance);
 	return (DDI_SUCCESS);

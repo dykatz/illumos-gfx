@@ -2,13 +2,16 @@
 
 Status: **preliminary Gate F restricted bring-up**. Target identity was
 validated by read-only host inspection (`docs/gfx/targets.md`). The `igfx`
-probe driver maps DDI BARs, exercises Gen9 forcewake/MMIO status reads and,
-with `bringup_selftest=1`, executes a restricted internal blitter command that
+driver maps DDI BARs, exercises Gen9 forcewake/MMIO status reads and, with
+`bringup_selftest=1`, executes a restricted internal blitter command that
 writes a known pattern through GGTT to system memory and reads it back from
-the CPU. This is a restricted hardware execution probe, not a registered gfx
-accelerator role or a full `I01` acceptance result yet; no interrupt handler,
-GPUVM/PPGTT isolation, command validation or display programming is
-implemented. The host was left unbound with `igfx` unloaded and SLiM disabled.
+the CPU. With `bringup_provider=1` it also registers a restricted accelerator
+provider role, one blitter engine descriptor and an accelerator-owned
+system-memory domain with core; core job execution is not wired to BO/VM
+state yet and fails closed. This is not a full `I01` acceptance result yet;
+no interrupt handler, GPUVM/PPGTT isolation, command validation or display
+programming is implemented. The host was left unbound with `igfx` unloaded
+and SLiM disabled.
 
 ## Scope and target
 
@@ -90,21 +93,26 @@ separate milestone and is currently blocked on recording the exact output path.
 
 1. **Target profile and feasibility (this document):** select exact PCI ID,
    record host/firmware/provenance, identify blockers. No runtime claim.
-2. **Probe/attach skeleton and restricted execution (implemented and
-   runtime-tested):** `igfx` build integration, PCI ID allowlist `8086:5912`,
-   PCI config identity validation, DDI BAR sizing/mapping, rollback-safe
-   detach, Gen9 forcewake/status reads and a restricted internal blitter
-   self-test are implemented in `usr/src/uts/common/io/igfx/igfx.c` with
-   build/package integration. The driver publishes no nodes, registers no
-   roles, requests no interrupts and exposes no user submission path. With
-   `bringup_selftest=1`, attach allocates system-memory DMA buffers, maps them
-   through GGTT, builds a two-page blitter LRC context and ring/batch, submits
-   one context descriptor via ELSP, executes `MI_STORE_DWORD_IMM` and verifies
-   CPU readback of `0x5a5a1234`. The module was loaded/attached/detached/
-   unloaded over SSH with the GPU left unbound; temporary aliases, module
-   copies and configuration were removed afterward. It is packaged without a
-   driver alias so it cannot auto-bind on boot; loading/binding remains
-   explicit.
+2. **Probe/attach skeleton, restricted execution and provider registration
+   (implemented; provider registration not yet runtime-validated):**
+   `igfx` build integration, PCI ID allowlist `8086:5912`, PCI config
+   identity validation, DDI BAR sizing/mapping, rollback-safe detach, Gen9
+   forcewake/status reads and a restricted internal blitter self-test are
+   implemented in `usr/src/uts/common/io/igfx/igfx.c` with build/package
+   integration. By default the driver registers no role and publishes no
+   node. With `bringup_provider=1`, it registers one restricted accelerator
+   provider, one software-scheduled blitter engine descriptor and one
+   accelerator-owned system-memory domain with core; the core submit callback
+   fails `ENOTSUP` until BO/VM/job execution is wired. Requests no interrupts
+   and makes no unprivileged submission claim. With `bringup_selftest=1`,
+   attach allocates system-memory DMA buffers, maps them through GGTT, builds
+   a two-page blitter LRC context and ring/batch, submits one context
+   descriptor via ELSP, executes `MI_STORE_DWORD_IMM` and verifies CPU
+   readback of `0x5a5a1234`. The internal self-test module cycle was loaded/
+   attached/detached/unloaded over SSH with the GPU left unbound; temporary
+   aliases, module copies and configuration were removed afterward. It is
+   packaged without a driver alias so it cannot auto-bind on boot;
+   loading/binding and property-gated role publication remain explicit.
 3. **Restricted accelerator execution (`I01`):** implement forcewake, GGTT
    mapping of a core system-memory BO, engine ring/command submission,
    interrupt/fence completion and CPU readback of a deterministic GPU result.
@@ -200,8 +208,11 @@ This is probe identity/BAR-mapping evidence only, not `I01` or `I02` evidence.
 
 ## Planned validation commands and result recording
 
-Read-only target inspection is listed in `docs/gfx/targets.md`. After the
-probe module and hardware test exist, runtime commands will be added here and
+Read-only target inspection is listed in `docs/gfx/targets.md`. With
+`bringup_provider=1`, the dedicated provider-registration contract is
+`gate_f_igfx_provider <render-node>`; it is not part of the default synthetic
+suite because it requires the attached hardware. After the probe module and
+hardware test exist, runtime commands will be added here and
 in the test harness (for example a dedicated Gate F Intel test invoked with
 the exact device and output arguments). Each hardware result must record:
 commit, target profile, provider role scope, firmware state, test command,
