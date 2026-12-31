@@ -13,8 +13,10 @@
  * fence, and verify the GPU-written result by CPU readback.  Also verifies
  * that missing-BO and oversized-BO jobs fail closed, and exercises persistent
  * per-VM PPGTT mappings (multiple mappings, replace, unbind/reuse, read-only
- * rejection, unmap while a job is pending, and role-scoped reset failure,
- * wedged-role rejection and reset recovery.
+ * rejection, unmap while a job is pending, role-scoped reset failure,
+ * wedged-role rejection and reset recovery, plus VM hardening coverage
+ * (aliasing, multi-VM lifetime, rejected oversized mapping rollback and VM
+ * handle destruction while a dependent job is pending).
  *
  * Requires the igfx driver attached with bringup_provider=1.  This is
  * restricted hardware-execution evidence, not unprivileged submission or
@@ -220,6 +222,199 @@ out:
 }
 
 static int run_rejected_job(int, uint32_t, uint64_t);
+
+static int
+run_vm_hardening_test(int fd, uint32_t bo_handle, uint32_t minbo_handle,
+    volatile uint32_t *bomap, volatile uint32_t *minmap)
+{
+	gfx_ioc_vm_create_t vmc;
+	gfx_ioc_vm_query_t vmq;
+	gfx_ioc_sync_create_t sc;
+	gfx_ioc_job_submit_t pj;
+	gfx_ioc_job_query_t jq;
+	gfx_ioc_bo_create_t rejectbo;
+	uint32_t vma = 0;
+	uint32_t vmb = 0;
+	uint32_t vmap = 0;
+	uint32_t dep = 0;
+	int rc = -1;
+
+	(void) memset(&vmc, 0, sizeof (vmc));
+	(void) memset(&vmq, 0, sizeof (vmq));
+	(void) memset(&sc, 0, sizeof (sc));
+	(void) memset(&pj, 0, sizeof (pj));
+	(void) memset(&jq, 0, sizeof (jq));
+	(void) memset(&rejectbo, 0, sizeof (rejectbo));
+
+	if (expect_ok(gfx_vm_create(fd, IGFX_TEST_VM_BYTES, &vmc),
+	    "hardening vm A create") != 0)
+		return (-1);
+	vma = vmc.gvc_handle;
+	if (expect_ok(gfx_vm_create(fd, IGFX_TEST_VM_BYTES, &vmc),
+	    "hardening vm B create") != 0)
+		goto out;
+	vmb = vmc.gvc_handle;
+
+	/* Alias one BO at two VAs; unbind one and use the other. */
+	if (expect_ok(gfx_vm_bind(fd, vma, bo_handle, IGFX_TEST_VM_VA,
+	    IGFX_TEST_BO_BYTES, GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0,
+	    &vmap), "alias bind 1") != 0 ||
+	    expect_ok(gfx_vm_bind(fd, vma, bo_handle, IGFX_TEST_VM_VA3,
+	    IGFX_TEST_BO_BYTES, GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0,
+	    &vmap), "alias bind 2") != 0 ||
+	    expect_ok(gfx_vm_query(fd, vma, &vmq), "alias query") != 0 ||
+	    vmq.gvq_mappings != 2) {
+		(void) fprintf(stderr, "alias mapping count mismatch\n");
+		goto out;
+	}
+	bomap[0] = 0x1234abcdU;
+	bomap[1] = 0;
+	__sync_synchronize();
+	if (run_vm_job(fd, vma, bo_handle, 30) != 0)
+		goto out;
+	if (bomap[1] != 0x1234abcdU) {
+		(void) fprintf(stderr,
+		    "alias job readback 0x%x, expected 0x1234abcd\n",
+		    bomap[1]);
+		goto out;
+	}
+	if (expect_ok(gfx_vm_unbind(fd, vma, IGFX_TEST_VM_VA,
+	    IGFX_TEST_BO_BYTES), "alias unbind 1") != 0 ||
+	    expect_ok(gfx_vm_query(fd, vma, &vmq), "alias query 2") != 0 ||
+	    vmq.gvq_mappings != 1) {
+		(void) fprintf(stderr, "alias unbind count mismatch\n");
+		goto out;
+	}
+	bomap[0] = 0x5678ef01U;
+	bomap[1] = 0;
+	__sync_synchronize();
+	if (run_vm_job(fd, vma, bo_handle, 31) != 0)
+		goto out;
+	if (bomap[1] != 0x5678ef01U) {
+		(void) fprintf(stderr,
+		    "remaining alias readback 0x%x, expected 0x5678ef01\n",
+		    bomap[1]);
+		goto out;
+	}
+
+	/*
+	 * Oversized provider mapping must fail and leave core mapping intact.
+	 */
+	if (expect_ok(gfx_bo_create(fd, IGFX_TEST_BIG_BO_BYTES, NULL, 0,
+	    &rejectbo), "reject bo create") != 0)
+		goto out;
+	if (gfx_vm_bind(fd, vma, rejectbo.gbc_handle, IGFX_TEST_VM_VA2,
+	    IGFX_TEST_BIG_BO_BYTES, GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0,
+	    &vmap) != -1 || errno != EINVAL) {
+		(void) fprintf(stderr,
+		    "oversized vm bind did not fail EINVAL\n");
+		goto out;
+	}
+	if (expect_ok(gfx_vm_query(fd, vma, &vmq),
+	    "query after reject") != 0 || vmq.gvq_mappings != 1) {
+		(void) fprintf(stderr,
+		    "rejected vm bind altered core mappings\n");
+		goto out;
+	}
+	(void) gfx_bo_destroy(fd, rejectbo.gbc_handle);
+	rejectbo.gbc_handle = 0;
+
+	/* Independent VM B works and can be destroyed while VM A remains. */
+	if (expect_ok(gfx_vm_bind(fd, vmb, minbo_handle, IGFX_TEST_VM_VA2,
+	    IGFX_TEST_MIN_BO_BYTES, GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0,
+	    &vmap), "vm B bind") != 0)
+		goto out;
+	minmap[0] = 0x24681357U;
+	minmap[1] = 0;
+	__sync_synchronize();
+	if (run_vm_job(fd, vmb, minbo_handle, 32) != 0)
+		goto out;
+	if (minmap[1] != 0x24681357U) {
+		(void) fprintf(stderr,
+		    "vm B readback 0x%x, expected 0x24681357\n",
+		    minmap[1]);
+		goto out;
+	}
+	if (expect_ok(gfx_vm_destroy(fd, vmb), "vm B destroy") != 0)
+		goto out;
+	vmb = 0;
+	if (expect_ok(gfx_vm_query(fd, vma, &vmq),
+	    "query vm A after vm B destroy") != 0 ||
+	    vmq.gvq_mappings != 1) {
+		(void) fprintf(stderr, "vm B destroy affected vm A\n");
+		goto out;
+	}
+
+	/*
+	 * Destroy the VM handle while a dependent job is pending.  The core
+	 * job retains the VM/mapping, so the job must still execute after the
+	 * dependency is signaled and only then release the provider VM.
+	 */
+	if (expect_ok(gfx_vm_bind(fd, vma, minbo_handle, IGFX_TEST_VM_VA2,
+	    IGFX_TEST_MIN_BO_BYTES, GFX_VM_PROT_READ | GFX_VM_PROT_WRITE, 0,
+	    &vmap), "pending lifetime bind") != 0 ||
+	    expect_ok(gfx_sync_create(fd, GFX_SYNC_KIND_BINARY, 0, 0, 0,
+	    &sc), "pending lifetime dep") != 0)
+		goto out;
+	dep = sc.gsc_handle;
+	pj.gjs_vm_handle = vma;
+	pj.gjs_bo_handle = minbo_handle;
+	pj.gjs_token = 33;
+	pj.gjs_dep_count = 1;
+	pj.gjs_dep_handles[0] = dep;
+	if (expect_ok(gfx_job_submit(fd, &pj), "pending lifetime job") != 0)
+		goto out;
+	if (pj.gjs_state != GFX_JOB_STATE_PENDING) {
+		(void) fprintf(stderr,
+		    "pending lifetime job state %u\n", pj.gjs_state);
+		goto out;
+	}
+	if (expect_ok(gfx_vm_destroy(fd, vma),
+	    "destroy vm while job pending") != 0)
+		goto out;
+	vma = 0;
+	minmap[0] = 0x7f7f6e6eU;
+	minmap[1] = 0;
+	__sync_synchronize();
+	if (expect_ok(gfx_sync_signal(fd, dep, 0),
+	    "signal pending lifetime dep") != 0 ||
+	    expect_ok(gfx_sync_wait_one(fd, pj.gjs_fence_handle, 0,
+	    IGFX_TEST_TIMEOUT_NS), "pending lifetime fence") != 0 ||
+	    expect_ok(gfx_job_query(fd, pj.gjs_job_handle, &jq),
+	    "pending lifetime query") != 0 ||
+	    jq.gjq_state != GFX_JOB_STATE_COMPLETED) {
+		(void) fprintf(stderr,
+		    "pending lifetime job did not complete\n");
+		goto out;
+	}
+	if (minmap[1] != 0x7f7f6e6eU) {
+		(void) fprintf(stderr,
+		    "pending lifetime readback 0x%x, expected 0x7f7f6e6e\n",
+		    minmap[1]);
+		goto out;
+	}
+	(void) gfx_job_destroy(fd, pj.gjs_job_handle);
+	(void) gfx_sync_destroy(fd, pj.gjs_fence_handle);
+	pj.gjs_job_handle = 0;
+	pj.gjs_fence_handle = 0;
+	(void) gfx_sync_destroy(fd, dep);
+	dep = 0;
+	rc = 0;
+out:
+	if (pj.gjs_job_handle != 0)
+		(void) gfx_job_destroy(fd, pj.gjs_job_handle);
+	if (pj.gjs_fence_handle != 0)
+		(void) gfx_sync_destroy(fd, pj.gjs_fence_handle);
+	if (dep != 0)
+		(void) gfx_sync_destroy(fd, dep);
+	if (rejectbo.gbc_handle != 0)
+		(void) gfx_bo_destroy(fd, rejectbo.gbc_handle);
+	if (vmb != 0)
+		(void) gfx_vm_destroy(fd, vmb);
+	if (vma != 0)
+		(void) gfx_vm_destroy(fd, vma);
+	return (rc);
+}
 
 static int
 run_reset_test(int fd, uint32_t bo_handle, volatile uint32_t *words)
@@ -630,6 +825,11 @@ main(int argc, char *argv[])
 	/* Role-scoped reset failure, wedged rejection and recovery. */
 	if (run_reset_test(render, bo.gbc_handle,
 	    (volatile uint32_t *)map) != 0)
+		goto out;
+
+	/* Persistent VM hardening: aliases, multi-VM, rollback and lifetime. */
+	if (run_vm_hardening_test(render, bo.gbc_handle, minbo.gbc_handle,
+	    (volatile uint32_t *)map, (volatile uint32_t *)minmap) != 0)
 		goto out;
 
 	rc = EXIT_SUCCESS;
