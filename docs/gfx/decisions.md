@@ -341,7 +341,13 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   it validates `8086:5912`, maps bounded BAR0/BAR2/BAR4 windows through DDI and
   rolls back cleanly on detach/failure, but publishes no nodes, registers no
   roles, requests no interrupts and performs no hardware writes. It has not
-  been loaded or runtime-validated.
+  been loaded or runtime-validated, and the package deliberately installs no
+  driver alias so it cannot auto-bind and displace `vgatext` on boot.
+- Driver recovery is external, not an in-driver self-unload timer: module
+  unload requires userland `modunload` and cannot help if attach wedges the
+  kernel or loses the console. Approved hardware probes must be loaded/bound
+  only with serial or network console access and a known-good boot environment
+  available for fallback.
 - The local `../gfx-drm` `i915` tree (commit `1948268`) supports only up to
   generation 7 and lacks `0x5912`; it is not a base for `igfx` and Linux DRM
   remains semantic reference only.

@@ -93,8 +93,10 @@ separate milestone and is currently blocked on recording the exact output path.
    `usr/src/uts/common/io/igfx/igfx.c` with build/package integration. It
    publishes no nodes, registers no roles, does not request interrupts yet and
    does not write hardware registers. The module builds cleanly; it has not
-   been loaded or runtime-tested. Loading still requires approval and a
-   console recovery path.
+   been loaded or runtime-tested. It is packaged without a driver alias so it
+   cannot auto-bind and displace `vgatext` on boot; loading/binding remains an
+   explicit, approved action. Loading still requires approval and a console
+   recovery path.
 3. **Restricted accelerator execution (`I01`):** implement forcewake, GGTT
    mapping of a core system-memory BO, engine ring/command submission,
    interrupt/fence completion and CPU readback of a deterministic GPU result.
@@ -117,7 +119,17 @@ separate milestone and is currently blocked on recording the exact output path.
 - **Hardware runtime approval:** loading any kernel module and running hardware
   tests requires explicit approval; `vgatext` console contention makes the
   first load/recovery procedure especially important. The current `igfx`
-  probe skeleton is compile-only and has no runtime evidence.
+  probe skeleton is compile-only, has no runtime evidence and has no automatic
+  driver alias.
+- **Recovery model:** a kernel driver must not self-unload on a timer; module
+  unload is a userland `modunload` operation and a wedged/panicked kernel or
+  lost console cannot run an in-kernel timer. Recovery must be external: do
+  not auto-bind the probe, load/bind only from a session with serial or
+  network console access and a known-good boot environment, and be prepared
+  to detach/unload from that session or reboot into the previous environment.
+  A userland watchdog around an approved hardware experiment can schedule
+  detach/unload while the OS is responsive, but it is not a substitute for
+  boot/console recovery.
 - **Probe module scope:** the probe maps bounded windows of BAR0/BAR2/BAR4 and
   validates the exact vendor/device ID plus BAR sizes; interrupt allocation,
   MMIO register access and role publication remain for later stages.

@@ -108,6 +108,8 @@ Build validation for the current probe skeleton uses the normal kernel build:
 cd usr/src/uts ; make install
 ```
 
-This builds `kernel/drv/amd64/igfx` without loading it. Hardware execution test
-commands will be recorded with the Gate F test implementation; the existing
-synthetic suite is `./run-tests.sh` and is not hardware evidence.
+This builds `kernel/drv/amd64/igfx` without loading it. The probe is packaged
+without a driver alias so it cannot auto-bind on boot; explicit loading/binding
+requires approval and a console recovery path. Hardware execution test commands
+will be recorded with the Gate F test implementation; the existing synthetic
+suite is `./run-tests.sh` and is not hardware evidence.
