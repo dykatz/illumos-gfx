@@ -227,6 +227,20 @@ open before clearing its own ownership and handles; provider withdrawal revokes
 all leases bound to that display provider before dropping ownership. Lease
 FD export/import uses the same vnode/file lifetime rules as BOs and fences.
 
+## Render delegation and FD zones (Gate E)
+
+Accelerator delegation objects live in their own core list under `gfx_lock`.
+Each delegation holds an explicit provider reference and creator-open
+reference; per-open delegation handles and exported FDs hold delegation
+references. Delegation revocation only marks the object `REVOKED` and bumps
+its generation, so imported handles immediately lose capability checks while
+already-created queues/jobs and base render access remain valid. Creator-open
+close revokes delegations before removing handles; accelerator provider
+withdrawal revokes all delegations bound to that provider. Cross-zone FD
+transfer checks compare the importing open's stored credential zone id with
+the exporting open's zone id recorded in the export object before any handle is
+created.
+
 ## Memory domains
 
 Domains are registry entries with owner, name, capability set, import mask,

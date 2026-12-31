@@ -57,6 +57,12 @@ SYMBOL_VERSION GFX_1.0 {
         gfx_display_lease_destroy;
         gfx_display_lease_export;
         gfx_display_lease_import;
+        gfx_accel_delegation_create;
+        gfx_accel_delegation_query;
+        gfx_accel_delegation_revoke;
+        gfx_accel_delegation_destroy;
+        gfx_accel_delegation_export;
+        gfx_accel_delegation_import;
     local:
         *;
 };

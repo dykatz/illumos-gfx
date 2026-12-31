@@ -70,6 +70,7 @@ typedef struct gfx_open gfx_open_t;
 struct gfx_bo;
 struct gfx_sync;
 struct gfx_display_lease;
+struct gfx_accel_delegation;
 
 typedef struct gfx_scanout {
 	struct gfx_bo *gs_bo;
@@ -127,6 +128,7 @@ typedef struct gfx_open {
 	uint32_t go_clone_id;
 	uint32_t go_refcount;
 	uint64_t go_bo_bytes;
+	zoneid_t go_zoneid;
 	int go_flags;
 	boolean_t go_closed;
 	list_t go_bo_handles;
@@ -137,6 +139,7 @@ typedef struct gfx_open {
 	list_t go_queue_handles;
 	list_t go_display_handles;
 	list_t go_display_lease_handles;
+	list_t go_delegation_handles;
 	gfx_display_event_t go_display_events[GFX_DISPLAY_EVENT_QUEUE_MAX];
 	uint32_t go_event_head;
 	uint32_t go_event_tail;
@@ -153,6 +156,8 @@ typedef struct gfx_export_obj {
 	struct gfx_bo *geo_bo;
 	struct gfx_sync *geo_sync;
 	struct gfx_display_lease *geo_lease;
+	struct gfx_accel_delegation *geo_delegation;
+	zoneid_t geo_zoneid;
 	uint32_t geo_type;
 	uint32_t geo_rights;
 	uint32_t geo_id;
@@ -380,6 +385,26 @@ typedef struct gfx_display_lease_handle {
 	uint32_t gdlh_handle;
 } gfx_display_lease_handle_t;
 
+typedef struct gfx_accel_delegation {
+	list_node_t gdlg_link;
+	uint32_t gdlg_id;
+	uint32_t gdlg_state;
+	uint32_t gdlg_caps;
+	uint32_t gdlg_refcount;
+	uint32_t gdlg_handle_count;
+	uint32_t gdlg_export_count;
+	uint64_t gdlg_generation;
+	gfx_provider_inst_t *gdlg_provider;
+	gfx_open_t *gdlg_creator;
+} gfx_accel_delegation_t;
+
+typedef struct gfx_delegation_handle {
+	list_node_t gdlgh_link;
+	gfx_accel_delegation_t *gdlgh_delegation;
+	gfx_open_t *gdlgh_open;
+	uint32_t gdlgh_handle;
+} gfx_delegation_handle_t;
+
 static dev_info_t *gfx_dip;
 static kmutex_t gfx_lock;
 static list_t gfx_display_providers;
@@ -394,6 +419,7 @@ static list_t gfx_jobs;
 static list_t gfx_queues;
 static list_t gfx_display_commits;
 static list_t gfx_display_leases;
+static list_t gfx_delegations;
 static kcondvar_t gfx_sync_cv;
 static uint32_t gfx_next_clone_id = 1;
 static uint32_t gfx_next_export_id = 1;
@@ -406,8 +432,10 @@ static uint32_t gfx_next_job_id = 1;
 static uint32_t gfx_next_queue_id = 1;
 static uint32_t gfx_next_display_commit_id = 1;
 static uint32_t gfx_next_display_lease_id = 1;
+static uint32_t gfx_next_delegation_id = 1;
 static uint32_t gfx_display_commit_count;
 static uint32_t gfx_display_lease_count;
+static uint32_t gfx_delegation_count;
 static uint64_t gfx_display_topology_gen = 1;
 static uint64_t gfx_next_job_seq = 1;
 static uint64_t gfx_sched_dispatch_seq;
@@ -512,6 +540,24 @@ static int gfx_ioc_display_lease_create(dev_t, intptr_t, int);
 static int gfx_ioc_display_lease_query(dev_t, intptr_t, int);
 static int gfx_ioc_display_lease_revoke(dev_t, intptr_t, int);
 static int gfx_ioc_display_lease_destroy(dev_t, intptr_t, int);
+static void gfx_delegation_hold_locked(gfx_accel_delegation_t *);
+static void gfx_delegation_release_locked(gfx_accel_delegation_t *);
+static void gfx_delegation_revoke_locked(gfx_accel_delegation_t *);
+static void gfx_delegation_handle_remove_locked(gfx_delegation_handle_t *);
+static gfx_delegation_handle_t *gfx_delegation_handle_find_locked(
+    gfx_open_t *, uint32_t);
+static uint32_t gfx_delegation_handle_alloc_locked(gfx_open_t *);
+static uint32_t gfx_delegation_handle_add_locked(gfx_open_t *,
+    gfx_accel_delegation_t *, gfx_delegation_handle_t *);
+static boolean_t gfx_open_has_delegation_locked(gfx_open_t *,
+    gfx_provider_inst_t *, uint32_t);
+static void gfx_delegations_revoke_open_locked(gfx_open_t *);
+static void gfx_delegations_revoke_provider_locked(gfx_provider_inst_t *);
+static void gfx_open_delegation_cleanup_locked(gfx_open_t *);
+static int gfx_ioc_accel_delegation_create(dev_t, intptr_t, int);
+static int gfx_ioc_accel_delegation_query(dev_t, intptr_t, int);
+static int gfx_ioc_accel_delegation_revoke(dev_t, intptr_t, int);
+static int gfx_ioc_accel_delegation_destroy(dev_t, intptr_t, int);
 static gfx_queue_handle_t *gfx_queue_handle_find_locked(gfx_open_t *,
     uint32_t);
 static gfx_engine_desc_t *gfx_provider_engine_locked(gfx_provider_inst_t *,
@@ -590,12 +636,15 @@ _init(void)
 	    offsetof(gfx_display_commit_t, gdc_link));
 	list_create(&gfx_display_leases, sizeof (gfx_display_lease_t),
 	    offsetof(gfx_display_lease_t, gdl_link));
+	list_create(&gfx_delegations, sizeof (gfx_accel_delegation_t),
+	    offsetof(gfx_accel_delegation_t, gdlg_link));
 	cv_init(&gfx_sync_cv, NULL, CV_DEFAULT, NULL);
 
 	error = vn_make_ops("gfx_export", gfx_export_vnodeops_table,
 	    &gfx_export_vnodeops);
 	if (error != 0) {
 		cv_destroy(&gfx_sync_cv);
+		list_destroy(&gfx_delegations);
 		list_destroy(&gfx_display_leases);
 		list_destroy(&gfx_display_commits);
 		list_destroy(&gfx_queues);
@@ -616,6 +665,7 @@ _init(void)
 	if (error != 0) {
 		vn_freevnodeops(gfx_export_vnodeops);
 		cv_destroy(&gfx_sync_cv);
+		list_destroy(&gfx_delegations);
 		list_destroy(&gfx_display_leases);
 		list_destroy(&gfx_display_commits);
 		list_destroy(&gfx_queues);
@@ -649,6 +699,7 @@ _fini(void)
 	    !list_is_empty(&gfx_queues) ||
 	    !list_is_empty(&gfx_display_commits) ||
 	    !list_is_empty(&gfx_display_leases) ||
+	    !list_is_empty(&gfx_delegations) ||
 	    !list_is_empty(&gfx_memory_domains) ||
 	    !list_is_empty(&gfx_display_providers) ||
 	    !list_is_empty(&gfx_accel_providers)) {
@@ -661,6 +712,7 @@ _fini(void)
 	if (error == 0) {
 		vn_freevnodeops(gfx_export_vnodeops);
 		cv_destroy(&gfx_sync_cv);
+		list_destroy(&gfx_delegations);
 		list_destroy(&gfx_display_leases);
 		list_destroy(&gfx_display_commits);
 		list_destroy(&gfx_queues);
@@ -1164,6 +1216,8 @@ gfx_provider_unregister_common(gfx_provider_role_t role, const void *desc)
 			gfx_display_event_pollwake_locked(p);
 			gfx_display_topology_gen++;
 		}
+		if (role == GFX_PROVIDER_ROLE_ACCEL)
+			gfx_delegations_revoke_provider_locked(p);
 		for (s = list_head(&gfx_syncs); s != NULL;
 		    s = list_next(&gfx_syncs, s)) {
 			if (s->gsy_provider == p)
@@ -1481,6 +1535,7 @@ gfx_open_release_locked(gfx_open_t *op)
 	list_destroy(&op->go_queue_handles);
 	list_destroy(&op->go_display_handles);
 	list_destroy(&op->go_display_lease_handles);
+	list_destroy(&op->go_delegation_handles);
 	kmem_free(op, sizeof (*op));
 }
 
@@ -3474,6 +3529,12 @@ gfx_ioc_queue_create(dev_t dev, intptr_t arg, int mode)
 		error = EINVAL;
 		goto fail;
 	}
+	if (ent.gqc_priority != 0 &&
+	    !gfx_open_has_delegation_locked(op, op->go_provider,
+	    GFX_DELEGATION_CAP_HIGH_PRIORITY)) {
+		error = EACCES;
+		goto fail;
+	}
 	depth = ent.gqc_depth != 0 ? ent.gqc_depth :
 	    engine->ged_max_queue_depth;
 	if (depth == 0 || depth > engine->ged_max_queue_depth) {
@@ -4382,6 +4443,11 @@ gfx_ioc_accel_reset(dev_t dev, intptr_t arg, int mode)
 		mutex_exit(&gfx_lock);
 		return (ENXIO);
 	}
+	if (!gfx_open_has_delegation_locked(op, op->go_provider,
+	    GFX_DELEGATION_CAP_RESET)) {
+		mutex_exit(&gfx_lock);
+		return (EACCES);
+	}
 	/*
 	 * A failed reset must not report quiescence: jobs and their storage
 	 * stay active so userspace cannot mistake failure for reclamation.
@@ -4391,6 +4457,217 @@ gfx_ioc_accel_reset(dev_t dev, intptr_t arg, int mode)
 		return (EIO);
 	}
 	gfx_jobs_terminalize_provider_locked(op->go_provider);
+	mutex_exit(&gfx_lock);
+	return (0);
+}
+
+static int
+gfx_ioc_accel_delegation_create(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_delegation_t ent;
+	gfx_open_t *op;
+	gfx_provider_inst_t *p;
+	gfx_accel_delegation_t *d;
+	gfx_delegation_handle_t *h;
+	uint32_t handle;
+	uint32_t count;
+	gfx_delegation_handle_t *it;
+	int error = 0;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gdlg_size != sizeof (ent) ||
+	    ent.gdlg_version != GFX_DELEGATION_VERSION ||
+	    ent.gdlg_caps == 0 ||
+	    (ent.gdlg_caps & ~GFX_DELEGATION_CAP_ALL) != 0 ||
+	    ent.gdlg_reserved0 != 0 || ent.gdlg_reserved1 != 0 ||
+	    ent.gdlg_reserved2 != 0)
+		return (EINVAL);
+
+	d = kmem_zalloc(sizeof (*d), KM_SLEEP);
+	h = kmem_zalloc(sizeof (*h), KM_SLEEP);
+	if (d == NULL || h == NULL) {
+		if (d != NULL)
+			kmem_free(d, sizeof (*d));
+		if (h != NULL)
+			kmem_free(h, sizeof (*h));
+		return (ENOMEM);
+	}
+	list_link_init(&d->gdlg_link);
+	list_link_init(&h->gdlgh_link);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_accel_role_locked(op);
+	if (error == 0 && op->go_provider->gpi_withdrawn)
+		error = ENXIO;
+	if (error != 0)
+		goto fail;
+	p = op->go_provider;
+	count = 0;
+	for (it = list_head(&op->go_delegation_handles); it != NULL;
+	    it = list_next(&op->go_delegation_handles, it))
+		count++;
+	if (count >= GFX_DELEGATION_MAX_PER_CLIENT ||
+	    gfx_delegation_count >= GFX_DELEGATION_MAX_GLOBAL) {
+		error = ENOSPC;
+		goto fail;
+	}
+	if (gfx_delegation_handle_alloc_locked(op) == 0) {
+		error = EMFILE;
+		goto fail;
+	}
+	d->gdlg_id = gfx_next_delegation_id++;
+	if (gfx_next_delegation_id == 0)
+		gfx_next_delegation_id = 1;
+	d->gdlg_state = GFX_DELEGATION_STATE_ACTIVE;
+	d->gdlg_caps = ent.gdlg_caps;
+	d->gdlg_generation = 1;
+	d->gdlg_provider = p;
+	d->gdlg_creator = op;
+	gfx_provider_hold_locked(p);
+	gfx_open_hold_locked(op);
+	list_insert_tail(&gfx_delegations, d);
+	gfx_delegation_count++;
+	handle = gfx_delegation_handle_add_locked(op, d, h);
+	ASSERT(handle != 0);
+	h = NULL;
+	ent.gdlg_handle = handle;
+	ent.gdlg_object_id = d->gdlg_id;
+	ent.gdlg_state = d->gdlg_state;
+	ent.gdlg_generation = d->gdlg_generation;
+	gfx_open_hold_locked(op);
+	mutex_exit(&gfx_lock);
+	error = ddi_copyout(&ent, (void *)arg, sizeof (ent), mode);
+	mutex_enter(&gfx_lock);
+	gfx_open_release_locked(op);
+	mutex_exit(&gfx_lock);
+	return (error == 0 ? 0 : EFAULT);
+
+fail:
+	mutex_exit(&gfx_lock);
+	kmem_free(d, sizeof (*d));
+	if (h != NULL)
+		kmem_free(h, sizeof (*h));
+	return (error);
+}
+
+static int
+gfx_ioc_accel_delegation_query(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_delegation_t ent;
+	gfx_open_t *op;
+	gfx_delegation_handle_t *h;
+	gfx_accel_delegation_t *d;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gdlg_size != sizeof (ent) ||
+	    ent.gdlg_version != GFX_DELEGATION_VERSION ||
+	    ent.gdlg_caps != 0 || ent.gdlg_reserved0 != 0 ||
+	    ent.gdlg_reserved1 != 0 || ent.gdlg_reserved2 != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_accel_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		return (error);
+	}
+	h = gfx_delegation_handle_find_locked(op, ent.gdlg_handle);
+	if (h == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	d = h->gdlgh_delegation;
+	ent.gdlg_object_id = d->gdlg_id;
+	ent.gdlg_state = d->gdlg_state;
+	ent.gdlg_caps = d->gdlg_caps;
+	ent.gdlg_generation = d->gdlg_generation;
+	mutex_exit(&gfx_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+static int
+gfx_ioc_accel_delegation_revoke(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_delegation_t ent;
+	gfx_open_t *op;
+	gfx_delegation_handle_t *h;
+	gfx_accel_delegation_t *d;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gdlg_size != sizeof (ent) ||
+	    ent.gdlg_version != GFX_DELEGATION_VERSION ||
+	    ent.gdlg_caps != 0 || ent.gdlg_reserved0 != 0 ||
+	    ent.gdlg_reserved1 != 0 || ent.gdlg_reserved2 != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_accel_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		return (error);
+	}
+	h = gfx_delegation_handle_find_locked(op, ent.gdlg_handle);
+	if (h == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	d = h->gdlgh_delegation;
+	if (d->gdlg_creator != op) {
+		mutex_exit(&gfx_lock);
+		return (EACCES);
+	}
+	gfx_delegation_revoke_locked(d);
+	ent.gdlg_object_id = d->gdlg_id;
+	ent.gdlg_state = d->gdlg_state;
+	ent.gdlg_caps = d->gdlg_caps;
+	ent.gdlg_generation = d->gdlg_generation;
+	mutex_exit(&gfx_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+static int
+gfx_ioc_accel_delegation_destroy(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_delegation_t ent;
+	gfx_open_t *op;
+	gfx_delegation_handle_t *h;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gdlg_size != sizeof (ent) ||
+	    ent.gdlg_version != GFX_DELEGATION_VERSION ||
+	    ent.gdlg_caps != 0 || ent.gdlg_reserved0 != 0 ||
+	    ent.gdlg_reserved1 != 0 || ent.gdlg_reserved2 != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_accel_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		return (error);
+	}
+	h = gfx_delegation_handle_find_locked(op, ent.gdlg_handle);
+	if (h == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	gfx_delegation_handle_remove_locked(h);
 	mutex_exit(&gfx_lock);
 	return (0);
 }
@@ -4475,6 +4752,153 @@ gfx_display_handle_remove_locked(gfx_display_handle_t *gdh)
 		commit->gdc_handle_count--;
 	gfx_display_commit_release_locked(commit);
 	kmem_free(gdh, sizeof (*gdh));
+}
+
+static void
+gfx_delegation_hold_locked(gfx_accel_delegation_t *d)
+{
+	d->gdlg_refcount++;
+}
+
+static void
+gfx_delegation_release_locked(gfx_accel_delegation_t *d)
+{
+	gfx_provider_inst_t *provider;
+	gfx_open_t *creator;
+
+	ASSERT(d->gdlg_refcount > 0);
+	if (--d->gdlg_refcount != 0)
+		return;
+	list_remove(&gfx_delegations, d);
+	provider = d->gdlg_provider;
+	creator = d->gdlg_creator;
+	if (gfx_delegation_count > 0)
+		gfx_delegation_count--;
+	if (provider != NULL)
+		gfx_provider_release_locked(provider);
+	if (creator != NULL)
+		gfx_open_release_locked(creator);
+	kmem_free(d, sizeof (*d));
+}
+
+static gfx_delegation_handle_t *
+gfx_delegation_handle_find_locked(gfx_open_t *op, uint32_t handle)
+{
+	gfx_delegation_handle_t *h;
+
+	for (h = list_head(&op->go_delegation_handles); h != NULL;
+	    h = list_next(&op->go_delegation_handles, h)) {
+		if (h->gdlgh_handle == handle)
+			return (h);
+	}
+	return (NULL);
+}
+
+static uint32_t
+gfx_delegation_handle_alloc_locked(gfx_open_t *op)
+{
+	uint32_t handle;
+
+	for (handle = 1; handle != 0 && handle <= GFX_BO_HANDLE_MAX;
+	    handle++) {
+		if (gfx_delegation_handle_find_locked(op, handle) == NULL)
+			return (handle);
+	}
+	return (0);
+}
+
+static uint32_t
+gfx_delegation_handle_add_locked(gfx_open_t *op,
+    gfx_accel_delegation_t *d, gfx_delegation_handle_t *h)
+{
+	uint32_t handle = gfx_delegation_handle_alloc_locked(op);
+
+	if (handle == 0)
+		return (0);
+	h->gdlgh_delegation = d;
+	h->gdlgh_open = op;
+	h->gdlgh_handle = handle;
+	list_insert_tail(&op->go_delegation_handles, h);
+	d->gdlg_handle_count++;
+	gfx_delegation_hold_locked(d);
+	return (handle);
+}
+
+static void
+gfx_delegation_handle_remove_locked(gfx_delegation_handle_t *h)
+{
+	gfx_accel_delegation_t *d = h->gdlgh_delegation;
+
+	list_remove(&h->gdlgh_open->go_delegation_handles, h);
+	if (d->gdlg_handle_count > 0)
+		d->gdlg_handle_count--;
+	gfx_delegation_release_locked(d);
+	kmem_free(h, sizeof (*h));
+}
+
+static void
+gfx_delegation_revoke_locked(gfx_accel_delegation_t *d)
+{
+	if (d->gdlg_state == GFX_DELEGATION_STATE_REVOKED)
+		return;
+	d->gdlg_state = GFX_DELEGATION_STATE_REVOKED;
+	d->gdlg_generation++;
+}
+
+static void
+gfx_delegations_revoke_open_locked(gfx_open_t *op)
+{
+	gfx_accel_delegation_t *d;
+
+	for (d = list_head(&gfx_delegations); d != NULL;
+	    d = list_next(&gfx_delegations, d)) {
+		if (d->gdlg_creator == op &&
+		    d->gdlg_state == GFX_DELEGATION_STATE_ACTIVE)
+			gfx_delegation_revoke_locked(d);
+	}
+}
+
+static void
+gfx_delegations_revoke_provider_locked(gfx_provider_inst_t *provider)
+{
+	gfx_accel_delegation_t *d;
+
+	for (d = list_head(&gfx_delegations); d != NULL;
+	    d = list_next(&gfx_delegations, d)) {
+		if (d->gdlg_provider == provider &&
+		    d->gdlg_state == GFX_DELEGATION_STATE_ACTIVE)
+			gfx_delegation_revoke_locked(d);
+	}
+}
+
+static boolean_t
+gfx_open_has_delegation_locked(gfx_open_t *op, gfx_provider_inst_t *provider,
+    uint32_t cap)
+{
+	gfx_delegation_handle_t *h;
+	gfx_accel_delegation_t *d;
+
+	for (h = list_head(&op->go_delegation_handles); h != NULL;
+	    h = list_next(&op->go_delegation_handles, h)) {
+		d = h->gdlgh_delegation;
+		if (d->gdlg_provider != provider)
+			continue;
+		if (d->gdlg_state != GFX_DELEGATION_STATE_ACTIVE)
+			continue;
+		if ((d->gdlg_caps & cap) == cap)
+			return (B_TRUE);
+	}
+	return (B_FALSE);
+}
+
+static void
+gfx_open_delegation_cleanup_locked(gfx_open_t *op)
+{
+	gfx_delegation_handle_t *h;
+
+	gfx_delegations_revoke_open_locked(op);
+	while ((h = list_head(&op->go_delegation_handles)) != NULL)
+		gfx_delegation_handle_remove_locked(h);
 }
 
 static void
@@ -6546,6 +6970,9 @@ gfx_export_type_rights_valid(uint32_t type, uint32_t rights)
 	case GFX_EXPORT_TYPE_LEASE:
 		return (rights != 0 &&
 		    (rights & ~GFX_EXPORT_LEASE_RIGHTS) == 0);
+	case GFX_EXPORT_TYPE_DELEGATION:
+		return (rights != 0 &&
+		    (rights & ~GFX_EXPORT_DELEGATION_RIGHTS) == 0);
 	}
 	return (B_FALSE);
 }
@@ -6576,6 +7003,11 @@ gfx_export_release_locked(gfx_export_obj_t *obj)
 		if (obj->geo_lease->gdl_export_count > 0)
 			obj->geo_lease->gdl_export_count--;
 		gfx_display_lease_release_locked(obj->geo_lease);
+	}
+	if (obj->geo_delegation != NULL) {
+		if (obj->geo_delegation->gdlg_export_count > 0)
+			obj->geo_delegation->gdlg_export_count--;
+		gfx_delegation_release_locked(obj->geo_delegation);
 	}
 	kmem_free(obj, sizeof (*obj));
 }
@@ -6653,7 +7085,8 @@ gfx_export_vop_poll(vnode_t *vp, short events, int anyyet, short *reventsp,
 static int
 gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
     uint32_t rights, gfx_bo_t *bo, gfx_sync_t *sync,
-    gfx_display_lease_t *lease, gfx_ioc_export_t *out)
+    gfx_display_lease_t *lease, gfx_accel_delegation_t *delegation,
+    zoneid_t zoneid, gfx_ioc_export_t *out)
 {
 	gfx_export_obj_t *obj;
 	vnode_t *vp;
@@ -6671,6 +7104,8 @@ gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
 	obj->geo_bo = bo;
 	obj->geo_sync = sync;
 	obj->geo_lease = lease;
+	obj->geo_delegation = delegation;
+	obj->geo_zoneid = zoneid;
 	obj->geo_refcount = 1;
 	obj->geo_withdrawn = B_FALSE;
 
@@ -6710,6 +7145,11 @@ gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
 		lease->gdl_export_count++;
 		gfx_display_lease_hold_locked(lease);
 	}
+	if (delegation != NULL) {
+		obj->geo_id = delegation->gdlg_id;
+		delegation->gdlg_export_count++;
+		gfx_delegation_hold_locked(delegation);
+	}
 	list_insert_tail(&gfx_export_objects, obj);
 	provider->gpi_export_count++;
 	gfx_provider_hold_locked(provider);
@@ -6736,6 +7176,11 @@ gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
 			if (lease->gdl_export_count > 0)
 				lease->gdl_export_count--;
 			gfx_display_lease_release_locked(lease);
+		}
+		if (delegation != NULL) {
+			if (delegation->gdlg_export_count > 0)
+				delegation->gdlg_export_count--;
+			gfx_delegation_release_locked(delegation);
 		}
 		mutex_exit(&gfx_lock);
 		vn_free(vp);
@@ -6764,6 +7209,7 @@ gfx_export_import_info(gfx_open_t *op, int fd, uint32_t req_type,
 	gfx_bo_handle_t *gbh = NULL;
 	gfx_sync_handle_t *gsh = NULL;
 	gfx_display_lease_handle_t *glh = NULL;
+	gfx_delegation_handle_t *gdh = NULL;
 	file_t *fp;
 	uint32_t rights;
 	int error = 0;
@@ -6804,18 +7250,35 @@ gfx_export_import_info(gfx_open_t *op, int fd, uint32_t req_type,
 			return (ENOMEM);
 		}
 		list_link_init(&glh->gdlh_link);
+	} else if (obj->geo_type == GFX_EXPORT_TYPE_DELEGATION &&
+	    obj->geo_delegation != NULL) {
+		gdh = kmem_zalloc(sizeof (*gdh), KM_SLEEP);
+		if (gdh == NULL) {
+			releasef(fd);
+			return (ENOMEM);
+		}
+		list_link_init(&gdh->gdlgh_link);
 	}
 
 	mutex_enter(&gfx_lock);
 	if (op == NULL || op->go_closed || op->go_provider == NULL ||
 	    op->go_provider->gpi_withdrawn)
 		error = ENXIO;
+	else if (op->go_zoneid != obj->geo_zoneid)
+		error = EACCES;
 	else if (obj->geo_type == GFX_EXPORT_TYPE_LEASE &&
 	    (op->go_provider->gpi_role != GFX_PROVIDER_ROLE_DISPLAY ||
 	    obj->geo_lease == NULL))
 		error = obj->geo_lease == NULL ? ENXIO : ENOTTY;
 	else if (obj->geo_type == GFX_EXPORT_TYPE_LEASE &&
 	    obj->geo_lease->gdl_provider != op->go_provider)
+		error = EINVAL;
+	else if (obj->geo_type == GFX_EXPORT_TYPE_DELEGATION &&
+	    (op->go_provider->gpi_role != GFX_PROVIDER_ROLE_ACCEL ||
+	    obj->geo_delegation == NULL))
+		error = obj->geo_delegation == NULL ? ENXIO : ENOTTY;
+	else if (obj->geo_type == GFX_EXPORT_TYPE_DELEGATION &&
+	    obj->geo_delegation->gdlg_provider != op->go_provider)
 		error = EINVAL;
 	else if (req_type != 0 && req_type != obj->geo_type)
 		error = EBADF;
@@ -6847,6 +7310,11 @@ gfx_export_import_info(gfx_open_t *op, int fd, uint32_t req_type,
 			    op, obj->geo_lease, glh);
 			if (out->gii_handle == 0)
 				error = EMFILE;
+		} else if (gdh != NULL) {
+			out->gii_handle = gfx_delegation_handle_add_locked(
+			    op, obj->geo_delegation, gdh);
+			if (out->gii_handle == 0)
+				error = EMFILE;
 		}
 	}
 	mutex_exit(&gfx_lock);
@@ -6858,6 +7326,8 @@ gfx_export_import_info(gfx_open_t *op, int fd, uint32_t req_type,
 			kmem_free(gsh, sizeof (*gsh));
 		if (glh != NULL)
 			kmem_free(glh, sizeof (*glh));
+		if (gdh != NULL)
+			kmem_free(gdh, sizeof (*gdh));
 	}
 	releasef(fd);
 	return (error);
@@ -6940,6 +7410,7 @@ gfx_core_detach(void)
 	    !list_is_empty(&gfx_queues) ||
 	    !list_is_empty(&gfx_display_commits) ||
 	    !list_is_empty(&gfx_display_leases) ||
+	    !list_is_empty(&gfx_delegations) ||
 	    !list_is_empty(&gfx_memory_domains) ||
 	    !list_is_empty(&gfx_display_providers) ||
 	    !list_is_empty(&gfx_accel_providers)) {
@@ -7004,6 +7475,9 @@ gfx_core_open(dev_t *devp, int flag, int otyp, cred_t *credp)
 	list_create(&op->go_display_lease_handles,
 	    sizeof (gfx_display_lease_handle_t),
 	    offsetof(gfx_display_lease_handle_t, gdlh_link));
+	list_create(&op->go_delegation_handles,
+	    sizeof (gfx_delegation_handle_t),
+	    offsetof(gfx_delegation_handle_t, gdlgh_link));
 	op->go_refcount = 1;
 	op->go_closed = B_FALSE;
 
@@ -7021,6 +7495,7 @@ gfx_core_open(dev_t *devp, int flag, int otyp, cred_t *credp)
 	op->go_provider = p;
 	op->go_node_minor = node_minor;
 	op->go_clone_id = clone_id;
+	op->go_zoneid = crgetzoneid(credp);
 	op->go_flags = flag;
 	list_insert_tail(&gfx_opens, op);
 	p->gpi_open_count++;
@@ -7041,6 +7516,7 @@ fail:
 	list_destroy(&op->go_queue_handles);
 	list_destroy(&op->go_display_handles);
 	list_destroy(&op->go_display_lease_handles);
+	list_destroy(&op->go_delegation_handles);
 	kmem_free(op, sizeof (*op));
 	return (error);
 }
@@ -7058,6 +7534,7 @@ gfx_core_close(dev_t dev, int flag, int otyp, cred_t *credp)
 		list_remove(&gfx_opens, op);
 		op->go_closed = B_TRUE;
 		gfx_open_display_cleanup_locked(op);
+		gfx_open_delegation_cleanup_locked(op);
 		gfx_open_job_cleanup_locked(op);
 		gfx_open_queue_cleanup_locked(op);
 		gfx_open_vm_cleanup_locked(op);
@@ -7087,7 +7564,10 @@ gfx_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 	gfx_bo_t *bo = NULL;
 	gfx_sync_t *sync = NULL;
 	gfx_display_lease_t *lease = NULL;
+	gfx_accel_delegation_t *delegation = NULL;
 	gfx_display_lease_handle_t *lh;
+	gfx_delegation_handle_t *dh;
+	zoneid_t zoneid = 0;
 	int error;
 
 	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
@@ -7149,18 +7629,36 @@ gfx_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 				error = 0;
 			}
 		}
+	} else if (ent.gie_type == GFX_EXPORT_TYPE_DELEGATION &&
+	    ent.gie_handle != 0) {
+		provider = op->go_provider;
+		if (provider->gpi_role != GFX_PROVIDER_ROLE_ACCEL) {
+			error = ENOTTY;
+		} else {
+			dh = gfx_delegation_handle_find_locked(op,
+			    ent.gie_handle);
+			if (dh == NULL) {
+				error = EBADF;
+			} else {
+				delegation = dh->gdlgh_delegation;
+				gfx_delegation_hold_locked(delegation);
+				error = 0;
+			}
+		}
 	} else if (ent.gie_handle != 0) {
 		error = EINVAL;
 	} else {
 		provider = op->go_provider;
 		error = 0;
 	}
+	if (error == 0 && op != NULL)
+		zoneid = op->go_zoneid;
 	mutex_exit(&gfx_lock);
 	if (error != 0)
 		return (error);
 
 	error = gfx_export_create_fd(provider, ent.gie_type, ent.gie_rights,
-	    bo, sync, lease, &ent);
+	    bo, sync, lease, delegation, zoneid, &ent);
 	if (bo != NULL) {
 		mutex_enter(&gfx_lock);
 		gfx_bo_release_locked(bo);
@@ -7174,6 +7672,11 @@ gfx_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 	if (lease != NULL) {
 		mutex_enter(&gfx_lock);
 		gfx_display_lease_release_locked(lease);
+		mutex_exit(&gfx_lock);
+	}
+	if (delegation != NULL) {
+		mutex_enter(&gfx_lock);
+		gfx_delegation_release_locked(delegation);
 		mutex_exit(&gfx_lock);
 	}
 	if (error != 0)
@@ -7320,6 +7823,14 @@ gfx_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gfx_ioc_display_lease_revoke(dev, arg, mode));
 	if (cmd == GFX_IOC_DISPLAY_LEASE_DESTROY)
 		return (gfx_ioc_display_lease_destroy(dev, arg, mode));
+	if (cmd == GFX_IOC_ACCEL_DELEGATE_CREATE)
+		return (gfx_ioc_accel_delegation_create(dev, arg, mode));
+	if (cmd == GFX_IOC_ACCEL_DELEGATE_QUERY)
+		return (gfx_ioc_accel_delegation_query(dev, arg, mode));
+	if (cmd == GFX_IOC_ACCEL_DELEGATE_REVOKE)
+		return (gfx_ioc_accel_delegation_revoke(dev, arg, mode));
+	if (cmd == GFX_IOC_ACCEL_DELEGATE_DESTROY)
+		return (gfx_ioc_accel_delegation_destroy(dev, arg, mode));
 	if (cmd != GFX_IOC_QUERY && cmd != GFX_IOC_DISPLAY_QUERY &&
 	    cmd != GFX_IOC_ACCEL_QUERY)
 		return (ENOTTY);

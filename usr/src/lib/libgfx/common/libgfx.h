@@ -100,5 +100,16 @@ extern int gfx_display_lease_export(int, uint32_t, uint32_t, uint32_t *,
     int *);
 extern int gfx_display_lease_import(int, uint32_t, int, uint32_t *,
     uint32_t *, uint32_t *);
+extern int gfx_accel_delegation_create(int, uint32_t,
+    gfx_ioc_delegation_t *);
+extern int gfx_accel_delegation_query(int, uint32_t,
+    gfx_ioc_delegation_t *);
+extern int gfx_accel_delegation_revoke(int, uint32_t,
+    gfx_ioc_delegation_t *);
+extern int gfx_accel_delegation_destroy(int, uint32_t);
+extern int gfx_accel_delegation_export(int, uint32_t, uint32_t, uint32_t *,
+    int *);
+extern int gfx_accel_delegation_import(int, uint32_t, int, uint32_t *,
+    uint32_t *, uint32_t *);
 
 #endif /* _LIBGFX_H */

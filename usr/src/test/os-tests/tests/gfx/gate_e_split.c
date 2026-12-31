@@ -250,6 +250,7 @@ main(int argc, char *argv[])
 	gfx_ioc_job_submit_t js;
 	gfx_ioc_job_query_t jq;
 	gfx_ioc_engine_query_t eq;
+	gfx_ioc_delegation_t del;
 	uint32_t disp_bo = 0, accel_bo = 0, core_r_bo = 0;
 	uint32_t survive_bo = 0;
 	uint32_t commit = 0, cfence = 0, rfence = 0;
@@ -426,6 +427,9 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "reloaded accel identity mismatch\n");
 		goto out;
 	}
+	if (expect_ok(gfx_accel_delegation_create(r1,
+	    GFX_DELEGATION_CAP_ALL, &del), "split delegation") != 0)
+		goto out;
 
 	/* Headless accelerator while display is withdrawn. */
 	old_d1 = d1;

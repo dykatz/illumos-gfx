@@ -35,6 +35,7 @@ make
 ./gate_e_display /dev/gfx/display0 /dev/gfx/render0
 ./gate_e_split /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1 /dev/gfx/render1
 ./gate_e_leases /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1
+./gate_e_authority /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/render1
 ```
 
 The tests are not installed by the package.
@@ -135,6 +136,16 @@ display withdrawal, independent provider reload, and concurrent commit and
 ownership-revocation stress. The test unloads and reloads `vgfxd`/`vgfxa` and
 therefore needs the same privilege and paused-syseventd environment as the
 withdrawal tests.
+
+### Gate E render delegation and privileged controls
+
+`gate_e_authority` covers wrong-node rejection, delegation capability
+validation, high-priority queue elevation and accelerator reset capability
+checks, delegation export/import within one accelerator provider, cross-provider
+and display-node rejection, revocation preserving base render access,
+creator-close revocation, per-client admission limits, and provider-withdrawal
+revocation/reload. Cross-zone FD transfer rejection is implemented in core but
+is not runtime-testable from the global-zone environment.
 
 ### Gate E display leases
 

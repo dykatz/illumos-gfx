@@ -112,6 +112,7 @@ main(int argc, char *argv[])
 	gfx_ioc_job_submit_t js2;
 	gfx_ioc_job_query_t jq;
 	gfx_ioc_sync_query_t sq;
+	gfx_ioc_delegation_t del;
 	gfx_ioc_sync_create_t sc;
 	gfx_ioc_sync_wait_ent_t ents[2];
 	gfx_ioc_vm_create_t vmc;
@@ -144,6 +145,9 @@ main(int argc, char *argv[])
 	display = open_node(display_path);
 	render = open_node(render_path);
 	if (display < 0 || render < 0)
+		goto out;
+	if (expect_ok(gfx_accel_delegation_create(render,
+	    GFX_DELEGATION_CAP_ALL, &del), "delegation") != 0)
 		goto out;
 	if (client_bytes(render, &base) != 0)
 		goto out;

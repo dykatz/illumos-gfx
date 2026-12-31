@@ -265,4 +265,48 @@ typedef struct gfx_ioc_accel_reset {
 #define	GFX_IOC_QUEUE_QUERY	_IOWR('G', 0x46, gfx_ioc_queue_query_t)
 #define	GFX_IOC_QUEUE_DESTROY	_IOW('G', 0x47, gfx_ioc_queue_destroy_t)
 
+/*
+ * Render-node delegation.  A delegation is a core-owned exportable token bound
+ * to one accelerator provider; it is separate from display leases and never
+ * grants display authority.  Active delegation handles on a render open grant
+ * explicitly enumerated privileged capabilities; revoking the delegation
+ * removes those capabilities from imported handles while base render-node
+ * access remains.  The TELEMETRY capability is reserved for future telemetry
+ * interfaces.
+ */
+#define	GFX_DELEGATION_VERSION		1
+#define	GFX_DELEGATION_MAX_PER_CLIENT	16U
+#define	GFX_DELEGATION_MAX_GLOBAL	64U
+#define	GFX_DELEGATION_CAP_NONE		0U
+#define	GFX_DELEGATION_CAP_RESET	0x00000001U
+#define	GFX_DELEGATION_CAP_HIGH_PRIORITY	0x00000002U
+#define	GFX_DELEGATION_CAP_TELEMETRY	0x00000004U
+#define	GFX_DELEGATION_CAP_ALL		\
+	(GFX_DELEGATION_CAP_RESET | GFX_DELEGATION_CAP_HIGH_PRIORITY | \
+	GFX_DELEGATION_CAP_TELEMETRY)
+#define	GFX_DELEGATION_STATE_ACTIVE	1U
+#define	GFX_DELEGATION_STATE_REVOKED	2U
+
+typedef struct gfx_ioc_delegation {
+	uint32_t gdlg_size;
+	uint32_t gdlg_version;
+	uint32_t gdlg_caps;
+	uint32_t gdlg_handle;
+	uint32_t gdlg_object_id;
+	uint32_t gdlg_state;
+	uint32_t gdlg_reserved0;
+	uint32_t gdlg_reserved1;
+	uint64_t gdlg_generation;
+	uint64_t gdlg_reserved2;
+} gfx_ioc_delegation_t;
+
+#define	GFX_IOC_ACCEL_DELEGATE_CREATE	_IOWR('G', 0x60, \
+	    gfx_ioc_delegation_t)
+#define	GFX_IOC_ACCEL_DELEGATE_QUERY	_IOWR('G', 0x61, \
+	    gfx_ioc_delegation_t)
+#define	GFX_IOC_ACCEL_DELEGATE_REVOKE	_IOWR('G', 0x62, \
+	    gfx_ioc_delegation_t)
+#define	GFX_IOC_ACCEL_DELEGATE_DESTROY	_IOW('G', 0x63, \
+	    gfx_ioc_delegation_t)
+
 #endif /* _SYS_GFX_GFX_ACCEL_H */

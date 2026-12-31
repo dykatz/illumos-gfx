@@ -12,10 +12,12 @@ Gate E display ownership, topology, atomic commits, scanout release, bounded
 display events and the split-provider contract proof are implemented and
 runtime-tested on illumos (`gate_e_display`, `gate_e_split`). Gate E's
 synthetic split-provider gate is complete and display leases are implemented
-and runtime-tested (`gate_e_leases`), so Gate E is closed for the synthetic
-contract proof. Gate F is blocked on target selection in
-`docs/gfx/targets.md`; Gate G is blocked on pinned external userspace
-integration repositories; Gate H has not started.
+and runtime-tested (`gate_e_leases`). Gate E authority hardening (render-node
+delegation, privileged capability checks and cross-zone FD-transfer rules) is
+implemented and statically validated; runtime validation of `gate_e_authority`
+is pending. Gate F is blocked on target selection in `docs/gfx/targets.md`;
+Gate G is blocked on pinned external userspace integration repositories; Gate H
+has not started.
 
 The full roadmap remains in `illumos-gfx-implementation-handoff.md`. Lifetime
 rationale is in `docs/gfx/lifecycle-locking.md`.
@@ -108,11 +110,13 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   id and fence) instead of duplicating execution; this resolves ambiguous
   acceptance when result copyout fails after the job was linked. Destroying the
   job handle releases the token.
-- `GFX_IOC_ACCEL_RESET` is role-scoped: successful reset terminalizes all
-  pending and active jobs of that provider with `ERROR`; the simulated failed
-  reset (`GFX_RESET_FLAG_TEST_FAIL`) returns `EIO` and leaves jobs active and
-  storage pinned so failure is never mistaken for reclamation. VM bindings
-  remain valid across reset; provider translation invalidation is internal.
+- `GFX_IOC_ACCEL_RESET` is role-scoped and requires an active delegation with
+  `GFX_DELEGATION_CAP_RESET` (`EACCES` otherwise): successful reset
+  terminalizes all pending and active jobs of that provider with `ERROR`; the
+  simulated failed reset (`GFX_RESET_FLAG_TEST_FAIL`) returns `EIO` and leaves
+  jobs active and storage pinned so failure is never mistaken for reclamation.
+  VM bindings remain valid across reset; provider translation invalidation is
+  internal.
 - Accelerator provider KPI version 3 adds optional `gfx_accel_ops_t`
   callbacks. `gao_submit(priv, job_id, engine, flags, delay_ns)` is called with
   the core lock held when a job is dispatched; it must not sleep or call any
@@ -145,7 +149,8 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   (accelerator nodes only; `ENOTTY` on display).
 - `GFX_IOC_QUEUE_CREATE` creates an accelerator queue bound to one engine with
   a priority in `[0, priorities)` and a depth up to the engine maximum (0
-  selects the maximum).  Queues are per-open objects with canonical ids,
+  selects the maximum). Priority above 0 requires an active delegation with
+  `GFX_DELEGATION_CAP_HIGH_PRIORITY` (`EACCES` otherwise).  Queues are per-open objects with canonical ids,
   bounded per client and globally (`ENOSPC`).  Unknown engines return `ENOENT`;
   out-of-range priority/depth return `EINVAL`.
 - Queue ordering is the advertised in-order software-scheduled contract: only
@@ -278,6 +283,41 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   provider withdrawal revokes all leases bound to that provider and clears
   ownership/scanout.
 
+## Render delegation, privileged controls and FD zones (Gate E)
+
+- Render-node delegation is separate from display leases and never grants
+  display authority. A delegation is a core-owned exportable object bound to
+  one accelerator provider with explicit capability bits:
+  `GFX_DELEGATION_CAP_RESET` (accelerator role reset),
+  `GFX_DELEGATION_CAP_HIGH_PRIORITY` (queue priority above 0) and the reserved
+  `GFX_DELEGATION_CAP_TELEMETRY` bit. Only render opens create/use delegation
+  objects; display nodes reject the delegation ioctls with `ENOTTY`.
+- Delegation handles use the per-open handle namespace and export/import as
+  `GFX_EXPORT_TYPE_DELEGATION` with the delegation rights mask. Import is
+  limited to the same accelerator provider: render-node imports on a different
+  provider fail `EINVAL` and display imports fail `ENOTTY`. Delegations are
+  bounded per client and globally (`ENOSPC`) and carry a generation that
+  increments on revocation.
+- Active delegation handles on an open grant their capabilities to that open.
+  Queue creation with `gqc_priority > 0` requires an active delegation with
+  `GFX_DELEGATION_CAP_HIGH_PRIORITY` (`EACCES` otherwise); accelerator reset
+  requires `GFX_DELEGATION_CAP_RESET` (`EACCES` otherwise) after role/withdrawal
+  checks (`ENOTTY`/`ENXIO`). Base render-node access (priority-0 queues, job
+  submission, VM/BO operations) does not require delegation.
+- Only the creator open may revoke a delegation (`EACCES` otherwise).
+  Revocation marks the delegation `REVOKED` and immediately removes delegated
+  capabilities from all imported handles while preserving base render access
+  and already-created queues. Closing the creator open revokes its active
+  delegations; accelerator provider withdrawal revokes all delegations bound to
+  that provider.
+- Cross-zone FD transfer rule: each open records its credential zone id at
+  open time and each exported FD object records the exporting open's zone id.
+  Importing a BO, fence, lease or delegation FD into an open in a different
+  zone fails `EACCES`; filesystem permissions or descriptor passing do not
+  bypass the check. Explicit cross-zone transfer remains unsupported. This rule
+  is implemented in core but cannot be exercised from the global-zone test
+  environment and is recorded as untested here.
+
 ## Exported objects and BOs
 
 - Exportable prototype types are BOs plus descriptor-only fence/lease
@@ -339,6 +379,9 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - Display geometry/stride/buffer bound exceeded: `ENOSPC`
 - Display lease creation without ownership or use of a revoked lease: `EACCES`
 - Display lease admission limit: `ENOSPC`
+- Render delegation admission limit: `ENOSPC`
+- Missing privileged delegation capability (reset or priority elevation): `EACCES`
+- Cross-zone FD import: `EACCES`
 - Invalid display lease acquire flag combination: `EINVAL`
 - Unknown display lease handle: `EBADF`
 - Cross-provider display lease import: `EINVAL`

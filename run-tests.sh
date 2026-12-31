@@ -249,3 +249,4 @@ fi
 "$TESTDIR/gate_e_display" "$@"
 "$TESTDIR/gate_e_split" "$@"
 "$TESTDIR/gate_e_leases" "$@"
+"$TESTDIR/gate_e_authority" "$@"

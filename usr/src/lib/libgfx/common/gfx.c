@@ -981,3 +981,122 @@ gfx_display_lease_import(int fd, uint32_t rights, int in_fd,
 	*out_handle = ent.gii_handle;
 	return (0);
 }
+
+int
+gfx_accel_delegation_create(int fd, uint32_t caps,
+    gfx_ioc_delegation_t *out)
+{
+	gfx_ioc_delegation_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdlg_size = sizeof (ent);
+	ent.gdlg_version = GFX_DELEGATION_VERSION;
+	ent.gdlg_caps = caps;
+	if (ioctl(fd, GFX_IOC_ACCEL_DELEGATE_CREATE, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_accel_delegation_query(int fd, uint32_t handle,
+    gfx_ioc_delegation_t *out)
+{
+	gfx_ioc_delegation_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdlg_size = sizeof (ent);
+	ent.gdlg_version = GFX_DELEGATION_VERSION;
+	ent.gdlg_handle = handle;
+	if (ioctl(fd, GFX_IOC_ACCEL_DELEGATE_QUERY, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_accel_delegation_revoke(int fd, uint32_t handle,
+    gfx_ioc_delegation_t *out)
+{
+	gfx_ioc_delegation_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdlg_size = sizeof (ent);
+	ent.gdlg_version = GFX_DELEGATION_VERSION;
+	ent.gdlg_handle = handle;
+	if (ioctl(fd, GFX_IOC_ACCEL_DELEGATE_REVOKE, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gfx_accel_delegation_destroy(int fd, uint32_t handle)
+{
+	gfx_ioc_delegation_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdlg_size = sizeof (ent);
+	ent.gdlg_version = GFX_DELEGATION_VERSION;
+	ent.gdlg_handle = handle;
+	return (ioctl(fd, GFX_IOC_ACCEL_DELEGATE_DESTROY, &ent));
+}
+
+int
+gfx_accel_delegation_export(int fd, uint32_t handle, uint32_t rights,
+    uint32_t *object_id, int *out_fd)
+{
+	gfx_ioc_export_t ent;
+
+	if (object_id == NULL || out_fd == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gie_size = sizeof (ent);
+	ent.gie_version = GFX_EXPORT_VERSION;
+	ent.gie_type = GFX_EXPORT_TYPE_DELEGATION;
+	ent.gie_rights = rights;
+	ent.gie_handle = handle;
+	if (ioctl(fd, GFX_IOC_EXPORT, &ent) != 0)
+		return (-1);
+	*object_id = ent.gie_object_id;
+	*out_fd = ent.gie_fd;
+	return (0);
+}
+
+int
+gfx_accel_delegation_import(int fd, uint32_t rights, int in_fd,
+    uint32_t *object_id, uint32_t *out_rights, uint32_t *out_handle)
+{
+	gfx_ioc_import_t ent;
+
+	if (object_id == NULL || out_rights == NULL || out_handle == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gii_size = sizeof (ent);
+	ent.gii_version = GFX_EXPORT_VERSION;
+	ent.gii_type = GFX_EXPORT_TYPE_DELEGATION;
+	ent.gii_rights = rights;
+	ent.gii_fd = in_fd;
+	if (ioctl(fd, GFX_IOC_IMPORT, &ent) != 0)
+		return (-1);
+	*object_id = ent.gii_object_id;
+	*out_rights = ent.gii_rights;
+	*out_handle = ent.gii_handle;
+	return (0);
+}

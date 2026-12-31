@@ -121,6 +121,7 @@ main(int argc, char *argv[])
 	gfx_ioc_job_query_t jq;
 	gfx_ioc_sync_query_t sq;
 	gfx_ioc_queue_create_t qc;
+	gfx_ioc_delegation_t del;
 	gfx_ioc_bo_create_t bo;
 	gfx_ioc_vm_create_t vmc;
 	gfx_ioc_vm_query_t vmq;
@@ -147,6 +148,9 @@ main(int argc, char *argv[])
 
 	render = open_node(render_path);
 	if (render < 0)
+		goto out;
+	if (expect_ok(gfx_accel_delegation_create(render,
+	    GFX_DELEGATION_CAP_ALL, &del), "delegation") != 0)
 		goto out;
 	if (accounting(render, &base, &global_base) != 0)
 		goto out;

@@ -94,6 +94,7 @@ main(int argc, char *argv[])
 	const char *render_path = argc > 2 ? argv[2] : "/dev/gfx/render0";
 	gfx_ioc_engine_query_t eq;
 	gfx_ioc_queue_create_t qc;
+	gfx_ioc_delegation_t del;
 	gfx_ioc_queue_query_t qq;
 	gfx_ioc_job_submit_t j1;
 	gfx_ioc_job_submit_t j2;
@@ -136,6 +137,9 @@ main(int argc, char *argv[])
 	display = open_node(display_path);
 	render = open_node(render_path);
 	if (display < 0 || render < 0)
+		goto out;
+	if (expect_ok(gfx_accel_delegation_create(render,
+	    GFX_DELEGATION_CAP_ALL, &del), "delegation") != 0)
 		goto out;
 
 	/* 1. Engine capability discovery and role gating. */

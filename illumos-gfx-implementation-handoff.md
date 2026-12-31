@@ -339,8 +339,12 @@ surviving display withdrawal, and concurrent commit/ownership race stress.
 Display lease objects (creation, export/import, lease-mediated ownership
 handoff, revocation, creator death, lessee close, provider-withdrawal
 revocation and admission limits) are implemented and runtime-tested in
-`gate_e_leases`. Synthetic Gate E contract proof is complete; physical/virtual
-hardware evidence remains Gate F and is blocked on target selection.
+`gate_e_leases`. Render-node delegation, privileged reset/high-priority
+capability checks and cross-zone FD-transfer rejection are implemented in
+`gate_e_authority` (runtime validation pending; cross-zone transfer is not
+testable from the global zone). Synthetic Gate E contract proof is complete
+apart from that pending validation; physical/virtual hardware evidence remains
+Gate F and is blocked on target selection.
 
 Deliver atomic display transactions, ownership, event queueing, input/output synchronization and explicit scanout release. Exercise the split in both topologies: (1) a combined driver registering display and accelerator roles against a shared private device context, and (2) separate display and accelerator providers/modules. Neither role may reach into the other's private structures or use LDI node calls for cross-role coordination.
 
@@ -447,10 +451,10 @@ Implemented and runtime-tested on illumos:
   `gate_d_race`).
 - `libgfx`, `gfxinfo`, build integration and runtime test harness.
 
-Next implementation work: runtime-validate Gate E display leases; then Gate F
-(hardware target selection) and Gate G (external userspace integration ports)
-remain blocked, so Gate H hardening is the next in-tree work once Gate E is
-closed. Physical/virtual hardware work remains behind Gate F and
+Next implementation work: runtime-validate Gate E authority hardening; then
+Gate F (hardware target selection) and Gate G (external userspace integration
+ports) remain blocked, so Gate H hardening is the next in-tree work once Gate E
+is closed. Physical/virtual hardware work remains behind Gate F and
 `docs/gfx/targets.md`.
 
 Before merging any feature, include its contract, negative tests, ownership
