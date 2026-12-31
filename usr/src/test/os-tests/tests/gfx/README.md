@@ -29,8 +29,11 @@ the temporary PCI alias
 immediately after attach, and cleans up the `igfx` module, config, alias,
 `path_to_inst` entry and test binaries on exit. The recovery run also leaves
 a scanout active while the harness detaches and unloads `igfx`, then checks
-the kernel restore log for a successful display-state restore. It requires
-root or `pfexec` authority and loads kernel modules/runs hardware tests:
+the kernel restore log for a successful display-state restore. `--igfx` then
+runs a second display-only attach (`bringup_display=1` only) with the display,
+mode, scanout and recovery tests and verifies no render node is published.
+It requires root or `pfexec` authority and loads kernel modules/runs hardware
+tests:
 
 ```sh
 ./run-tests.sh --igfx
@@ -230,13 +233,17 @@ Mode discovery is the first P0.2 step; PLL/HDMI modesetting is still pending.
 
 `gate_f_igfx_recovery` covers disable, reset and power-off restoration of the
 captured firmware display state, release-fence signaling and owner state after
-each transition, and (in the live-withdrawal mode used by
-`./run-tests.sh --igfx`) provider detach/unload while scanout is active. The
-igfx provider restores all display registers it changed and verifies GGTT PTE
-and register readback, logging `igfx: display restore ok` or a mismatch
-warning; a failed restore keeps scanout pinned and returns `EIO` for
-disable/reset/power-off. Visual console and panel output remain a manual
-observation and are not proven by SSH-only testing.
+each transition, repeated enable/disable cycles, replacement failure rollback
+using controlled `GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL` injection, and display BO
+accounting baseline after all objects are released. In the live-withdrawal
+mode used by `./run-tests.sh --igfx`, it leaves scanout active while the
+harness detaches/unloads `igfx`. The igfx provider restores all display
+registers it changed and verifies GGTT PTE and register readback, logging
+`igfx: display restore ok` or a mismatch warning; a failed restore keeps
+scanout pinned and returns `EIO` for disable/reset/power-off. The controlled
+`TEST_FAIL` injection is a rollback-path test hook, not hardware fault
+evidence. Visual console and panel output remain a manual observation and are
+not proven by SSH-only testing.
 
 ### Gate D jobs and reset
 

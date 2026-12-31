@@ -545,6 +545,7 @@ wait_for_igfx_display()
 
 igfx_setup()
 {
+	setup_mode=${1:-full}
 	before_render=
 	before_display=
 
@@ -554,7 +555,9 @@ igfx_setup()
 	fi
 
 	IGFX_CLEANUP_NEEDED=1
-	build_devctl_helper || return 1
+	if [ -z "$IGFX_TMPDIR" ] || [ ! -x "$IGFX_TMPDIR/devctl" ]; then
+		build_devctl_helper || return 1
+	fi
 
 	#
 	# Remove stale igfx host state before installing the new module.
@@ -567,27 +570,47 @@ igfx_setup()
 
 	$PRIV cp -f "$ROOT/kernel/drv/$MACH64/igfx" \
 	    "/kernel/drv/$MACH64/igfx"
-	$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\n" \
-	    > /kernel/drv/igfx.conf'
+	if [ "$setup_mode" = display-only ]; then
+		$PRIV sh -c 'printf "bringup_display=1;\n" \
+		    > /kernel/drv/igfx.conf'
+	else
+		$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\n" \
+		    > /kernel/drv/igfx.conf'
+	fi
 	$PRIV /usr/sbin/add_drv -i "$IGFX_PCI_ALIAS" \
 	    -m '* 0666 root sys' igfx
 	$PRIV "$IGFX_TMPDIR/devctl" online "$IGFX_DEV_PATH" \
 	    >/dev/null 2>&1 || true
 
-	if ! wait_for_igfx_render; then
-		$PRIV /usr/sbin/devfsadm -i igfx >/dev/null 2>&1 || true
-		$PRIV "$IGFX_TMPDIR/devctl" online "$IGFX_DEV_PATH" \
-		    >/dev/null 2>&1 || true
-		wait_for_igfx_render || {
-			print -u2 "igfx render node did not appear after attach."
-			return 1
-		}
+	if [ "$setup_mode" != display-only ]; then
+		if ! wait_for_igfx_render; then
+			$PRIV /usr/sbin/devfsadm -i igfx >/dev/null 2>&1 || true
+			$PRIV "$IGFX_TMPDIR/devctl" online "$IGFX_DEV_PATH" \
+			    >/dev/null 2>&1 || true
+			wait_for_igfx_render || {
+				print -u2 "igfx render node did not appear after attach."
+				return 1
+			}
+		fi
 	fi
 	if ! wait_for_igfx_display; then
 		print -u2 "igfx display node did not appear after attach."
 		return 1
 	fi
-	$PRIV chmod 0666 "$IGFX_RENDER_NODE" "$IGFX_DISPLAY_NODE"
+	if [ "$setup_mode" = display-only ]; then
+		$PRIV chmod 0666 "$IGFX_DISPLAY_NODE"
+		for candidate in /devices/pseudo/gfx@0:render*; do
+			[ -e "$candidate" ] || continue
+			if printf '%s\n' "$before_render" |
+			    grep -Fxq "$candidate"; then
+				continue
+			fi
+			print -u2 "display-only igfx attach published unexpected render node $candidate"
+			return 1
+		done
+	else
+		$PRIV chmod 0666 "$IGFX_RENDER_NODE" "$IGFX_DISPLAY_NODE"
+	fi
 
 	#
 	# Remove the temporary PCI alias as soon as the device is attached.
@@ -603,7 +626,9 @@ igfx_setup()
 		cat "$tmp.2" > "$f"
 		rm -f "$tmp" "$tmp.2"
 	' sh "$IGFX_PCI_ALIAS" "pciex8086,5912" >/dev/null 2>&1 || true
-	print "igfx render node: $IGFX_RENDER_NODE"
+	if [ -n "$IGFX_RENDER_NODE" ]; then
+		print "igfx render node: $IGFX_RENDER_NODE"
+	fi
 	print "igfx display node: $IGFX_DISPLAY_NODE"
 }
 
@@ -677,6 +702,21 @@ run_igfx_tests()
 	igfx_setup
 	"$TESTDIR/gate_f_igfx_provider" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
+	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
+	igfx_recovery_withdrawal
+	igfx_cleanup
+
+	#
+	# Display-only attach: no accelerator/self-test properties and no render
+	# node may be published.  Exercise the same display lifecycle without any
+	# accelerator setup.
+	#
+	IGFX_RENDER_NODE=
+	IGFX_DISPLAY_NODE=
+	igfx_setup display-only
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"

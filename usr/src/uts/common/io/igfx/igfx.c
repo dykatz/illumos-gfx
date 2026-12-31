@@ -109,6 +109,7 @@ struct igfx_display_work {
 	uint32_t	idw_height;
 	uint64_t	idw_stride;
 	uint64_t	idw_offset;
+	uint32_t	idw_flags;
 	boolean_t	idw_canceled;
 };
 
@@ -2882,7 +2883,14 @@ igfx_display_commit_worker(void *arg)
 	mutex_exit(&st->is_ggtt_lock);
 	kmem_free(pages, page_count * sizeof (uint64_t));
 
-	rc = igfx_display_program_locked(st, work);
+	if ((work->idw_flags & GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL) != 0) {
+		cmn_err(CE_NOTE,
+		    "igfx: scanout commit %llu injected failure",
+		    (u_longlong_t)work->idw_commit_id);
+		rc = -1;
+	} else {
+		rc = igfx_display_program_locked(st, work);
+	}
 	if (rc == 0) {
 		st->is_scanout_active = B_TRUE;
 		st->is_scanout_commit = work->idw_commit_id;
@@ -2996,7 +3004,9 @@ igfx_display_commit(void *priv, uint64_t commit_id,
 	(void) delay_ns;
 	if (st == NULL || state == NULL || state->gds_plane_count != 1)
 		return (EINVAL);
-	if ((flags & GDI_DISPLAY_COMMIT_FLAG_TEST_MASK) != 0)
+	if ((flags & GDI_DISPLAY_COMMIT_FLAG_TEST_MASK) != 0 &&
+	    (flags & GDI_DISPLAY_COMMIT_FLAG_TEST_MASK) !=
+	    GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL)
 		return (ENOTSUP);
 	error = igfx_display_validate_plane(st, &state->gds_planes[0]);
 	if (error != 0)
@@ -3018,6 +3028,7 @@ igfx_display_commit(void *priv, uint64_t commit_id,
 	work->idw_height = state->gds_planes[0].gdsp_height;
 	work->idw_stride = state->gds_planes[0].gdsp_stride;
 	work->idw_offset = state->gds_planes[0].gdsp_offset;
+	work->idw_flags = flags;
 
 	mutex_enter(&st->is_display_lock);
 	if (st->is_display_pending != NULL) {

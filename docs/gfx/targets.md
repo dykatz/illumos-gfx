@@ -113,7 +113,10 @@ acceptance. EDID base-block detailed-timing parsing and the
 hardware-validated for P0.2 mode discovery: `gate-f-igfx-modes: ok
 connectors=4 modes=2 preferred=1920x1080@60`, with HDMIB reporting
 1920x1080@60 and 1366x768@60 detailed timings and the synthetic negative
-checks passing. PLL/HDMI modeset programming is not yet enabled. The
+checks passing. PLL/HDMI modeset programming is not yet enabled. P0.3 display-lifecycle
+hardening is implemented pending hardware validation: a display-only attach
+cycle without accelerator setup, repeated enable/disable recovery cycles,
+controlled replacement-failure rollback and display BO accounting checks. The
 accelerator role is independent of display output selection.
 
 ### Documentation sources and provenance

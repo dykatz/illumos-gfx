@@ -419,7 +419,12 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB
   EDID detailed timings are 1920x1080@60 (148.5 MHz, htotal 2200, vtotal
   1125, flags 0xe) and 1366x768@60 (85.5 MHz, htotal 1792, vtotal 798, flags
-  0x6), and synthetic malformed/role/connector checks passed.
+  0x6), and synthetic malformed/role/connector checks passed. P0.3 adds a
+  display-only attach cycle (no accelerator/self-test properties and no
+  published render node), repeated enable/disable recovery cycles, a
+  controlled `TEST_FAIL` replacement rollback hook (not hardware fault
+  evidence), and display BO accounting baseline checks; these are implemented
+  and pending hardware validation.
 - An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):
   it validates `8086:5912`, maps BAR0/BAR2/BAR4 through DDI, exercises Gen9
   forcewake and status reads, and has a property-gated restricted blitter

@@ -8,10 +8,12 @@
 /* Copyright 2026 Dylan Katz */
 
 /*
- * Gate F igfx restricted scanout recovery: exercise disable, reset and
- * power-off restoration of the captured firmware display state, then (when
- * given a ready-file path) leave scanout active for the harness to detach
- * and unload igfx while scanout is live.
+ * Gate F igfx restricted scanout recovery: exercise disable, reset,
+ * power-off and repeated enable/disable restoration of the captured firmware
+ * display state, verify replacement failure rollback with controlled TEST_FAIL
+ * injection and display BO accounting baseline, then (when given a ready-file
+ * path) leave scanout active for the harness to detach and unload igfx while
+ * scanout is live.
  *
  * The igfx provider verifies GGTT PTE and register readback during restore;
  * failures are logged and cause disable/reset/power-off ioctls to fail.
@@ -36,7 +38,7 @@
 #include <libgfx.h>
 
 #define	IGFX_RECOVERY_TIMEOUT_NS	(10ULL * 1000000000ULL)
-#define	IGFX_RECOVERY_MAX_COMMITS	8U
+#define	IGFX_RECOVERY_MAX_COMMITS	32U
 
 typedef struct igfx_mode {
 	uint32_t width;
@@ -67,6 +69,16 @@ expect_ok(int rv, const char *what)
 		return (-1);
 	}
 	return (0);
+}
+
+static int
+expect_errno(int rv, int err, const char *what)
+{
+	if (rv != 0 && errno == err)
+		return (0);
+	(void) fprintf(stderr, "%s: expected %s, got %s\n", what,
+	    strerror(err), rv == 0 ? "success" : strerror(errno));
+	return (-1);
 }
 
 static int
@@ -169,21 +181,79 @@ do_commit(recovery_ctx_t *ctx, uint32_t selected, uint32_t bo_handle,
 	return (0);
 }
 
+static int
+do_failed_commit(recovery_ctx_t *ctx, uint32_t selected,
+    uint32_t bo_handle, uint32_t width, uint32_t height, uint64_t stride,
+    uint32_t active_rfence)
+{
+	gdi_ioc_display_commit_t c;
+	gdi_ioc_display_commit_query_t cq;
+	gdi_ioc_display_owner_t owner;
+	uint32_t idx;
+
+	if (ctx->count >= IGFX_RECOVERY_MAX_COMMITS) {
+		(void) fprintf(stderr, "too many recovery commits\n");
+		return (-1);
+	}
+	set_plane(&c, selected, selected, bo_handle, width, height, stride, 0,
+	    GDI_FORMAT_XRGB8888);
+	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL;
+	if (expect_ok(gdi_display_commit(ctx->display, &c),
+	    "injected failing commit") != 0)
+		return (-1);
+	idx = ctx->count++;
+	ctx->commits[idx] = c.gdc_handle;
+	ctx->cfences[idx] = c.gdc_completion_fence_handle;
+	ctx->rfences[idx] = c.gdc_release_fence_handle;
+
+	if (expect_errno(gdi_sync_wait_one(ctx->display,
+	    c.gdc_completion_fence_handle, 0, IGFX_RECOVERY_TIMEOUT_NS),
+	    EIO, "injected commit completion") != 0)
+		return (-1);
+	(void) memset(&cq, 0, sizeof (cq));
+	if (expect_ok(gdi_display_commit_query(ctx->display,
+	    c.gdc_handle, &cq), "injected commit query") != 0 ||
+	    cq.gdcq_state != GDI_DISPLAY_STATE_ERROR) {
+		(void) fprintf(stderr, "injected commit state mismatch\n");
+		return (-1);
+	}
+	if (query_fence(ctx->display, c.gdc_release_fence_handle,
+	    GDI_SYNC_STATUS_ERROR, "injected release fence") != 0 ||
+	    query_fence(ctx->display, active_rfence,
+	    GDI_SYNC_STATUS_UNSIGNALED,
+	    "preserved active release fence") != 0)
+		return (-1);
+	(void) memset(&owner, 0, sizeof (owner));
+	if (expect_ok(gdi_display_owner_query(ctx->display, &owner),
+	    "owner query") != 0 || owner.gdo_active_scanouts != 1) {
+		(void) fprintf(stderr,
+		    "failed replacement changed active scanout\n");
+		return (-1);
+	}
+	return (0);
+}
+
 static void
 cleanup_ctx(recovery_ctx_t *ctx)
 {
 	uint32_t i;
 
 	for (i = 0; i < ctx->count; i++) {
-		if (ctx->commits[i] != 0)
+		if (ctx->commits[i] != 0) {
 			(void) gdi_display_commit_destroy(ctx->display,
 			    ctx->commits[i]);
-		if (ctx->cfences[i] != 0)
+			ctx->commits[i] = 0;
+		}
+		if (ctx->cfences[i] != 0) {
 			(void) gdi_sync_destroy(ctx->display,
 			    ctx->cfences[i]);
-		if (ctx->rfences[i] != 0)
+			ctx->cfences[i] = 0;
+		}
+		if (ctx->rfences[i] != 0) {
 			(void) gdi_sync_destroy(ctx->display,
 			    ctx->rfences[i]);
+			ctx->rfences[i] = 0;
+		}
 	}
 }
 
@@ -221,6 +291,8 @@ main(int argc, char *argv[])
 	gdi_ioc_display_owner_t owner;
 	gdi_ioc_display_commit_t c;
 	gdi_ioc_bo_create_t bo;
+	gdi_ioc_bo_accounting_t acct_base;
+	gdi_ioc_bo_accounting_t acct_now;
 	recovery_ctx_t ctx;
 	volatile uint32_t *map = NULL;
 	uint32_t selected = 0;
@@ -238,6 +310,8 @@ main(int argc, char *argv[])
 	(void) memset(&topo, 0, sizeof (topo));
 	(void) memset(&owner, 0, sizeof (owner));
 	(void) memset(&bo, 0, sizeof (bo));
+	(void) memset(&acct_base, 0, sizeof (acct_base));
+	(void) memset(&acct_now, 0, sizeof (acct_now));
 	(void) memset(&ctx, 0, sizeof (ctx));
 
 	display = open_node(display_path);
@@ -261,6 +335,9 @@ main(int argc, char *argv[])
 	}
 	if (expect_ok(gdi_display_owner_acquire(display,
 	    GDI_DISPLAY_OWNER_FLAG_NONE, &owner), "owner acquire") != 0)
+		goto out;
+	if (expect_ok(gdi_bo_accounting(display, "", &acct_base),
+	    "BO accounting baseline") != 0)
 		goto out;
 
 	for (i = 0; i < sizeof (igfx_modes) / sizeof (igfx_modes[0]); i++) {
@@ -382,6 +459,68 @@ main(int argc, char *argv[])
 	    &rfence) != 0 ||
 	    expect_ok(gdi_display_disable(display), "final disable") != 0) {
 		(void) fprintf(stderr, "post-power-on recovery mismatch\n");
+		goto out;
+	}
+
+	/* Replacement failure must leave the previous scanout intact. */
+	if (do_commit(&ctx, selected, bo.gbc_handle, width, height, stride,
+	    &rfence) != 0 ||
+	    do_failed_commit(&ctx, selected, bo.gbc_handle, width, height,
+	    stride, rfence) != 0)
+		goto out;
+	if (expect_ok(gdi_display_disable(display),
+	    "disable after failed replacement") != 0 ||
+	    expect_ok(gdi_display_owner_query(display, &owner),
+	    "owner query") != 0 || owner.gdo_active_scanouts != 0 ||
+	    query_fence(display, rfence, GDI_SYNC_STATUS_SIGNALED,
+	    "preserved scanout release fence") != 0) {
+		(void) fprintf(stderr,
+		    "failed replacement rollback mismatch\n");
+		goto out;
+	}
+
+	/* Repeated enable/disable cycles must release scanout each time. */
+	for (i = 0; i < 8; i++) {
+		if (do_commit(&ctx, selected, bo.gbc_handle, width, height,
+		    stride, &rfence) != 0 ||
+		    expect_ok(gdi_display_disable(display),
+		    "cycle disable") != 0 ||
+		    expect_ok(gdi_display_owner_query(display, &owner),
+		    "owner query") != 0 || owner.gdo_active_scanouts != 0 ||
+		    query_fence(display, rfence, GDI_SYNC_STATUS_SIGNALED,
+		    "cycle release fence") != 0) {
+			(void) fprintf(stderr,
+			    "repeated cycle mismatch at %u\n", i);
+			goto out;
+		}
+	}
+
+	/* Release every object and confirm no display BO references leaked. */
+	cleanup_ctx(&ctx);
+	if (map != NULL) {
+		(void) munmap((void *)map, (size_t)bo.gbc_alloc_size);
+		map = NULL;
+	}
+	if (bo.gbc_handle != 0) {
+		(void) gdi_bo_destroy(display, bo.gbc_handle);
+		bo.gbc_handle = 0;
+	}
+	if (expect_ok(gdi_bo_accounting(display, "", &acct_now),
+	    "BO accounting final") != 0 ||
+	    acct_now.gbz_client_bytes != acct_base.gbz_client_bytes ||
+	    acct_now.gbz_domain_bytes != acct_base.gbz_domain_bytes ||
+	    acct_now.gbz_global_bytes != acct_base.gbz_global_bytes ||
+	    acct_now.gbz_client_handles != acct_base.gbz_client_handles ||
+	    acct_now.gbz_domain_bos != acct_base.gbz_domain_bos) {
+		(void) fprintf(stderr,
+		    "display BO accounting leak client=%llu/%llu "
+		    "domain=%llu/%llu global=%llu/%llu\n",
+		    (unsigned long long)acct_now.gbz_client_bytes,
+		    (unsigned long long)acct_base.gbz_client_bytes,
+		    (unsigned long long)acct_now.gbz_domain_bytes,
+		    (unsigned long long)acct_base.gbz_domain_bytes,
+		    (unsigned long long)acct_now.gbz_global_bytes,
+		    (unsigned long long)acct_base.gbz_global_bytes);
 		goto out;
 	}
 
