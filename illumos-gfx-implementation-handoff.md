@@ -543,8 +543,11 @@ console recovery.
 synthetic-plus-igfx validation and cleanup workflow; after the `gdi` rename
 and test-only `vgfx*` changes it was revalidated (`rc=0`) with the synthetic
 suite, `gate-f-igfx-display` and `gate-f-igfx-scanout` passing and test-only
-providers removed on exit. Runtime hardware experiments await explicit
-approval. NVIDIA, VirtualBox and ARM targets remain blocked on
+providers removed on exit. The recovery path now saves/restores all display
+registers changed by commit and verifies GGTT PTE/register readback;
+`gate_f_igfx_recovery` covers disable/reset/power-off and the harness covers
+live detach/unload withdrawal. Visual console/panel observation remains a
+separate manual check. Runtime hardware experiments await explicit approval. NVIDIA, VirtualBox and ARM targets remain blocked on
 hardware/configuration selection; Gate G remains blocked on pinned external
 userspace integration repositories.
 

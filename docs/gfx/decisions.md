@@ -397,7 +397,12 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   passed (`rc=0`) with the synthetic suite, `gate-f-igfx-display` and
   `gate-f-igfx-scanout` passing; the harness now attaches the `gfx` shim with
   `devfsadm -i gfx` before loading test providers and removes test-only
-  providers on exit.
+  providers on exit. The recovery path now captures and restores all display
+  registers changed by commit and verifies GGTT PTE/register readback;
+  `gate_f_igfx_recovery` covers disable/reset/power-off and the harness covers
+  live detach/unload withdrawal. Failed restoration retains scanout and
+  returns `EIO`; visual console/panel observation remains a separate manual
+  check.
 - An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):
   it validates `8086:5912`, maps BAR0/BAR2/BAR4 through DDI, exercises Gen9
   forcewake and status reads, and has a property-gated restricted blitter

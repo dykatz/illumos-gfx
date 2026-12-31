@@ -97,9 +97,14 @@ verification; PLL/link modesetting and console recovery remain unimplemented.
 After the `gdi` rename and test-only `vgfx*` changes, an approved
 `./run-tests.sh --igfx` revalidation passed (`rc=0`) with synthetic tests,
 `gate-f-igfx-display` and `gate-f-igfx-scanout` passing and no `vgfx*`/`igfx`
-host artifacts left behind. The console is on the legacy VGA text path via
-`vgatext`; console recovery must be recorded before claiming display/console
-acceptance. The accelerator role is independent of display output selection.
+host artifacts left behind. The recovery path now saves/restores the display
+registers changed by scanout and verifies GGTT PTE/register readback;
+`gate_f_igfx_recovery` covers disable/reset/power-off and the harness covers
+live detach/unload withdrawal. Visual console/panel observation is a manual
+check and is not proven by SSH-only testing. The console is on the legacy VGA
+text path via `vgatext`; console recovery must be recorded before claiming
+display/console acceptance. The accelerator role is independent of display
+output selection.
 
 ### Documentation sources and provenance
 

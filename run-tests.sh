@@ -17,8 +17,8 @@
 #
 # With --igfx, also run the full synthetic suite, then temporarily bind the
 # Intel igfx driver (bringup_selftest=1, bringup_provider=1, bringup_display=1),
-# run the Gate F igfx hardware tests, and clean up the igfx
-# alias/module/config/path state.
+# run the Gate F igfx hardware tests (including scanout recovery and
+# live-withdrawal), and clean up the igfx alias/module/config/path state.
 # This loads kernel modules and executes hardware tests; get explicit approval
 # before running it.
 #
@@ -160,7 +160,10 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_display.d" \
 		    "$TESTDIR/gate_f_igfx_scanout" \
 		    "$TESTDIR/gate_f_igfx_scanout.o" \
-		    "$TESTDIR/gate_f_igfx_scanout.d"
+		    "$TESTDIR/gate_f_igfx_scanout.d" \
+		    "$TESTDIR/gate_f_igfx_recovery" \
+		    "$TESTDIR/gate_f_igfx_recovery.o" \
+		    "$TESTDIR/gate_f_igfx_recovery.d"
 	fi
 	if [ -n "$IGFX_TMPDIR" ]; then
 		rm -rf "$IGFX_TMPDIR"
@@ -601,6 +604,61 @@ igfx_setup()
 	print "igfx display node: $IGFX_DISPLAY_NODE"
 }
 
+igfx_recovery_withdrawal()
+{
+	ready="$IGFX_TMPDIR/recovery.ready"
+	before="$IGFX_TMPDIR/recovery.dmesg.before"
+	after="$IGFX_TMPDIR/recovery.dmesg.after"
+	pid=
+	lines=0
+	i=0
+
+	rm -f "$ready" "$before" "$after"
+	dmesg > "$before" 2>/dev/null || true
+	lines=$(wc -l < "$before" 2>/dev/null || print 0)
+	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE" "$ready" &
+	pid=$!
+	i=1
+	while [ ! -e "$ready" ] && [ "$i" -le 10 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	if [ ! -e "$ready" ]; then
+		print -u2 "igfx recovery withdrawal did not become ready."
+		kill "$pid" 2>/dev/null || true
+		wait "$pid" 2>/dev/null || true
+		return 1
+	fi
+	$PRIV "$IGFX_TMPDIR/devctl" offline "$IGFX_DEV_PATH" \
+	    >/dev/null 2>&1 || true
+	id=$(/usr/sbin/modinfo 2>/dev/null |
+	    awk '$6 == "igfx" {print $1; exit}')
+	if [ -n "$id" ]; then
+		$PRIV /usr/sbin/modunload -i "$id" >/dev/null 2>&1 || {
+			print -u2 "Could not unload igfx during recovery test."
+			kill "$pid" 2>/dev/null || true
+			wait "$pid" 2>/dev/null || true
+			return 1
+		}
+	fi
+	if ! wait "$pid"; then
+		print -u2 "igfx recovery withdrawal test failed."
+		return 1
+	fi
+	dmesg > "$after" 2>/dev/null || true
+	awk -v n="$lines" 'NR > n' "$after" > "$after.new"
+	mv "$after.new" "$after"
+	if grep -q "igfx: display restore failed" "$after"; then
+		print -u2 "igfx display restore failed during withdrawal."
+		return 1
+	fi
+	if ! grep -q "igfx: display restore ok" "$after"; then
+		print -u2 "igfx display restore success not logged during withdrawal."
+		return 1
+	fi
+	return 0
+}
+
 run_igfx_tests()
 {
 	igfx_setup
@@ -608,6 +666,8 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
+	igfx_recovery_withdrawal
 }
 
 while [ "$#" -gt 0 ]; do

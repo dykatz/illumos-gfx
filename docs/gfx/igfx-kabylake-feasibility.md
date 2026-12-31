@@ -743,6 +743,23 @@ installed driver set, the test harness had to attach the `gfx` shim
 (`devfsadm -i gfx`) before loading providers; moving that step before provider
 loading fixed the harness.
 
+The restricted scanout recovery path now captures and restores all display
+registers changed by commit (including `DSPCNTR`, stride/size/position/offset/
+address/surface, pipe timing/`PIPECONF`, gamma, transcoder/DDI and DDI buffer
+state) and verifies GGTT PTE and register readback. A failed restore keeps
+scanout active and returns `EIO` rather than releasing storage that hardware
+may still reference. `gate_f_igfx_recovery` exercises disable, reset and
+power-off recovery; the `--igfx` harness additionally leaves scanout active
+while detaching and unloading `igfx`, then requires a successful kernel
+`display restore ok` log with no restore failure. Visual console/panel
+observation remains a manual check and cannot be proven by an SSH-only run;
+the automated recovery test covers register/PTE restoration and lifecycle
+state, not visual output. The manual observation method is an operator check
+at the local display or serial/console: confirm the firmware/`vgatext`
+console is visible and responsive after the recovery run; an SSH-only run
+must record that observation as not performed rather than infer it from
+register readback.
+
 ## Blockers and risks
 
 - **Hardware runtime approval:** loading any kernel module and running hardware
