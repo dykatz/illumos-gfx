@@ -1,16 +1,107 @@
 # Gfx Target Profiles
 
-Status: BLOCKED for physical hardware. Hardware validation has not been
-performed in this repository.
+Status: **PARTIAL** — the Intel integrated target is selected from read-only
+host inspection for preliminary Gate F work. No hardware execution or display
+bring-up has been performed in this repository. NVIDIA, VirtualBox and ARM
+targets remain BLOCKED on unavailable hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
-| `igfx` | Exact generation and PCI IDs not selected | BLOCKED |
-| `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED |
-| `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED |
-| `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED |
+| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; hardware validation pending |
+| `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
+| `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
+| `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED (no hardware) |
 | `vgfx` | In-tree synthetic combined driver registering display and accelerator roles, with configurable role mask | Gate A/C synthetic contract tests runtime-validated on illumos |
 
-No physical or virtual hardware result is claimed. Before hardware work, each
-row must record exact identifiers, firmware provenance, boot configuration,
-documentation sources, and reproducible illumos test commands.
+No physical or virtual hardware result is claimed. Before hardware bring-up,
+each row must record exact identifiers, firmware provenance, boot
+configuration, output path, documentation sources, and reproducible illumos
+test commands.
+
+## Intel `igfx` target profile (selected for preliminary Gate F)
+
+### Host and firmware
+
+Observed on the host with read-only commands on 2026-12-31:
+
+- **System:** Dell Inc. OptiPlex 5050, SKU `07A2`, BIOS Dell Inc. `1.5.2`
+  dated `06/19/2017`.
+- **CPU:** Intel Core i5-7500T (`Kaby Lake`, 4 cores / 4 threads, 2.70 GHz
+  base, 4.20 GHz max); CPUID `0x000906e9`.
+- **Memory:** 8077 MiB RAM, two populated DDR4 DIMMs.
+- **Host bridge / PCH:** Intel `8086:591f` (Xeon E3-1200 v6/7th Gen Core
+  Processor Host Bridge/DRAM Registers), Intel 200 Series PCH Q270 LPC
+  `8086:a2c6`; ACPI path `\_SB_.PCI0.GFX0`.
+- **OS:** illumos `tribblix-m41.2` (`SunOS tribblix 5.11`), `i86pc`,
+  amd64-only kernel/userspace, 4096-byte base page size.
+- **Boot configuration:** active/default boot environment `m41.2` on
+  `rpool/ROOT/m41.2`. Console is currently VGA text through the in-tree
+  `vgatext` driver bound to `pciclass,030000`; `/dev/fb` and `/dev/vt00` point
+  at `display@2:text-0`. No hardware graphics/DRM driver is loaded for this
+  device. Preserve a console recovery path before any hardware modesetting.
+- **Firmware:** no GPU firmware is vendored or loaded by this repository. The
+  initial restricted bring-up plan avoids GuC/HuC firmware dependencies; if a
+  later path requires GuC/HuC, its exact version, provenance and redistribution
+  terms must be pinned first. Display VBT is platform data supplied by system
+  firmware/OpROM; it must be read/parsed at runtime rather than vendored.
+
+### GPU identity and PCI resources
+
+- **Device:** Intel Corporation HD Graphics 630, PCI vendor/device `8086:5912`,
+  subsystem vendor/device `1028:07a2`, revision `04`, class `030000` (VGA
+  compatible controller). Generation: Kaby Lake, Gen9.5 (GT2 class).
+- **Resources reported by `prtconf -vp`:**
+  - BAR0 MMIO `0xf6000000`, length `0x01000000` (16 MiB; GTTMMADR).
+  - BAR2 MMIO `0xe0000000`, length `0x10000000` (256 MiB; GMADR aperture).
+  - BAR4 I/O `0x0000f000`, length `0x40` (IOBAR).
+  - Legacy VGA ranges `0x3b0`/`0x3c0`/`0xa0000` (size `0x20000`).
+  - Interrupt 1 (DDI interrupt allocation/MSI capability to be probed by the
+    driver).
+- BAR addresses are firmware-assigned; the provider must allocate them through
+  DDI resources rather than hard-coding them.
+
+### Display output path
+
+**BLOCKED for display bring-up:** physical connector(s) and the active output
+path are not yet enumerated from the OS. The console is on the legacy VGA text
+path via `vgatext`; the display provider must parse VBT/DDI topology and
+confirm the connected DP/HDMI/other output on hardware before modesetting.
+The accelerator role can begin restricted bring-up independently of display
+output selection.
+
+### Documentation sources and provenance
+
+- Intel Graphics Programmer's Reference Manual (PRM), Gen9.5 volumes, for
+  register/engine/display definitions (public hardware documentation).
+- Linux kernel `i915` driver as a **semantic reference only** for Gen9.5
+  sequencing, firmware dependencies and reset behavior; no Linux DRM code is
+  transplanted into this repository.
+- Local `../gfx-drm` checkout at commit
+  `19482684dc8245b54588ea7e00361a71a2029bf8` (`1948268`, 2022-01-03): its
+  `i915` driver declares only generations up to `gen = 7` (Haswell/ValleyView,
+  110 PCI IDs) and has no `0x5912` entry, so it cannot drive this GPU and is
+  not a base for `igfx`. Its OS glue may be read for historical context only;
+  native illumos DDI/DKI implementation is required.
+- Feasibility, staged bring-up plan and test plan:
+  `docs/gfx/igfx-kabylake-feasibility.md`.
+
+### Reproducible inspection commands
+
+Read-only target identification commands used for this profile:
+
+```sh
+prtconf -vp | sed -n '/display, instance #0/,/Device Minor Nodes/p'
+prtconf -d | grep -E 'display|5912'
+prtdiag -v
+smbios -t SMB_TYPE_SYSTEM
+smbios -t SMB_TYPE_PROCESSOR
+pagesize; isainfo -b
+modinfo | grep -E 'vgatext|gfx|i915'
+ls -l /dev/fb /dev/vt00
+git -C ../gfx-drm rev-parse HEAD
+grep -n '0x5912' ../gfx-drm/usr/src/uts/intel/io/i915/i915_drv.c
+```
+
+Hardware execution test commands will be recorded with the Gate F test
+implementation; the existing synthetic suite is `./run-tests.sh` and is not
+hardware evidence.

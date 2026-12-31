@@ -15,10 +15,13 @@ runtime-tested on illumos (`gate_e_display`, `gate_e_split`). Gate E's
 synthetic split-provider gate is complete and display leases are implemented
 and runtime-tested (`gate_e_leases`). Gate E authority hardening (render-node
 delegation, privileged capability checks and cross-zone FD-transfer rules) is
-implemented and runtime-tested (`gate_e_authority`). Gate F is blocked on
-target selection in `docs/gfx/targets.md`;
-Gate G is blocked on pinned external userspace integration repositories; Gate H
-has not started.
+implemented and runtime-tested (`gate_e_authority`). Gate F has an Intel
+target selected for preliminary work (`igfx`: Kaby Lake HD Graphics 630,
+`8086:5912`; profile in `docs/gfx/targets.md`, feasibility in
+`docs/gfx/igfx-kabylake-feasibility.md`), but no hardware execution or display
+bring-up has been validated yet; NVIDIA, VirtualBox and ARM targets remain
+BLOCKED on hardware/configuration selection. Gate G is blocked on pinned
+external userspace integration repositories; Gate H has not started.
 
 The full roadmap remains in `illumos-gfx-implementation-handoff.md`. Lifetime
 rationale is in `docs/gfx/lifecycle-locking.md`.
@@ -318,6 +321,25 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   bypass the check. Explicit cross-zone transfer remains unsupported. This rule
   is implemented in core but cannot be exercised from the global-zone test
   environment and is recorded as untested here.
+
+## Gate F target selection and `igfx` preliminary decisions
+
+- The initial Intel allowlist contains only `pci8086,5912` (HD Graphics 630,
+  Kaby Lake / Gen9.5, subsystem `1028:07a2`, revision `04`) on the recorded
+  Dell OptiPlex 5050 host. Other Intel IDs require separate validation.
+- `igfx` is planned as one combined driver module with a shared private device
+  context, registering separate display and accelerator roles only after each
+  role has real operations. It must not publish placeholder roles/nodes.
+- Initial restricted accelerator bring-up assumes no GuC/HuC firmware and uses
+  system-memory UMA storage; if firmware becomes necessary its version and
+  redistribution terms must be pinned first. Unprivileged render submission
+  remains gated on GPUVM isolation and command validation evidence.
+- The display role is BLOCKED on recording the physical output path/VBT
+  enumeration. The current console is `vgatext` on the legacy VGA path; a
+  console recovery procedure is required before hardware modesetting tests.
+- The local `../gfx-drm` `i915` tree (commit `1948268`) supports only up to
+  generation 7 and lacks `0x5912`; it is not a base for `igfx` and Linux DRM
+  remains semantic reference only.
 
 ## Exported objects and BOs
 

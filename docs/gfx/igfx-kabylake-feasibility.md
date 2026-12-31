@@ -1,0 +1,136 @@
+# Intel `igfx` Kaby Lake (HD Graphics 630, `8086:5912`) feasibility and bring-up plan
+
+Status: **preliminary Gate F planning**. Target identity was validated by
+read-only host inspection (`docs/gfx/targets.md`). No `igfx` kernel module has
+been loaded, no GPU command has executed, and no display mode has been
+programmed. Hardware runtime results are pending explicit approval and a
+recovery plan.
+
+## Scope and target
+
+Selected device: Dell OptiPlex 5050 with Intel Core i5-7500T (Kaby Lake) and
+integrated Intel HD Graphics 630, PCI `8086:5912`, subsystem `1028:07a2`,
+revision `04`, Gen9.5, UMA (shared system memory). This is the only Intel PCI
+ID in the initial `igfx` allowlist; other Kaby Lake or later Intel IDs require
+separate validation milestones.
+
+The existing `../gfx-drm` `i915` driver cannot be used as a starting point: it
+supports only up to generation 7 (Haswell/ValleyView) and has no `0x5912`
+entry. Per the framework rules, Linux DRM is a semantic reference only; the
+provider will be native illumos DDI/DKI code behind the existing gfx provider
+contracts.
+
+Gate F requires separate evidence for the display-controller and accelerator
+roles. The accelerator role is the first hardware milestone because it does not
+depend on physical connector/VBT enumeration. Display bring-up remains a
+separate milestone and is currently blocked on recording the exact output path.
+
+## Feasibility findings
+
+- **Device access:** the PCI function exposes a 16 MiB BAR0 MMIO register
+  window, a 256 MiB BAR2 GMADR aperture, a 64-byte BAR4 IOBAR and one interrupt.
+  Native attach can allocate these through DDI (`pci_config_setup`,
+  `ddi_regs_map_setup`, interrupt allocation) and must not hard-code the
+  firmware-assigned addresses.
+- **Console coexistence:** `vgatext` currently owns the display device via the
+  `pciclass,030000` alias and provides the console framebuffer. An `igfx`
+  driver that binds `pci8086,5912` will contend for the device. Bring-up must
+  establish a recovery path (and later display console restore) before any
+  test that detaches or reprograms the display engine. Accelerator-only
+  experiments must not touch display registers while the console is owned by
+  `vgatext`.
+- **Firmware:** no firmware blob is required for the initial restricted
+  bring-up assumption (basic display register access and a restricted Gen9.5
+  execlists/ring experiment without GuC submission or HuC media). This
+  assumption must be validated on hardware; GuC/HuC firmware, if enabled later,
+  must be pinned by version and redistribution terms before use. VBT is
+  platform firmware data and must be parsed at runtime for display topology.
+- **Memory model:** UMA system memory is the only memory class; no discrete
+  VRAM or CPU aperture/upload-download path is required for this target. The
+  provider still needs explicit core memory domains with correct alignment,
+  IOMMU/coherency and CPU-mappability capabilities, and display scanout must
+  not assume a GPU virtual address is a scanout address.
+- **GPU execution:** Gen9.5 provides render and blitter engines, GGTT/PPGTT
+  page tables, forcewake and engine/GT reset. A restricted bring-up can use a
+  core-allocated system-memory BO mapped through GGTT and submit a known batch
+  buffer to produce a deterministic write/readback (`I01`). Unprivileged render
+  submission must wait for PPGTT address isolation, command validation,
+  buffer clearing and fault-containment evidence (`C08`).
+- **Display:** the display engine has multiple pipes/planes and DDI/DP/HDMI
+  output paths, but the connected output and VBT data are not yet enumerated.
+  The display milestone must parse VBT/DDI topology, identify the connected
+  output, program a linear scanout plane with explicit release-fence
+  completion and record console recovery (`I02`, `C10`). No display capability
+  will be advertised before that path exists.
+
+## Proposed provider architecture
+
+- One combined driver module `igfx` binds the allowlisted PCI device and owns
+  one private device context (BARs, interrupt, forcewake/power sequencing,
+  shared reset coordination). It registers separate display and accelerator
+  provider roles against that context once each role has real operations; it
+  does not publish fake or placeholder roles.
+- The core still treats the two role instances independently: accelerator
+  reset/wedge does not invalidate display scanout objects, and display
+  disable/reset/withdrawal does not invalidate live accelerator BOs/jobs.
+  Shared hardware reset/power coupling is coordinated inside the private
+  context and reported through role-specific callbacks.
+- All cross-role memory/synchronization goes through core BOs, exports,
+  fences and memory domains. No LDI peer calls and no provider-private
+  cross-role pointers.
+- A first compile-only probe stage will validate PCI allowlist, DDI resource
+  mapping and detach without publishing gfx nodes. Role publication follows
+  only when the corresponding real operation table is implemented.
+
+## Staged milestones
+
+1. **Target profile and feasibility (this document):** select exact PCI ID,
+   record host/firmware/provenance, identify blockers. No runtime claim.
+2. **Probe/attach skeleton:** add `igfx` build integration, PCI ID allowlist
+   `8086:5912`, DDI BAR/interrupt resource acquisition and safe detach. Test
+   only after approval with a console recovery path; do not reprogram display
+   or publish roles yet.
+3. **Restricted accelerator execution (`I01`):** implement forcewake, GGTT
+   mapping of a core system-memory BO, engine ring/command submission,
+   interrupt/fence completion and CPU readback of a deterministic GPU result.
+   Keep submission restricted to the test/privileged path; no unprivileged
+   render node claims yet.
+4. **GPUVM and isolation (`C06`, `C07`, `C08`):** add PPGTT-backed GPUVM
+   bind/replace/unbind, translation invalidation, command validation, buffer
+   clearing, fault containment and reset/timeout handling. Only then advertise
+   unprivileged accelerator submission.
+5. **Display bring-up (`I02`, `C10`):** enumerate VBT/connectors, select one
+   real output, implement atomic plane validation/commit/disable/reset,
+   scanout release fences and console recovery. Display-only operation must
+   work with no accelerator role registered.
+6. **Combined-role conformance:** run the common suite plus `I01`/`I02` and
+   record per-role PASS/FAIL/BLOCKED/UNSUPPORTED evidence with commit, target,
+   firmware state, commands and logs.
+
+## Blockers and risks
+
+- **Hardware runtime approval:** loading any kernel module and running hardware
+  tests requires explicit approval; `vgatext` console contention makes the
+  first load/recovery procedure especially important.
+- **Display output path:** VBT/DDI enumeration and connected connector are not
+  yet recorded, so display bring-up is BLOCKED until that is resolved.
+- **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
+  unavailable/not selected; they remain BLOCKED and cannot be substituted by
+  synthetic results.
+- **Firmware and register documentation:** GuC/HuC dependencies, if needed,
+  require pinned provenance; Gen9.5 register definitions must be cross-checked
+  against public PRM and validated on hardware rather than copied from Linux
+  DRM.
+- **Reset and isolation:** a restricted GPU experiment must not allow arbitrary
+  user commands or stale DMA; failed reset must retain/quarantine storage and
+  report a wedged role rather than reclaiming memory.
+
+## Planned validation commands and result recording
+
+Read-only target inspection is listed in `docs/gfx/targets.md`. After the
+probe module and hardware test exist, runtime commands will be added here and
+in the test harness (for example a dedicated Gate F Intel test invoked with
+the exact device and output arguments). Each hardware result must record:
+commit, target profile, provider role scope, firmware state, test command,
+seed (if any), expected output, observed result, logs, and PASS/FAIL/BLOCKED/
+UNSUPPORTED status. Synthetic `vgfx` results do not count as Gate F evidence.

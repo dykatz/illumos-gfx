@@ -353,6 +353,13 @@ This synthetic split-provider gate is mandatory before stabilizing discovery, sh
 
 ### Gate F — Physical and virtual target evidence
 
+Preliminary target-selection status: the Intel `igfx` target is selected
+(`8086:5912`, Kaby Lake HD Graphics 630) and its feasibility/bring-up plan is
+recorded in `docs/gfx/igfx-kabylake-feasibility.md`; no hardware runtime or
+display validation has been performed yet. NVIDIA, VirtualBox and ARM remain
+blocked on hardware/configuration selection. The full Gate F pass criteria
+below still apply.
+
 Run the common conformance suite and target-specific tests in Section 9. Implement only the exact allowlisted devices. Retain hardware quirks behind providers, and revise common contracts when more than one provider demonstrates a genuine missing abstraction. Report display-controller and accelerator evidence separately for each target; a display-only milestone may pass independently of accelerator bring-up.
 
 Pass the Intel, NVIDIA and VirtualBox baseline evidence separately. The integrated three-provider milestone is incomplete until all three pass their declared role scope. Physical ARM is an additional named gate, required before claiming Rockchip/Mali hardware support; synthetic success is not a replacement.
@@ -450,10 +457,14 @@ Implemented and runtime-tested on illumos:
   `gate_d_race`).
 - `libgfx`, `gfxinfo`, build integration and runtime test harness.
 
-Next implementation work: Gate F (hardware target selection) and Gate G
-(external userspace integration ports) remain blocked, so Gate H hardening is
-the next in-tree work once you approve starting it. Physical/virtual hardware work remains behind Gate F and
-`docs/gfx/targets.md`.
+Next implementation work: preliminary Gate F work has started for the
+selected Intel target (`igfx`: Kaby Lake HD Graphics 630, `8086:5912`; profile
+in `docs/gfx/targets.md`, feasibility and staged plan in
+`docs/gfx/igfx-kabylake-feasibility.md`). No hardware execution or display
+bring-up is validated yet; the display role remains blocked on output-path/VBT
+enumeration and runtime hardware experiments await explicit approval. NVIDIA,
+VirtualBox and ARM targets remain blocked on hardware/configuration selection;
+Gate G remains blocked on pinned external userspace integration repositories.
 
 Before merging any feature, include its contract, negative tests, ownership
 transitions and teardown behavior.
@@ -465,7 +476,7 @@ following remain open:
 
 | Decision | Deadline |
 | --- | --- |
-| Exact Intel generation and Turing GTX 16-series variant/PCI IDs | Gate A; before hardware-specific implementation |
+| Exact Intel generation and Turing GTX 16-series variant/PCI IDs | Gate A; before hardware-specific implementation. Intel resolved: Kaby Lake HD Graphics 630 `8086:5912`; Turing still open |
 | VirtualBox controller/release and acceleration scope | Gate A |
 | Cross-role relationship/constraint model and independent reset/power semantics | Before Gate E implementation |
 | Combined-driver shared-context versus separate-provider module lifecycle | Before combined hardware bring-up |
