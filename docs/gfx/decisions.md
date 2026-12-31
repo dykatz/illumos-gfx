@@ -408,8 +408,11 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `./run-tests.sh --igfx`, including multiple mappings, replace, VA reuse,
   read-only rejection, pending-job unmap failing `EIO`, simulated reset
   failure retaining jobs, wedged rejection, and successful reset recovery.
-  Full GPUVM isolation/security, full fault-containment matrix and
-  unprivileged submission remain deferred.
+  A follow-up hardening test also validated aliased mappings, rejected
+  oversized-mapping rollback, independent multi-VM lifecycle, and VM handle
+  destruction while a dependent job is pending so provider VM teardown waits
+  for final job release. Full GPUVM isolation/security, full fault-containment
+  matrix and unprivileged submission remain deferred.
 - Driver recovery is external, not an in-driver self-unload timer: module
   unload requires userland `modunload` and cannot help if attach wedges the
   kernel or loses the console. Approved hardware probes must be loaded/bound

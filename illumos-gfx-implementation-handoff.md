@@ -382,7 +382,10 @@ job unmap failing `EIO`, and provider VM teardown. Accelerator ops version 4
 adds provider `gao_reset`; restricted reset/failure handling was
 runtime-validated with simulated reset failure retaining pending work, wedged
 role rejecting new jobs, successful reset terminalizing work and post-reset
-job completion. This is not yet a full core accelerator-role `I01` result;
+job completion. Persistent-VM hardening additionally validated aliased
+mappings, rejected oversized-mapping rollback, independent multi-VM lifecycle
+and VM handle destruction while a dependent job is pending. This is not yet a
+full core accelerator-role `I01` result;
 full GPUVM isolation/security, full fault containment and display validation
 remain. NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
 selection. The full Gate F pass criteria below still apply.

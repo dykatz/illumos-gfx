@@ -134,8 +134,11 @@ runtime-validated, including a 2-page mapping crossing a 2 MiB boundary and
 fail-closed missing-mapping rejection. Persistent per-VM 3-level PPGTT page
 tables, provider VM bind/replace/unbind callbacks, translation invalidation,
 VA reuse and active-job mutation rejection were then runtime-validated with
-`./run-tests.sh --igfx`; pending-job unmap fails closed with `EIO`. Restricted
-provider reset/wedged-role handling was also runtime-validated: simulated reset
+`./run-tests.sh --igfx`; pending-job unmap fails closed with `EIO`. Follow-up
+hardening validated aliased mappings, rejected oversized-mapping rollback,
+independent multi-VM lifecycle and VM handle destruction while a dependent job
+is pending. Restricted provider reset/wedged-role handling was also
+runtime-validated: simulated reset
 failure marks the role wedged and rejects new work while preserving pending
 jobs/storage, and successful reset terminalizes work and allows a post-reset
 job to complete. This is not yet a full registered core accelerator-role

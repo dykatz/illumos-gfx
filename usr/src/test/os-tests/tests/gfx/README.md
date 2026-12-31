@@ -227,8 +227,12 @@ verifies the GPU-written values by CPU readback. It also verifies that
 missing-BO and oversized-BO jobs fail closed, and exercises persistent per-VM
 PPGTT mappings: multiple mappings across 2 MiB regions, a 2-page mapping
 crossing a 2 MiB boundary, overlapping replace, unbind/VA reuse, read-only
-mapping rejection and unmap while a dependent job is pending. It also verifies
-role-scoped reset: reset without delegation fails `EACCES`, simulated reset
+mapping rejection and unmap while a dependent job is pending. It also covers
+VM hardening: aliased mappings with one VA unbound, oversized provider mapping
+rejection rollback, independent multi-VM lifecycle, and VM handle destruction
+while a dependent job is pending so provider teardown waits for job release.
+It also verifies role-scoped reset: reset without delegation fails `EACCES`,
+simulated reset
 failure leaves a pending job active and marks the role wedged so new jobs fail
 closed, and successful reset terminalizes the pending job with `EIO` and
 allows a post-reset job to complete with correct CPU readback. With the provider

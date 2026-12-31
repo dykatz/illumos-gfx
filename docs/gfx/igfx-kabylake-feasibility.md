@@ -370,6 +370,20 @@ mapping was removed. The script's cleanup removed the `igfx` module, alias,
 configuration, `path_to_inst` entry and Gate F test binaries, leaving the
 device unbound; updated synthetic modules remained loaded.
 
+A follow-up hardening pass (`22ff72b`) runtime-validated:
+
+- Aliased BO mappings at two VAs; unbinding one VA leaves the other usable
+  (jobs `181` and `182` used VA `0x1ff000` and then `0x100000` on the same
+  persistent PD).
+- Oversized provider mapping (10 pages) fails `EINVAL` and leaves core mapping
+  accounting unchanged.
+- Independent VM lifecycle: VM `13` created, bound, executed job `183`, and
+  was destroyed while VM `12` remained active.
+- VM handle destruction while a dependent job is pending: VM `12` was destroyed
+  while job `184` waited on a dependency; the job retained the mapping,
+  completed after signaling, and provider VM teardown occurred only after final
+  release (`vm 12 destroyed` after job `184`).
+
 This is restricted persistent per-VM PPGTT execution evidence, not full
 GPUVM isolation/security, fault-containment matrix or unprivileged submission
 evidence. It is not yet a full core accelerator-role `I01` result.
