@@ -289,6 +289,7 @@ main(int argc, char *argv[])
 	gdi_ioc_display_commit_t c;
 	gdi_ioc_bo_create_t bo;
 	hotplug_handles_t h[2];
+	gdi_display_mode_desc_t saved_mode;
 	const gdi_display_mode_desc_t *mode;
 	volatile uint32_t *map = NULL;
 	uint64_t max_bytes = 0;
@@ -302,6 +303,7 @@ main(int argc, char *argv[])
 	(void) memset(&modes, 0, sizeof (modes));
 	(void) memset(&owner, 0, sizeof (owner));
 	(void) memset(&bo, 0, sizeof (bo));
+	(void) memset(&saved_mode, 0, sizeof (saved_mode));
 	(void) memset(h, 0, sizeof (h));
 
 	if (argc > 2) {
@@ -370,6 +372,8 @@ main(int argc, char *argv[])
 	for (i = 0; i < bo.gbc_alloc_size / sizeof (uint32_t); i++)
 		map[i] = 0x00112233U;
 	mode = preferred_mode(&modes);
+	saved_mode = *mode;
+	mode = &saved_mode;
 	if (commit_scanout(display, selected, bo.gbc_handle, mode,
 	    &h[0]) != 0)
 		goto out;
