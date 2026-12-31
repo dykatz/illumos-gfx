@@ -419,9 +419,17 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   translation/CHICKEN_TRANS/clock sequencing, EDID-derived
   pipe/transcoder/plane programming, AVI/GCP infoframes, and rollback
   snapshots for failed modesets. `gate_f_igfx_modeset` covers preferred ->
-  alternate -> preferred switching and release fences; this is implemented
-  pending hardware validation. Hotplug, audio and visual console/panel
-  observation remain open. An approved
+  alternate -> preferred switching and release fences. An approved
+  `./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only
+  cycles with `gate-f-igfx-modeset: ok modes=2 first=1920x1080
+  second=1366x768`. Both switched preferred -> alternate -> preferred; the
+  148.5 MHz modes used DPLL1 CFGCR1/2 `0x80400173/0x3a5`, the 85.5 MHz mode
+  used `0x80400164/0x5a5`, and both cycles logged 17 successful firmware
+  restores with matching 2025 PTEs and no mismatch/failure. The first run
+  completed all tests but the withdrawal restore delta failed because the
+  kernel log ring wrapped; the harness now compares latest restore counters
+  and the rerun passed (`rc=0`). Hotplug, HDMI audio and visual
+  console/panel observation remain open. An approved
   `./run-tests.sh --igfx` run passed (`rc=0`) with
   `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB
   EDID detailed timings are 1920x1080@60 (148.5 MHz, htotal 2200, vtotal

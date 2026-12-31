@@ -36,7 +36,7 @@ successful reset. Read-only VBT discovery now maps the ACPI OpRegion
 physical page (honoring the ASLS offset), parses VBT/BDB headers and logs
 the child-device topology without programming display registers. Full GPUVM
 isolation/security and full fault-containment matrices are not implemented.
-Restricted real HDMI modesetting is implemented pending hardware validation;
+Restricted real HDMI modesetting is implemented and hardware-validated;
 visual console/panel recovery remains a manual open item.
 Restricted display-provider registration is implemented and
 hardware-validated: with `bringup_display=1`, VBT child entries are turned
@@ -212,8 +212,8 @@ provider/register programming and console recovery.
    B/transcoder A scanout commit programming using captured firmware timing
    and the firmware surface GGTT range was hardware-validated
    (`gate_f_igfx_scanout: ok mode=1920x1080`). Real DPLL/DDI/pipe modesetting
-   is implemented pending hardware validation; hotplug, audio, visual
-   verification and console recovery remain.
+   is hardware-validated; hotplug, audio, visual verification and console
+   recovery remain.
 6. **Combined-role conformance:** run the common suite plus `I01`/`I02` and
    record per-role PASS/FAIL/BLOCKED/UNSUPPORTED evidence with commit, target,
    firmware state, commands and logs.
@@ -795,15 +795,24 @@ malformed-header and invalid-connector mode queries also passed. HDMIB EDID
 reported two detailed timings: mode 0 `1920x1080@60 clock=148500kHz
 htotal=2200 vtotal=1125 flags=0xe` (preferred, positive H/V sync) and mode 1
 `1366x768@60 clock=85500kHz htotal=1792 vtotal=798 flags=0x6` (positive H/V
-sync). P0.2b real modesetting is implemented pending hardware validation:
+sync). P0.2b real modesetting is implemented and hardware-validated:
 `gdps_mode_id` selects an explicit EDID mode; the provider calculates and
 programs KBL DPLL1/WRPLL parameters with lock polling, DDI B buffer
 translation/CHICKEN_TRANS/clock sequencing, EDID-derived pipe/transcoder/plane
 timing and AVI/GCP infoframes. Commit workers snapshot the prior register
-state and restore it plus saved PTEs on programming failure.
-`gate_f_igfx_modeset` validates mode identity/layout rejection and switches
-preferred -> alternate -> preferred with release-fence checks. Hotplug, audio
-and visual console/panel observation remain open.
+state and restore it plus saved PTEs on programming failure. An approved
+`./run-tests.sh --igfx` run passed (`rc=0`) for both the full and
+display-only cycles with `gate-f-igfx-modeset: ok modes=2
+first=1920x1080 second=1366x768`. Both cycles switched preferred ->
+alternate -> preferred: 148.5 MHz used DPLL1 CFGCR1/2
+`0x80400173/0x3a5`, 85.5 MHz used `0x80400164/0x5a5`; both used
+`DPLL_CTRL1=0x845`, `DPLL_CTRL2=0xa00018`, `ddi_buf=0x89000000`,
+`dspcntr=0x84000000` and `trans=0x90030000`. Each cycle logged 17 successful
+firmware restores (2025 PTEs matching, no restore mismatch/failure),
+including live withdrawal. An initial run completed all tests but its
+restore delta failed because the kernel ring wrapped between snapshots; the
+harness now compares the latest restore counters. Hotplug, HDMI audio and
+visual console/panel observation remain open.
 
 P0.3 display lifecycle hardening is implemented and hardware-validated:
 `run-tests.sh --igfx` runs a second display-only attach (`bringup_display=1`
@@ -861,8 +870,8 @@ objects. Both cycles logged 16 successful display restores with matching
   commit programming was hardware-validated (`gate_f_igfx_scanout: ok
   mode=1920x1080`; commit/replacement/disable/reset release and owner scanout
   state passed; no visual output check). Real display modesetting is
-  implemented pending hardware validation; hotplug, audio, visual verification
-  and console recovery remain open.
+  hardware-validated; hotplug, audio, visual verification and console
+  recovery remain open.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.

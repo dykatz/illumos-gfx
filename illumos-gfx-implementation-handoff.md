@@ -555,11 +555,14 @@ detailed-timing parser, `GDI_IOC_DISPLAY_MODES`, `gdo_get_modes` provider ops
 version 2, `gate_f_igfx_modes` and synthetic negative checks): an approved
 `./run-tests.sh --igfx` run passed (`rc=0`) with `gate-f-igfx-modes: ok
 connectors=4 modes=2 preferred=1920x1080@60`, HDMIB reporting 1920x1080@60
-and 1366x768@60 detailed timings. P0.2b real modesetting is implemented
-pending hardware validation: explicit mode IDs, DPLL1/DDI/pipe/plane
-programming, AVI/GCP infoframes, rollback snapshots and
-`gate_f_igfx_modeset`; hotplug, audio and visual console observation remain
-open. P0.3 display-lifecycle hardening is hardware-validated: an approved
+and 1366x768@60 detailed timings. P0.2b real modesetting is
+hardware-validated: an approved `./run-tests.sh --igfx` run passed (`rc=0`)
+for the full and display-only cycles, switching explicit EDID modes
+1920x1080@60 -> 1366x768@60 -> 1920x1080@60 with DPLL1/DDI/pipe/plane
+programming, AVI/GCP infoframes, rollback snapshots and successful
+replacement/disable release fences; each cycle logged 17 successful firmware
+restores with no mismatch/failure. Hotplug, HDMI audio and visual console
+observation remain open. P0.3 display-lifecycle hardening is hardware-validated: an approved
 `./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only
 cycles, with no render node or accelerator setup in display-only mode,
 repeated enable/disable cycles, controlled replacement-failure rollback

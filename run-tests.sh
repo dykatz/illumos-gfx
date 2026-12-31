@@ -647,8 +647,13 @@ igfx_recovery_withdrawal()
 
 	rm -f "$ready"
 	ok_before=$(dmesg 2>/dev/null | awk '
-	    /igfx: display restore ok/ { n++ }
-	    END { print n + 0 }')
+	    /igfx: display restore ok/ {
+	        c = $0
+	        sub(/.*display restore ok count=/, "", c)
+	        split(c, a, " ")
+	        last = a[1]
+	    }
+	    END { print last + 0 }')
 	fail_before=$(dmesg 2>/dev/null | awk '
 	    /igfx: display restore failed/ ||
 	    /igfx: display restore mismatch/ { n++ }
@@ -683,8 +688,13 @@ igfx_recovery_withdrawal()
 		return 1
 	fi
 	ok_after=$(dmesg 2>/dev/null | awk '
-	    /igfx: display restore ok/ { n++ }
-	    END { print n + 0 }')
+	    /igfx: display restore ok/ {
+	        c = $0
+	        sub(/.*display restore ok count=/, "", c)
+	        split(c, a, " ")
+	        last = a[1]
+	    }
+	    END { print last + 0 }')
 	fail_after=$(dmesg 2>/dev/null | awk '
 	    /igfx: display restore failed/ ||
 	    /igfx: display restore mismatch/ { n++ }
@@ -693,7 +703,8 @@ igfx_recovery_withdrawal()
 		print -u2 "igfx display restore failure logged during withdrawal."
 		return 1
 	fi
-	if [ "$ok_after" -le "$ok_before" ]; then
+	if [ "$ok_after" -eq 0 ] || \
+	    ([ "$ok_before" -ne 0 ] && [ "$ok_after" -le "$ok_before" ]); then
 		print -u2 "igfx display restore success not logged during withdrawal."
 		return 1
 	fi
