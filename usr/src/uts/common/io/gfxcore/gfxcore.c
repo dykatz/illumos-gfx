@@ -69,6 +69,7 @@ typedef struct gfx_open gfx_open_t;
 
 struct gfx_bo;
 struct gfx_sync;
+struct gfx_display_lease;
 
 typedef struct gfx_scanout {
 	struct gfx_bo *gs_bo;
@@ -113,6 +114,7 @@ typedef struct gfx_provider_inst {
 	uint32_t gpi_display_reset_count;
 	uint32_t gpi_scanout_count;
 	struct gfx_scanout gpi_scanouts[GFX_DISPLAY_MAX_PLANES];
+	struct gfx_display_lease *gpi_display_owner_lease;
 	uint32_t gpi_refcount;
 	boolean_t gpi_published;
 	boolean_t gpi_withdrawn;
@@ -134,6 +136,7 @@ typedef struct gfx_open {
 	list_t go_job_handles;
 	list_t go_queue_handles;
 	list_t go_display_handles;
+	list_t go_display_lease_handles;
 	gfx_display_event_t go_display_events[GFX_DISPLAY_EVENT_QUEUE_MAX];
 	uint32_t go_event_head;
 	uint32_t go_event_tail;
@@ -149,6 +152,7 @@ typedef struct gfx_export_obj {
 	gfx_provider_inst_t *geo_provider;
 	struct gfx_bo *geo_bo;
 	struct gfx_sync *geo_sync;
+	struct gfx_display_lease *geo_lease;
 	uint32_t geo_type;
 	uint32_t geo_rights;
 	uint32_t geo_id;
@@ -356,6 +360,26 @@ typedef struct gfx_display_handle {
 	uint32_t gdh_handle;
 } gfx_display_handle_t;
 
+typedef struct gfx_display_lease {
+	list_node_t gdl_link;
+	uint32_t gdl_id;
+	uint32_t gdl_state;
+	uint32_t gdl_flags;
+	uint32_t gdl_refcount;
+	uint32_t gdl_handle_count;
+	uint32_t gdl_export_count;
+	uint64_t gdl_generation;
+	gfx_provider_inst_t *gdl_provider;
+	gfx_open_t *gdl_creator;
+} gfx_display_lease_t;
+
+typedef struct gfx_display_lease_handle {
+	list_node_t gdlh_link;
+	gfx_display_lease_t *gdlh_lease;
+	gfx_open_t *gdlh_open;
+	uint32_t gdlh_handle;
+} gfx_display_lease_handle_t;
+
 static dev_info_t *gfx_dip;
 static kmutex_t gfx_lock;
 static list_t gfx_display_providers;
@@ -369,6 +393,7 @@ static list_t gfx_vms;
 static list_t gfx_jobs;
 static list_t gfx_queues;
 static list_t gfx_display_commits;
+static list_t gfx_display_leases;
 static kcondvar_t gfx_sync_cv;
 static uint32_t gfx_next_clone_id = 1;
 static uint32_t gfx_next_export_id = 1;
@@ -380,7 +405,9 @@ static uint32_t gfx_next_vm_mapping_id = 1;
 static uint32_t gfx_next_job_id = 1;
 static uint32_t gfx_next_queue_id = 1;
 static uint32_t gfx_next_display_commit_id = 1;
+static uint32_t gfx_next_display_lease_id = 1;
 static uint32_t gfx_display_commit_count;
+static uint32_t gfx_display_lease_count;
 static uint64_t gfx_display_topology_gen = 1;
 static uint64_t gfx_next_job_seq = 1;
 static uint64_t gfx_sched_dispatch_seq;
@@ -471,6 +498,20 @@ static int gfx_ioc_display_set_power(dev_t, intptr_t, int);
 static int gfx_ioc_display_reset(dev_t, intptr_t, int);
 static int gfx_ioc_display_disable(dev_t, intptr_t, int);
 static int gfx_ioc_display_event_read(dev_t, intptr_t, int);
+static void gfx_display_lease_hold_locked(gfx_display_lease_t *);
+static void gfx_display_lease_release_locked(gfx_display_lease_t *);
+static void gfx_display_lease_revoke_locked(gfx_display_lease_t *);
+static void gfx_display_lease_handle_remove_locked(
+    gfx_display_lease_handle_t *);
+static gfx_display_lease_handle_t *gfx_display_lease_handle_find_locked(
+    gfx_open_t *, uint32_t);
+static void gfx_display_leases_revoke_open_locked(gfx_open_t *);
+static void gfx_display_leases_revoke_provider_locked(
+    gfx_provider_inst_t *);
+static int gfx_ioc_display_lease_create(dev_t, intptr_t, int);
+static int gfx_ioc_display_lease_query(dev_t, intptr_t, int);
+static int gfx_ioc_display_lease_revoke(dev_t, intptr_t, int);
+static int gfx_ioc_display_lease_destroy(dev_t, intptr_t, int);
 static gfx_queue_handle_t *gfx_queue_handle_find_locked(gfx_open_t *,
     uint32_t);
 static gfx_engine_desc_t *gfx_provider_engine_locked(gfx_provider_inst_t *,
@@ -547,12 +588,15 @@ _init(void)
 	    offsetof(gfx_queue_t, gqu_link));
 	list_create(&gfx_display_commits, sizeof (gfx_display_commit_t),
 	    offsetof(gfx_display_commit_t, gdc_link));
+	list_create(&gfx_display_leases, sizeof (gfx_display_lease_t),
+	    offsetof(gfx_display_lease_t, gdl_link));
 	cv_init(&gfx_sync_cv, NULL, CV_DEFAULT, NULL);
 
 	error = vn_make_ops("gfx_export", gfx_export_vnodeops_table,
 	    &gfx_export_vnodeops);
 	if (error != 0) {
 		cv_destroy(&gfx_sync_cv);
+		list_destroy(&gfx_display_leases);
 		list_destroy(&gfx_display_commits);
 		list_destroy(&gfx_queues);
 		list_destroy(&gfx_jobs);
@@ -572,6 +616,7 @@ _init(void)
 	if (error != 0) {
 		vn_freevnodeops(gfx_export_vnodeops);
 		cv_destroy(&gfx_sync_cv);
+		list_destroy(&gfx_display_leases);
 		list_destroy(&gfx_display_commits);
 		list_destroy(&gfx_queues);
 		list_destroy(&gfx_jobs);
@@ -603,6 +648,7 @@ _fini(void)
 	    !list_is_empty(&gfx_jobs) ||
 	    !list_is_empty(&gfx_queues) ||
 	    !list_is_empty(&gfx_display_commits) ||
+	    !list_is_empty(&gfx_display_leases) ||
 	    !list_is_empty(&gfx_memory_domains) ||
 	    !list_is_empty(&gfx_display_providers) ||
 	    !list_is_empty(&gfx_accel_providers)) {
@@ -615,6 +661,7 @@ _fini(void)
 	if (error == 0) {
 		vn_freevnodeops(gfx_export_vnodeops);
 		cv_destroy(&gfx_sync_cv);
+		list_destroy(&gfx_display_leases);
 		list_destroy(&gfx_display_commits);
 		list_destroy(&gfx_queues);
 		list_destroy(&gfx_jobs);
@@ -1090,12 +1137,18 @@ gfx_provider_unregister_common(gfx_provider_role_t role, const void *desc)
 		if (role == GFX_PROVIDER_ROLE_DISPLAY) {
 			/*
 			 * Display provider withdrawal must quiesce scanout
-			 * before unregistering.  Terminalize commits, release
-			 * active scanout references, clear ownership and tell
-			 * observers the display is gone.
+			 * before unregistering.  Revoke leases, terminalize
+			 * commits, release active scanout references, clear
+			 * ownership and tell observers the display is gone.
 			 */
+			gfx_display_leases_revoke_provider_locked(p);
 			gfx_display_commits_terminalize_provider_locked(p);
 			gfx_display_scanout_release_locked(p, B_TRUE);
+			if (p->gpi_display_owner_lease != NULL) {
+				gfx_display_lease_release_locked(
+				    p->gpi_display_owner_lease);
+				p->gpi_display_owner_lease = NULL;
+			}
 			if (p->gpi_display_owner != NULL) {
 				gfx_open_t *owner = p->gpi_display_owner;
 
@@ -1427,6 +1480,7 @@ gfx_open_release_locked(gfx_open_t *op)
 	list_destroy(&op->go_job_handles);
 	list_destroy(&op->go_queue_handles);
 	list_destroy(&op->go_display_handles);
+	list_destroy(&op->go_display_lease_handles);
 	kmem_free(op, sizeof (*op));
 }
 
@@ -4422,26 +4476,200 @@ gfx_display_handle_remove_locked(gfx_display_handle_t *gdh)
 }
 
 static void
+gfx_display_lease_hold_locked(gfx_display_lease_t *lease)
+{
+	lease->gdl_refcount++;
+}
+
+static void
+gfx_display_lease_release_locked(gfx_display_lease_t *lease)
+{
+	gfx_provider_inst_t *provider;
+	gfx_open_t *creator;
+
+	ASSERT(lease->gdl_refcount > 0);
+	if (--lease->gdl_refcount != 0)
+		return;
+	list_remove(&gfx_display_leases, lease);
+	provider = lease->gdl_provider;
+	creator = lease->gdl_creator;
+	if (gfx_display_lease_count > 0)
+		gfx_display_lease_count--;
+	if (provider != NULL)
+		gfx_provider_release_locked(provider);
+	if (creator != NULL)
+		gfx_open_release_locked(creator);
+	kmem_free(lease, sizeof (*lease));
+}
+
+static gfx_display_lease_handle_t *
+gfx_display_lease_handle_find_locked(gfx_open_t *op, uint32_t handle)
+{
+	gfx_display_lease_handle_t *h;
+
+	for (h = list_head(&op->go_display_lease_handles); h != NULL;
+	    h = list_next(&op->go_display_lease_handles, h)) {
+		if (h->gdlh_handle == handle)
+			return (h);
+	}
+	return (NULL);
+}
+
+static uint32_t
+gfx_display_lease_handle_alloc_locked(gfx_open_t *op)
+{
+	uint32_t handle;
+
+	for (handle = 1; handle != 0 && handle <= GFX_BO_HANDLE_MAX;
+	    handle++) {
+		if (gfx_display_lease_handle_find_locked(op, handle) == NULL)
+			return (handle);
+	}
+	return (0);
+}
+
+static uint32_t
+gfx_display_lease_handle_add_locked(gfx_open_t *op,
+    gfx_display_lease_t *lease, gfx_display_lease_handle_t *h)
+{
+	uint32_t handle = gfx_display_lease_handle_alloc_locked(op);
+
+	if (handle == 0)
+		return (0);
+	h->gdlh_lease = lease;
+	h->gdlh_open = op;
+	h->gdlh_handle = handle;
+	list_insert_tail(&op->go_display_lease_handles, h);
+	lease->gdl_handle_count++;
+	gfx_display_lease_hold_locked(lease);
+	return (handle);
+}
+
+static void
+gfx_display_lease_handle_remove_locked(gfx_display_lease_handle_t *h)
+{
+	gfx_display_lease_t *lease = h->gdlh_lease;
+
+	list_remove(&h->gdlh_open->go_display_lease_handles, h);
+	if (lease->gdl_handle_count > 0)
+		lease->gdl_handle_count--;
+	gfx_display_lease_release_locked(lease);
+	kmem_free(h, sizeof (*h));
+}
+
+static void
+gfx_display_lease_revoke_locked(gfx_display_lease_t *lease)
+{
+	gfx_provider_inst_t *p = lease->gdl_provider;
+
+	if (lease->gdl_state == GFX_DISPLAY_LEASE_STATE_REVOKED)
+		return;
+	gfx_display_lease_hold_locked(lease);
+	lease->gdl_state = GFX_DISPLAY_LEASE_STATE_REVOKED;
+	lease->gdl_generation++;
+	if (p != NULL && p->gpi_display_owner_lease == lease) {
+		/*
+		 * Revoking the lease that granted ownership is an ownership
+		 * loss: stop scanout if possible, terminalize commits and
+		 * notify observers.
+		 */
+		(void) gfx_display_scanout_release_locked(p, B_FALSE);
+		gfx_display_commits_terminalize_provider_locked(p);
+		if (p->gpi_display_owner != NULL) {
+			gfx_open_release_locked(p->gpi_display_owner);
+			p->gpi_display_owner = NULL;
+		}
+		p->gpi_display_owner_lease = NULL;
+		gfx_display_lease_release_locked(lease);
+		p->gpi_display_owner_gen++;
+		gfx_display_event_post_locked(p,
+		    GFX_DISPLAY_EVENT_OWNER_CHANGED,
+		    p->gpi_display_owner_gen, 0, 1);
+		gfx_job_progress_locked();
+		gfx_display_progress_locked();
+	}
+	gfx_display_lease_release_locked(lease);
+}
+
+static void
+gfx_display_leases_revoke_open_locked(gfx_open_t *op)
+{
+	gfx_display_lease_t *lease;
+	boolean_t found;
+
+	do {
+		found = B_FALSE;
+		for (lease = list_head(&gfx_display_leases); lease != NULL;
+		    lease = list_next(&gfx_display_leases, lease)) {
+			if (lease->gdl_creator != op ||
+			    lease->gdl_state !=
+			    GFX_DISPLAY_LEASE_STATE_ACTIVE)
+				continue;
+			gfx_display_lease_revoke_locked(lease);
+			found = B_TRUE;
+			break;
+		}
+	} while (found);
+}
+
+static void
+gfx_display_leases_revoke_provider_locked(gfx_provider_inst_t *provider)
+{
+	gfx_display_lease_t *lease;
+	boolean_t found;
+
+	do {
+		found = B_FALSE;
+		for (lease = list_head(&gfx_display_leases); lease != NULL;
+		    lease = list_next(&gfx_display_leases, lease)) {
+			if (lease->gdl_provider != provider ||
+			    lease->gdl_state !=
+			    GFX_DISPLAY_LEASE_STATE_ACTIVE)
+				continue;
+			gfx_display_lease_revoke_locked(lease);
+			found = B_TRUE;
+			break;
+		}
+	} while (found);
+}
+
+static void
 gfx_open_display_cleanup_locked(gfx_open_t *op)
 {
 	gfx_provider_inst_t *p = op->go_provider;
 	gfx_display_handle_t *gdh;
+	gfx_display_lease_handle_t *h;
 
-	if (p != NULL && p->gpi_role == GFX_PROVIDER_ROLE_DISPLAY &&
-	    p->gpi_display_owner == op) {
+	if (p != NULL && p->gpi_role == GFX_PROVIDER_ROLE_DISPLAY) {
 		/*
-		 * Owner death is an ownership loss: stop scanout if possible,
-		 * terminalize in-flight commits and notify remaining opens.
+		 * Creator death revokes leases first; revocation may itself
+		 * clear ownership if the lessee currently owns the display.
 		 */
-		(void) gfx_display_scanout_release_locked(p, B_FALSE);
-		gfx_display_commits_terminalize_provider_locked(p);
-		p->gpi_display_owner = NULL;
-		p->gpi_display_owner_gen++;
-		gfx_display_event_post_locked(p,
-		    GFX_DISPLAY_EVENT_OWNER_CHANGED, p->gpi_display_owner_gen,
-		    0, 0);
-		gfx_open_release_locked(op);
-		gfx_job_progress_locked();
+		gfx_display_leases_revoke_open_locked(op);
+		if (p->gpi_display_owner == op) {
+			/*
+			 * Owner death is an ownership loss: stop scanout if
+			 * possible, terminalize commits and notify observers.
+			 */
+			(void) gfx_display_scanout_release_locked(p,
+			    B_FALSE);
+			gfx_display_commits_terminalize_provider_locked(p);
+			p->gpi_display_owner = NULL;
+			if (p->gpi_display_owner_lease != NULL) {
+				gfx_display_lease_release_locked(
+				    p->gpi_display_owner_lease);
+				p->gpi_display_owner_lease = NULL;
+			}
+			p->gpi_display_owner_gen++;
+			gfx_display_event_post_locked(p,
+			    GFX_DISPLAY_EVENT_OWNER_CHANGED,
+			    p->gpi_display_owner_gen, 0, 0);
+			gfx_open_release_locked(op);
+			gfx_job_progress_locked();
+		}
+		while ((h = list_head(&op->go_display_lease_handles)) !=
+		    NULL)
+			gfx_display_lease_handle_remove_locked(h);
 	}
 	while ((gdh = list_head(&op->go_display_handles)) != NULL)
 		gfx_display_handle_remove_locked(gdh);
@@ -4803,15 +5031,28 @@ gfx_display_commits_terminalize_provider_locked(gfx_provider_inst_t *provider)
 
 static int
 gfx_display_owner_acquire_locked(gfx_open_t *op, gfx_provider_inst_t *p,
-    uint32_t flags)
+    uint32_t flags, gfx_display_lease_t *lease)
 {
 	boolean_t revoked = B_FALSE;
 	int error;
 
-	if (p->gpi_display_owner == op)
+	if (lease != NULL &&
+	    (lease->gdl_provider != p ||
+	    lease->gdl_state != GFX_DISPLAY_LEASE_STATE_ACTIVE))
+		return (EACCES);
+	if (p->gpi_display_owner == op) {
+		if (lease != NULL && p->gpi_display_owner_lease != lease) {
+			if (p->gpi_display_owner_lease != NULL)
+				gfx_display_lease_release_locked(
+				    p->gpi_display_owner_lease);
+			p->gpi_display_owner_lease = lease;
+			gfx_display_lease_hold_locked(lease);
+		}
 		return (0);
+	}
 	if (p->gpi_display_owner != NULL) {
-		if ((flags & GFX_DISPLAY_OWNER_FLAG_REVOKE) == 0)
+		if ((flags & (GFX_DISPLAY_OWNER_FLAG_REVOKE |
+		    GFX_DISPLAY_OWNER_FLAG_LEASE)) == 0)
 			return (EBUSY);
 		error = gfx_display_scanout_release_locked(p, B_FALSE);
 		if (error != 0)
@@ -4819,11 +5060,20 @@ gfx_display_owner_acquire_locked(gfx_open_t *op, gfx_provider_inst_t *p,
 		gfx_display_commits_terminalize_provider_locked(p);
 		gfx_open_release_locked(p->gpi_display_owner);
 		p->gpi_display_owner = NULL;
+		if (p->gpi_display_owner_lease != NULL) {
+			gfx_display_lease_release_locked(
+			    p->gpi_display_owner_lease);
+			p->gpi_display_owner_lease = NULL;
+		}
 		p->gpi_display_owner_gen++;
 		revoked = B_TRUE;
 	}
 	p->gpi_display_owner = op;
 	gfx_open_hold_locked(op);
+	if (lease != NULL) {
+		p->gpi_display_owner_lease = lease;
+		gfx_display_lease_hold_locked(lease);
+	}
 	p->gpi_display_owner_gen++;
 	gfx_display_event_post_locked(p, GFX_DISPLAY_EVENT_OWNER_CHANGED,
 	    p->gpi_display_owner_gen, 1, revoked ? 1 : 0);
@@ -4841,6 +5091,9 @@ gfx_display_owner_fill_locked(gfx_provider_inst_t *p, gfx_open_t *op,
 	ent->gdo_powered = p->gpi_display_powered;
 	ent->gdo_active_scanouts = p->gpi_scanout_count;
 	ent->gdo_reset_count = p->gpi_display_reset_count;
+	ent->gdo_lease_handle = 0;
+	ent->gdo_lease_object_id = p->gpi_display_owner_lease != NULL ?
+	    p->gpi_display_owner_lease->gdl_id : 0;
 }
 
 static int
@@ -4899,6 +5152,11 @@ gfx_ioc_display_owner_acquire(dev_t dev, intptr_t arg, int mode)
 	gfx_ioc_display_owner_t ent;
 	gfx_open_t *op;
 	gfx_provider_inst_t *p;
+	gfx_display_lease_handle_t *lh = NULL;
+	gfx_display_lease_t *lease = NULL;
+	uint32_t lease_handle;
+	boolean_t use_lease;
+	boolean_t use_revoke;
 	int error;
 
 	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
@@ -4907,7 +5165,16 @@ gfx_ioc_display_owner_acquire(dev_t dev, intptr_t arg, int mode)
 	    ent.gdo_version != GFX_DISPLAY_OWNER_VERSION ||
 	    (ent.gdo_flags & ~GFX_DISPLAY_OWNER_FLAGS_MASK) != 0 ||
 	    ent.gdo_reserved[0] != 0 || ent.gdo_reserved[1] != 0 ||
-	    ent.gdo_reserved[2] != 0)
+	    ent.gdo_reserved[2] != 0 || ent.gdo_reserved[3] != 0)
+		return (EINVAL);
+	use_lease = (ent.gdo_flags & GFX_DISPLAY_OWNER_FLAG_LEASE) != 0;
+	use_revoke = (ent.gdo_flags & GFX_DISPLAY_OWNER_FLAG_REVOKE) != 0;
+	if (use_lease && use_revoke)
+		return (EINVAL);
+	lease_handle = ent.gdo_lease_handle;
+	if (use_lease && lease_handle == 0)
+		return (EINVAL);
+	if (!use_lease && lease_handle != 0)
 		return (EINVAL);
 
 	mutex_enter(&gfx_lock);
@@ -4920,7 +5187,24 @@ gfx_ioc_display_owner_acquire(dev_t dev, intptr_t arg, int mode)
 		return (error);
 	}
 	p = op->go_provider;
-	error = gfx_display_owner_acquire_locked(op, p, ent.gdo_flags);
+	if (use_lease) {
+		lh = gfx_display_lease_handle_find_locked(op, lease_handle);
+		if (lh == NULL) {
+			mutex_exit(&gfx_lock);
+			return (EBADF);
+		}
+		lease = lh->gdlh_lease;
+		if (lease->gdl_provider != p) {
+			mutex_exit(&gfx_lock);
+			return (EINVAL);
+		}
+		if (lease->gdl_state != GFX_DISPLAY_LEASE_STATE_ACTIVE) {
+			mutex_exit(&gfx_lock);
+			return (EACCES);
+		}
+	}
+	error = gfx_display_owner_acquire_locked(op, p, ent.gdo_flags,
+	    lease);
 	if (error == 0)
 		gfx_display_owner_fill_locked(p, op, &ent);
 	mutex_exit(&gfx_lock);
@@ -4943,8 +5227,9 @@ gfx_ioc_display_owner_release(dev_t dev, intptr_t arg, int mode)
 		return (EFAULT);
 	if (ent.gdo_size != sizeof (ent) ||
 	    ent.gdo_version != GFX_DISPLAY_OWNER_VERSION ||
-	    ent.gdo_flags != 0 || ent.gdo_reserved[0] != 0 ||
-	    ent.gdo_reserved[1] != 0 || ent.gdo_reserved[2] != 0)
+	    ent.gdo_flags != 0 || ent.gdo_lease_handle != 0 ||
+	    ent.gdo_reserved[0] != 0 || ent.gdo_reserved[1] != 0 ||
+	    ent.gdo_reserved[2] != 0 || ent.gdo_reserved[3] != 0)
 		return (EINVAL);
 
 	mutex_enter(&gfx_lock);
@@ -4968,6 +5253,11 @@ gfx_ioc_display_owner_release(dev_t dev, intptr_t arg, int mode)
 	}
 	gfx_display_commits_terminalize_provider_locked(p);
 	p->gpi_display_owner = NULL;
+	if (p->gpi_display_owner_lease != NULL) {
+		gfx_display_lease_release_locked(
+		    p->gpi_display_owner_lease);
+		p->gpi_display_owner_lease = NULL;
+	}
 	p->gpi_display_owner_gen++;
 	gfx_display_event_post_locked(p,
 	    GFX_DISPLAY_EVENT_OWNER_CHANGED, p->gpi_display_owner_gen, 0, 0);
@@ -4991,8 +5281,9 @@ gfx_ioc_display_owner_query(dev_t dev, intptr_t arg, int mode)
 		return (EFAULT);
 	if (ent.gdo_size != sizeof (ent) ||
 	    ent.gdo_version != GFX_DISPLAY_OWNER_VERSION ||
-	    ent.gdo_flags != 0 || ent.gdo_reserved[0] != 0 ||
-	    ent.gdo_reserved[1] != 0 || ent.gdo_reserved[2] != 0)
+	    ent.gdo_flags != 0 || ent.gdo_lease_handle != 0 ||
+	    ent.gdo_reserved[0] != 0 || ent.gdo_reserved[1] != 0 ||
+	    ent.gdo_reserved[2] != 0 || ent.gdo_reserved[3] != 0)
 		return (EINVAL);
 
 	mutex_enter(&gfx_lock);
@@ -5006,6 +5297,221 @@ gfx_ioc_display_owner_query(dev_t dev, intptr_t arg, int mode)
 	mutex_exit(&gfx_lock);
 	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
 		return (EFAULT);
+	return (0);
+}
+
+static int
+gfx_ioc_display_lease_create(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_display_lease_t ent;
+	gfx_open_t *op;
+	gfx_provider_inst_t *p;
+	gfx_display_lease_t *lease;
+	gfx_display_lease_handle_t *h;
+	uint32_t handle;
+	uint32_t count;
+	gfx_display_lease_handle_t *it;
+	int error = 0;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gdl_size != sizeof (ent) ||
+	    ent.gdl_version != GFX_DISPLAY_LEASE_VERSION ||
+	    (ent.gdl_flags & ~GFX_DISPLAY_LEASE_FLAGS_MASK) != 0 ||
+	    ent.gdl_reserved0 != 0 || ent.gdl_reserved1 != 0 ||
+	    ent.gdl_reserved2 != 0)
+		return (EINVAL);
+
+	lease = kmem_zalloc(sizeof (*lease), KM_SLEEP);
+	h = kmem_zalloc(sizeof (*h), KM_SLEEP);
+	if (lease == NULL || h == NULL) {
+		if (lease != NULL)
+			kmem_free(lease, sizeof (*lease));
+		if (h != NULL)
+			kmem_free(h, sizeof (*h));
+		return (ENOMEM);
+	}
+	list_link_init(&lease->gdl_link);
+	list_link_init(&h->gdlh_link);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_display_role_locked(op);
+	if (error == 0 && op->go_provider->gpi_withdrawn)
+		error = ENXIO;
+	if (error != 0)
+		goto fail;
+	p = op->go_provider;
+	if (p->gpi_display_owner != op) {
+		error = EACCES;
+		goto fail;
+	}
+	count = 0;
+	for (it = list_head(&op->go_display_lease_handles); it != NULL;
+	    it = list_next(&op->go_display_lease_handles, it))
+		count++;
+	if (count >= GFX_DISPLAY_LEASE_MAX_PER_CLIENT ||
+	    gfx_display_lease_count >= GFX_DISPLAY_LEASE_MAX_GLOBAL) {
+		error = ENOSPC;
+		goto fail;
+	}
+	if (gfx_display_lease_handle_alloc_locked(op) == 0) {
+		error = EMFILE;
+		goto fail;
+	}
+	lease->gdl_id = gfx_next_display_lease_id++;
+	if (gfx_next_display_lease_id == 0)
+		gfx_next_display_lease_id = 1;
+	lease->gdl_state = GFX_DISPLAY_LEASE_STATE_ACTIVE;
+	lease->gdl_flags = ent.gdl_flags;
+	lease->gdl_generation = 1;
+	lease->gdl_provider = p;
+	lease->gdl_creator = op;
+	gfx_provider_hold_locked(p);
+	gfx_open_hold_locked(op);
+	list_insert_tail(&gfx_display_leases, lease);
+	gfx_display_lease_count++;
+	handle = gfx_display_lease_handle_add_locked(op, lease, h);
+	ASSERT(handle != 0);
+	h = NULL;
+	ent.gdl_handle = handle;
+	ent.gdl_object_id = lease->gdl_id;
+	ent.gdl_state = lease->gdl_state;
+	ent.gdl_generation = lease->gdl_generation;
+	gfx_open_hold_locked(op);
+	mutex_exit(&gfx_lock);
+	error = ddi_copyout(&ent, (void *)arg, sizeof (ent), mode);
+	mutex_enter(&gfx_lock);
+	gfx_open_release_locked(op);
+	mutex_exit(&gfx_lock);
+	return (error == 0 ? 0 : EFAULT);
+
+fail:
+	mutex_exit(&gfx_lock);
+	kmem_free(lease, sizeof (*lease));
+	if (h != NULL)
+		kmem_free(h, sizeof (*h));
+	return (error);
+}
+
+static int
+gfx_ioc_display_lease_query(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_display_lease_t ent;
+	gfx_open_t *op;
+	gfx_display_lease_handle_t *h;
+	gfx_display_lease_t *lease;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gdl_size != sizeof (ent) ||
+	    ent.gdl_version != GFX_DISPLAY_LEASE_VERSION ||
+	    ent.gdl_flags != 0 || ent.gdl_reserved0 != 0 ||
+	    ent.gdl_reserved1 != 0 || ent.gdl_reserved2 != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_display_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		return (error);
+	}
+	h = gfx_display_lease_handle_find_locked(op, ent.gdl_handle);
+	if (h == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	lease = h->gdlh_lease;
+	ent.gdl_object_id = lease->gdl_id;
+	ent.gdl_state = lease->gdl_state;
+	ent.gdl_generation = lease->gdl_generation;
+	ent.gdl_flags = lease->gdl_flags;
+	mutex_exit(&gfx_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+static int
+gfx_ioc_display_lease_revoke(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_display_lease_t ent;
+	gfx_open_t *op;
+	gfx_display_lease_handle_t *h;
+	gfx_display_lease_t *lease;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gdl_size != sizeof (ent) ||
+	    ent.gdl_version != GFX_DISPLAY_LEASE_VERSION ||
+	    ent.gdl_flags != 0 || ent.gdl_reserved0 != 0 ||
+	    ent.gdl_reserved1 != 0 || ent.gdl_reserved2 != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_display_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		return (error);
+	}
+	h = gfx_display_lease_handle_find_locked(op, ent.gdl_handle);
+	if (h == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	lease = h->gdlh_lease;
+	if (lease->gdl_creator != op &&
+	    lease->gdl_provider->gpi_display_owner != op) {
+		mutex_exit(&gfx_lock);
+		return (EACCES);
+	}
+	gfx_display_lease_revoke_locked(lease);
+	ent.gdl_object_id = lease->gdl_id;
+	ent.gdl_state = lease->gdl_state;
+	ent.gdl_generation = lease->gdl_generation;
+	ent.gdl_flags = lease->gdl_flags;
+	mutex_exit(&gfx_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+static int
+gfx_ioc_display_lease_destroy(dev_t dev, intptr_t arg, int mode)
+{
+	gfx_ioc_display_lease_t ent;
+	gfx_open_t *op;
+	gfx_display_lease_handle_t *h;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gdl_size != sizeof (ent) ||
+	    ent.gdl_version != GFX_DISPLAY_LEASE_VERSION ||
+	    ent.gdl_flags != 0 || ent.gdl_reserved0 != 0 ||
+	    ent.gdl_reserved1 != 0 || ent.gdl_reserved2 != 0)
+		return (EINVAL);
+
+	mutex_enter(&gfx_lock);
+	op = gfx_open_find_locked(getminor(dev));
+	error = gfx_open_display_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gfx_lock);
+		return (error);
+	}
+	h = gfx_display_lease_handle_find_locked(op, ent.gdl_handle);
+	if (h == NULL) {
+		mutex_exit(&gfx_lock);
+		return (EBADF);
+	}
+	gfx_display_lease_handle_remove_locked(h);
+	mutex_exit(&gfx_lock);
 	return (0);
 }
 
@@ -6064,6 +6570,11 @@ gfx_export_release_locked(gfx_export_obj_t *obj)
 			obj->geo_sync->gsy_export_count--;
 		gfx_sync_release_locked(obj->geo_sync);
 	}
+	if (obj->geo_lease != NULL) {
+		if (obj->geo_lease->gdl_export_count > 0)
+			obj->geo_lease->gdl_export_count--;
+		gfx_display_lease_release_locked(obj->geo_lease);
+	}
 	kmem_free(obj, sizeof (*obj));
 }
 
@@ -6139,7 +6650,8 @@ gfx_export_vop_poll(vnode_t *vp, short events, int anyyet, short *reventsp,
 
 static int
 gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
-    uint32_t rights, gfx_bo_t *bo, gfx_sync_t *sync, gfx_ioc_export_t *out)
+    uint32_t rights, gfx_bo_t *bo, gfx_sync_t *sync,
+    gfx_display_lease_t *lease, gfx_ioc_export_t *out)
 {
 	gfx_export_obj_t *obj;
 	vnode_t *vp;
@@ -6156,6 +6668,7 @@ gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
 	obj->geo_provider = provider;
 	obj->geo_bo = bo;
 	obj->geo_sync = sync;
+	obj->geo_lease = lease;
 	obj->geo_refcount = 1;
 	obj->geo_withdrawn = B_FALSE;
 
@@ -6190,6 +6703,11 @@ gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
 		sync->gsy_export_count++;
 		gfx_sync_hold_locked(sync);
 	}
+	if (lease != NULL) {
+		obj->geo_id = lease->gdl_id;
+		lease->gdl_export_count++;
+		gfx_display_lease_hold_locked(lease);
+	}
 	list_insert_tail(&gfx_export_objects, obj);
 	provider->gpi_export_count++;
 	gfx_provider_hold_locked(provider);
@@ -6211,6 +6729,11 @@ gfx_export_create_fd(gfx_provider_inst_t *provider, uint32_t type,
 			if (sync->gsy_export_count > 0)
 				sync->gsy_export_count--;
 			gfx_sync_release_locked(sync);
+		}
+		if (lease != NULL) {
+			if (lease->gdl_export_count > 0)
+				lease->gdl_export_count--;
+			gfx_display_lease_release_locked(lease);
 		}
 		mutex_exit(&gfx_lock);
 		vn_free(vp);
@@ -6238,6 +6761,7 @@ gfx_export_import_info(gfx_open_t *op, int fd, uint32_t req_type,
 	gfx_export_obj_t *obj;
 	gfx_bo_handle_t *gbh = NULL;
 	gfx_sync_handle_t *gsh = NULL;
+	gfx_display_lease_handle_t *glh = NULL;
 	file_t *fp;
 	uint32_t rights;
 	int error = 0;
@@ -6270,12 +6794,27 @@ gfx_export_import_info(gfx_open_t *op, int fd, uint32_t req_type,
 			return (ENOMEM);
 		}
 		list_link_init(&gsh->gsh_link);
+	} else if (obj->geo_type == GFX_EXPORT_TYPE_LEASE &&
+	    obj->geo_lease != NULL) {
+		glh = kmem_zalloc(sizeof (*glh), KM_SLEEP);
+		if (glh == NULL) {
+			releasef(fd);
+			return (ENOMEM);
+		}
+		list_link_init(&glh->gdlh_link);
 	}
 
 	mutex_enter(&gfx_lock);
 	if (op == NULL || op->go_closed || op->go_provider == NULL ||
 	    op->go_provider->gpi_withdrawn)
 		error = ENXIO;
+	else if (obj->geo_type == GFX_EXPORT_TYPE_LEASE &&
+	    (op->go_provider->gpi_role != GFX_PROVIDER_ROLE_DISPLAY ||
+	    obj->geo_lease == NULL))
+		error = obj->geo_lease == NULL ? ENXIO : ENOTTY;
+	else if (obj->geo_type == GFX_EXPORT_TYPE_LEASE &&
+	    obj->geo_lease->gdl_provider != op->go_provider)
+		error = EINVAL;
 	else if (req_type != 0 && req_type != obj->geo_type)
 		error = EBADF;
 	else if (req_rights != 0 &&
@@ -6301,6 +6840,11 @@ gfx_export_import_info(gfx_open_t *op, int fd, uint32_t req_type,
 			    obj->geo_sync, rights, gsh);
 			if (out->gii_handle == 0)
 				error = EMFILE;
+		} else if (glh != NULL) {
+			out->gii_handle = gfx_display_lease_handle_add_locked(
+			    op, obj->geo_lease, glh);
+			if (out->gii_handle == 0)
+				error = EMFILE;
 		}
 	}
 	mutex_exit(&gfx_lock);
@@ -6310,6 +6854,8 @@ gfx_export_import_info(gfx_open_t *op, int fd, uint32_t req_type,
 			kmem_free(gbh, sizeof (*gbh));
 		if (gsh != NULL)
 			kmem_free(gsh, sizeof (*gsh));
+		if (glh != NULL)
+			kmem_free(glh, sizeof (*glh));
 	}
 	releasef(fd);
 	return (error);
@@ -6391,6 +6937,7 @@ gfx_core_detach(void)
 	    !list_is_empty(&gfx_jobs) ||
 	    !list_is_empty(&gfx_queues) ||
 	    !list_is_empty(&gfx_display_commits) ||
+	    !list_is_empty(&gfx_display_leases) ||
 	    !list_is_empty(&gfx_memory_domains) ||
 	    !list_is_empty(&gfx_display_providers) ||
 	    !list_is_empty(&gfx_accel_providers)) {
@@ -6452,6 +6999,9 @@ gfx_core_open(dev_t *devp, int flag, int otyp, cred_t *credp)
 	    offsetof(gfx_queue_handle_t, gqh_link));
 	list_create(&op->go_display_handles, sizeof (gfx_display_handle_t),
 	    offsetof(gfx_display_handle_t, gdh_link));
+	list_create(&op->go_display_lease_handles,
+	    sizeof (gfx_display_lease_handle_t),
+	    offsetof(gfx_display_lease_handle_t, gdlh_link));
 	op->go_refcount = 1;
 	op->go_closed = B_FALSE;
 
@@ -6488,6 +7038,7 @@ fail:
 	list_destroy(&op->go_job_handles);
 	list_destroy(&op->go_queue_handles);
 	list_destroy(&op->go_display_handles);
+	list_destroy(&op->go_display_lease_handles);
 	kmem_free(op, sizeof (*op));
 	return (error);
 }
@@ -6533,6 +7084,8 @@ gfx_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 	gfx_sync_handle_t *gsh;
 	gfx_bo_t *bo = NULL;
 	gfx_sync_t *sync = NULL;
+	gfx_display_lease_t *lease = NULL;
+	gfx_display_lease_handle_t *lh;
 	int error;
 
 	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
@@ -6578,6 +7131,22 @@ gfx_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 			gfx_sync_hold_locked(sync);
 			error = 0;
 		}
+	} else if (ent.gie_type == GFX_EXPORT_TYPE_LEASE &&
+	    ent.gie_handle != 0) {
+		provider = op->go_provider;
+		if (provider->gpi_role != GFX_PROVIDER_ROLE_DISPLAY) {
+			error = ENOTTY;
+		} else {
+			lh = gfx_display_lease_handle_find_locked(op,
+			    ent.gie_handle);
+			if (lh == NULL) {
+				error = EBADF;
+			} else {
+				lease = lh->gdlh_lease;
+				gfx_display_lease_hold_locked(lease);
+				error = 0;
+			}
+		}
 	} else if (ent.gie_handle != 0) {
 		error = EINVAL;
 	} else {
@@ -6589,7 +7158,7 @@ gfx_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 		return (error);
 
 	error = gfx_export_create_fd(provider, ent.gie_type, ent.gie_rights,
-	    bo, sync, &ent);
+	    bo, sync, lease, &ent);
 	if (bo != NULL) {
 		mutex_enter(&gfx_lock);
 		gfx_bo_release_locked(bo);
@@ -6598,6 +7167,11 @@ gfx_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 	if (sync != NULL) {
 		mutex_enter(&gfx_lock);
 		gfx_sync_release_locked(sync);
+		mutex_exit(&gfx_lock);
+	}
+	if (lease != NULL) {
+		mutex_enter(&gfx_lock);
+		gfx_display_lease_release_locked(lease);
 		mutex_exit(&gfx_lock);
 	}
 	if (error != 0)
@@ -6736,6 +7310,14 @@ gfx_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gfx_ioc_display_disable(dev, arg, mode));
 	if (cmd == GFX_IOC_DISPLAY_EVENT_READ)
 		return (gfx_ioc_display_event_read(dev, arg, mode));
+	if (cmd == GFX_IOC_DISPLAY_LEASE_CREATE)
+		return (gfx_ioc_display_lease_create(dev, arg, mode));
+	if (cmd == GFX_IOC_DISPLAY_LEASE_QUERY)
+		return (gfx_ioc_display_lease_query(dev, arg, mode));
+	if (cmd == GFX_IOC_DISPLAY_LEASE_REVOKE)
+		return (gfx_ioc_display_lease_revoke(dev, arg, mode));
+	if (cmd == GFX_IOC_DISPLAY_LEASE_DESTROY)
+		return (gfx_ioc_display_lease_destroy(dev, arg, mode));
 	if (cmd != GFX_IOC_QUERY && cmd != GFX_IOC_DISPLAY_QUERY &&
 	    cmd != GFX_IOC_ACCEL_QUERY)
 		return (ENOTTY);

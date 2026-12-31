@@ -12,7 +12,9 @@ Gate E display ownership, topology, atomic commits, scanout release, bounded
 display events and the split-provider contract proof are implemented and
 runtime-tested on illumos (`gate_e_display`, `gate_e_split`). Gate E's
 synthetic split-provider gate is complete; physical hardware profiles remain
-blocked in `docs/gfx/targets.md`.
+blocked in `docs/gfx/targets.md`. Gate H work has started with display leases
+implemented and statically validated; runtime validation of `gate_h_leases` is
+pending.
 
 The full roadmap remains in `illumos-gfx-implementation-handoff.md`. Lifetime
 rationale is in `docs/gfx/lifecycle-locking.md`.
@@ -245,6 +247,35 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `gfx_lock`; revoked owners receive `ERROR` commits and `EACCES` on new
   mutations.
 
+## Display leases (Gate H)
+
+- A display lease is a core-owned, exportable object bound to one display
+  provider. Only the current display owner may create a lease (`EACCES`
+  otherwise); render nodes reject lease creation with `ENOTTY`. Leases are
+  bounded per client and globally (`ENOSPC`) and carry a monotonic generation
+  incremented on revocation.
+- Lease handles use the per-open handle namespace; the lease is exportable as
+  `GFX_EXPORT_TYPE_LEASE` with the lease rights mask and importable only on an
+  open of the same display provider. Importing on a render node fails `ENOTTY`
+  and importing on a different display provider fails `EINVAL`. Leases never
+  grant accelerator access.
+- A display open holding an active lease handle may acquire display ownership
+  with `GFX_DISPLAY_OWNER_FLAG_LEASE` and the lease handle. Lease acquisition
+  performs an explicit handoff of the current owner (releasing scanout and
+  terminalizing its pending/active commits). Supplying both `REVOKE` and
+  `LEASE`, or a missing/unknown lease handle, fails `EINVAL`/`EBADF`.
+- The lease creator or the current display owner may revoke a lease
+  (`EACCES` otherwise). Revoking a lease currently backing display ownership
+  clears ownership, releases scanout, terminalizes pending/active commits with
+  `ERROR`, signals release fences and posts `OWNER_CHANGED`. Revoked lease
+  handles continue to query `REVOKED` and cannot acquire ownership (`EACCES`).
+- Closing the creator open automatically revokes its active leases; if the
+  lessee currently owns the display, ownership is released and scanout/commits
+  are terminalized. Closing the lessee open releases ownership but leaves an
+  active lease object until revoked or all handles/exports drop. Display
+  provider withdrawal revokes all leases bound to that provider and clears
+  ownership/scanout.
+
 ## Exported objects and BOs
 
 - Exportable prototype types are BOs plus descriptor-only fence/lease
@@ -304,3 +335,8 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - Display commit while powered off: `EIO`
 - Display layout/format unsupported or incompatible memory domain: `ENOTSUP`
 - Display geometry/stride/buffer bound exceeded: `ENOSPC`
+- Display lease creation without ownership or use of a revoked lease: `EACCES`
+- Display lease admission limit: `ENOSPC`
+- Invalid display lease acquire flag combination: `EINVAL`
+- Unknown display lease handle: `EBADF`
+- Cross-provider display lease import: `EINVAL`

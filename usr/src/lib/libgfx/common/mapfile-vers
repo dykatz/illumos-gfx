@@ -50,6 +50,13 @@ SYMBOL_VERSION GFX_1.0 {
         gfx_display_reset;
         gfx_display_disable;
         gfx_display_event_read;
+        gfx_display_owner_acquire_lease;
+        gfx_display_lease_create;
+        gfx_display_lease_query;
+        gfx_display_lease_revoke;
+        gfx_display_lease_destroy;
+        gfx_display_lease_export;
+        gfx_display_lease_import;
     local:
         *;
 };

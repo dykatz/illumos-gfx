@@ -359,6 +359,14 @@ Pass device discovery, repeated presentation, consumer restart, allocation press
 
 ### Gate H — Hardening and operational acceptance
 
+Partial prototype status: display lease objects (creation, export/import,
+lease-mediated ownership handoff, revocation, creator death, lessee close,
+provider-withdrawal revocation and admission limits) are implemented and
+statically validated; runtime validation of `gate_h_leases` is pending.
+Role-aware zone delegation/accounting, suspend/resume, FMA/wedged reporting,
+console recovery, mdb diagnostics, observability and performance baselines
+remain future Gate H work.
+
 Complete lease implementation/tests, role-aware zone delegation/accounting, independent display/accelerator suspend/resume, reset and withdrawal, wedged-device reporting/FMA, console recovery, mdb diagnostics and required performance baselines. Run fault, concurrency and regression suites on debug kernels and normal builds.
 
 Pass hostile-client isolation across display and accelerator roles, cross-zone quota and accounting tests including provider withdrawal, teardown under load, repeated reset where hardware supports it, display survival while the accelerator is wedged or reset and vice versa, and bounded event/job storage. Record exact residual limitations and unsupported operations. Optional hardware features do not pass by silently skipping tests.
@@ -438,9 +446,10 @@ Implemented and runtime-tested on illumos:
   `gate_d_race`).
 - `libgfx`, `gfxinfo`, build integration and runtime test harness.
 
-Next implementation work: Gate F target evidence is blocked on hardware target
-selection in `docs/gfx/targets.md`; Gate G userspace integration is the next
-unblocked implementation direction (software display-only path first). Physical/virtual hardware work remains behind Gate F and
+Next implementation work: runtime-validate Gate H display leases, then
+continue Gate H hardening (suspend/resume, FMA/diagnostics, observability and
+zone accounting) while Gate F hardware evidence remains blocked on target
+selection. Physical/virtual hardware work remains behind Gate F and
 `docs/gfx/targets.md`.
 
 Before merging any feature, include its contract, negative tests, ownership

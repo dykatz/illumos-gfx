@@ -77,6 +77,8 @@ extern int gfx_queue_destroy(int, uint32_t);
 extern int gfx_display_topology(int, gfx_ioc_display_topology_t *);
 extern int gfx_display_owner_acquire(int, uint32_t,
     gfx_ioc_display_owner_t *);
+extern int gfx_display_owner_acquire_lease(int, uint32_t, uint32_t,
+    gfx_ioc_display_owner_t *);
 extern int gfx_display_owner_release(int, gfx_ioc_display_owner_t *);
 extern int gfx_display_owner_query(int, gfx_ioc_display_owner_t *);
 extern int gfx_display_commit(int, gfx_ioc_display_commit_t *);
@@ -87,5 +89,16 @@ extern int gfx_display_set_power(int, uint32_t);
 extern int gfx_display_reset(int, uint32_t);
 extern int gfx_display_disable(int);
 extern int gfx_display_event_read(int, gfx_ioc_display_event_read_t *);
+extern int gfx_display_lease_create(int, uint32_t,
+    gfx_ioc_display_lease_t *);
+extern int gfx_display_lease_query(int, uint32_t,
+    gfx_ioc_display_lease_t *);
+extern int gfx_display_lease_revoke(int, uint32_t,
+    gfx_ioc_display_lease_t *);
+extern int gfx_display_lease_destroy(int, uint32_t);
+extern int gfx_display_lease_export(int, uint32_t, uint32_t, uint32_t *,
+    int *);
+extern int gfx_display_lease_import(int, uint32_t, int, uint32_t *,
+    uint32_t *, uint32_t *);
 
 #endif /* _LIBGFX_H */

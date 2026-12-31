@@ -213,6 +213,20 @@ teardown or complete. Module reload attaches a fresh role instance and new
 opens see only the new provider; quarantined handles remain bound to the old
 role record until their final references drop.
 
+## Display leases (Gate H)
+
+Lease objects live in their own core list under `gfx_lock`. Each lease holds
+an explicit provider reference and creator-open reference; each per-open lease
+handle and exported FD holds a lease reference. When the last handle, export
+and provider owner-lease reference drop, the lease is freed and releases the
+creator open reference. Revocation marks the lease terminal (`REVOKED`) under
+the same lock and, if the lease backs current ownership, runs the ownership
+loss path (scanout release, commit terminalization, owner clear, release-fence
+signaling and event posting). Open teardown revokes leases created by that
+open before clearing its own ownership and handles; provider withdrawal revokes
+all leases bound to that display provider before dropping ownership. Lease
+FD export/import uses the same vnode/file lifetime rules as BOs and fences.
+
 ## Memory domains
 
 Domains are registry entries with owner, name, capability set, import mask,

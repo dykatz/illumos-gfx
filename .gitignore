@@ -42,5 +42,6 @@ pics/
 /usr/src/test/os-tests/tests/gfx/gate_d_race
 /usr/src/test/os-tests/tests/gfx/gate_e_display
 /usr/src/test/os-tests/tests/gfx/gate_e_split
+/usr/src/test/os-tests/tests/gfx/gate_h_leases
 /usr/src/test/os-tests/tests/gfx/*.d
 /usr/src/test/os-tests/tests/gfx/.deps.mk

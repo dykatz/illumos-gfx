@@ -98,10 +98,12 @@ typedef struct gfx_ioc_display_topology {
  * open closes.  REVOKE performs an explicit handoff/revocation of the current
  * owner; ownership generation increases on every ownership change.
  */
-#define	GFX_DISPLAY_OWNER_VERSION	1
+#define	GFX_DISPLAY_OWNER_VERSION	2
 #define	GFX_DISPLAY_OWNER_FLAG_NONE	0U
 #define	GFX_DISPLAY_OWNER_FLAG_REVOKE	0x00000001U
-#define	GFX_DISPLAY_OWNER_FLAGS_MASK	GFX_DISPLAY_OWNER_FLAG_REVOKE
+#define	GFX_DISPLAY_OWNER_FLAG_LEASE	0x00000002U
+#define	GFX_DISPLAY_OWNER_FLAGS_MASK	\
+	(GFX_DISPLAY_OWNER_FLAG_REVOKE | GFX_DISPLAY_OWNER_FLAG_LEASE)
 
 typedef struct gfx_ioc_display_owner {
 	uint32_t gdo_size;
@@ -113,7 +115,9 @@ typedef struct gfx_ioc_display_owner {
 	uint32_t gdo_powered;
 	uint32_t gdo_active_scanouts;
 	uint32_t gdo_reset_count;
-	uint32_t gdo_reserved[3];
+	uint32_t gdo_lease_handle;
+	uint32_t gdo_lease_object_id;
+	uint32_t gdo_reserved[4];
 } gfx_ioc_display_owner_t;
 
 /*
@@ -235,6 +239,35 @@ typedef struct gfx_ioc_display_disable {
 } gfx_ioc_display_disable_t;
 
 /*
+ * Display leases delegate the right to acquire display ownership to another
+ * display open (possibly in another process) through an exported lease FD.
+ * A lease is bound to one display provider, never grants accelerator access,
+ * and can be revoked by its creator or the current display owner.  Revocation
+ * terminalizes pending/active commits and releases scanout if the lease holder
+ * currently owns the display.
+ */
+#define	GFX_DISPLAY_LEASE_VERSION	1
+#define	GFX_DISPLAY_LEASE_MAX_PER_CLIENT	16U
+#define	GFX_DISPLAY_LEASE_MAX_GLOBAL	64U
+#define	GFX_DISPLAY_LEASE_FLAG_NONE	0U
+#define	GFX_DISPLAY_LEASE_FLAGS_MASK	0U
+#define	GFX_DISPLAY_LEASE_STATE_ACTIVE	1U
+#define	GFX_DISPLAY_LEASE_STATE_REVOKED	2U
+
+typedef struct gfx_ioc_display_lease {
+	uint32_t gdl_size;
+	uint32_t gdl_version;
+	uint32_t gdl_flags;
+	uint32_t gdl_handle;
+	uint32_t gdl_object_id;
+	uint32_t gdl_state;
+	uint32_t gdl_reserved0;
+	uint32_t gdl_reserved1;
+	uint64_t gdl_generation;
+	uint64_t gdl_reserved2;
+} gfx_ioc_display_lease_t;
+
+/*
  * Event framing: every record carries size, version, type, per-open sequence
  * number and a CLOCK_MONOTONIC-equivalent nanosecond timestamp (gethrtime).
  * Queues are bounded; when full, new events are dropped, the dropped counter
@@ -298,5 +331,13 @@ typedef struct gfx_ioc_display_event_read {
 #define	GFX_IOC_DISPLAY_DISABLE	_IOW('G', 0x59, gfx_ioc_display_disable_t)
 #define	GFX_IOC_DISPLAY_EVENT_READ	_IOWR('G', 0x5a, \
 	    gfx_ioc_display_event_read_t)
+#define	GFX_IOC_DISPLAY_LEASE_CREATE	_IOWR('G', 0x5b, \
+	    gfx_ioc_display_lease_t)
+#define	GFX_IOC_DISPLAY_LEASE_QUERY	_IOWR('G', 0x5c, \
+	    gfx_ioc_display_lease_t)
+#define	GFX_IOC_DISPLAY_LEASE_REVOKE	_IOWR('G', 0x5d, \
+	    gfx_ioc_display_lease_t)
+#define	GFX_IOC_DISPLAY_LEASE_DESTROY	_IOW('G', 0x5e, \
+	    gfx_ioc_display_lease_t)
 
 #endif /* _SYS_GFX_GFX_DISPLAY_H */
