@@ -546,8 +546,12 @@ suite, `gate-f-igfx-display` and `gate-f-igfx-scanout` passing and test-only
 providers removed on exit. The recovery path now saves/restores all display
 registers changed by commit and verifies GGTT PTE/register readback;
 `gate_f_igfx_recovery` covers disable/reset/power-off and the harness covers
-live detach/unload withdrawal. Visual console/panel observation remains a
-separate manual check. Runtime hardware experiments await explicit approval. NVIDIA, VirtualBox and ARM targets remain blocked on
+live detach/unload withdrawal. An approved `./run-tests.sh --igfx` run passed
+(`rc=0`) with both recovery modes, seven `display restore ok` logs (2025 PTEs
+and `dspcntr=0x0`/`surf=0x0` matching) and no mismatch/failure. Visual
+console/panel observation remains a separate manual check and was not
+performed on the SSH-only host. Runtime hardware experiments await explicit
+approval. NVIDIA, VirtualBox and ARM targets remain blocked on
 hardware/configuration selection; Gate G remains blocked on pinned external
 userspace integration repositories.
 

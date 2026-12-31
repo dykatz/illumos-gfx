@@ -760,6 +760,25 @@ console is visible and responsive after the recovery run; an SSH-only run
 must record that observation as not performed rather than infer it from
 register readback.
 
+An approved `./run-tests.sh --igfx` run passed (`rc=0`) with the synthetic
+suite, `gate-f-igfx-display: ok connectors=4`,
+`gate-f-igfx-scanout: ok mode=1920x1080`,
+`gate-f-igfx-recovery: ok disable reset power` and
+`gate-f-igfx-recovery: ok withdrawal`. Scanout commits 83 through 90 used
+mode 1920x1080, stride `0x1e00`, `dspcntr=0x84000000`, `surflive=0x20`,
+`ddi_buf=0x80000000` and `trans=0x90030000`. The kernel logged seven
+successful restores (`count=1` through `count=7`) with restored
+`dspcntr=0x0`, `surf=0x0` and all 2025 firmware PTEs read back matching, with
+no restore mismatch or failure. The live-withdrawal mode detached and unloaded
+`igfx` while scanout was active, observed the core release fence and logged
+restore `count=7`; cleanup left no `vgfx*` or `igfx` host artifacts. An initial
+run passed all tests but the harness's dmesg line-slicing check missed the new
+restore message because the kernel log ring wrapped; the harness now compares
+restore-ok and restore-failure occurrence counts and the rerun passed. Visual
+console/panel observation was not performed on the SSH-only host and remains a
+manual check; the automated result is register/PTE restoration and lifecycle
+evidence, not visual console acceptance.
+
 ## Blockers and risks
 
 - **Hardware runtime approval:** loading any kernel module and running hardware

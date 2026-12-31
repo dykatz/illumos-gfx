@@ -10,7 +10,7 @@ hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
-| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion, dynamic GGTT allocation, provider-specific default memory-domain selection, restricted persistent per-VM PPGTT execution, provider reset/wedged-role handling and read-only VBT/OpRegion child enumeration verified; restricted display-provider registration/topology hardware-validated; full GPUVM isolation/display modesetting pending |
+| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host described below | TARGET SELECTED; probe attach/BAR mapping, forcewake/status, restricted blitter self-test, restricted accelerator-provider registration, restricted core-BO job execution with MSI completion, dynamic GGTT allocation, provider-specific default memory-domain selection, restricted persistent per-VM PPGTT execution, provider reset/wedged-role handling and read-only VBT/OpRegion child enumeration verified; restricted display-provider registration/topology and restricted scanout/recovery programming hardware-validated; visual console observation, full GPUVM isolation and real modesetting pending |
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
 | `maligfx` + `rkgfx` | Board, SoC, Mali, and output path not selected | BLOCKED (no hardware) |
@@ -100,11 +100,15 @@ After the `gdi` rename and test-only `vgfx*` changes, an approved
 host artifacts left behind. The recovery path now saves/restores the display
 registers changed by scanout and verifies GGTT PTE/register readback;
 `gate_f_igfx_recovery` covers disable/reset/power-off and the harness covers
-live detach/unload withdrawal. Visual console/panel observation is a manual
-check and is not proven by SSH-only testing. The console is on the legacy VGA
-text path via `vgatext`; console recovery must be recorded before claiming
-display/console acceptance. The accelerator role is independent of display
-output selection.
+live detach/unload withdrawal. An approved `./run-tests.sh --igfx` run passed
+(`rc=0`) with `gate-f-igfx-recovery: ok disable reset power` and
+`gate-f-igfx-recovery: ok withdrawal`; seven restores logged
+`display restore ok` with `dspcntr=0x0`, `surf=0x0` and all 2025 firmware PTEs
+matching, with no mismatch/failure. Visual console/panel observation was not
+performed (SSH-only host) and is a manual check, not proven by SSH testing.
+The console is on the legacy VGA text path via `vgatext`; manual console
+recovery confirmation must be recorded before claiming display/console
+acceptance. The accelerator role is independent of display output selection.
 
 ### Documentation sources and provenance
 

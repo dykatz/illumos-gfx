@@ -401,8 +401,12 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   registers changed by commit and verifies GGTT PTE/register readback;
   `gate_f_igfx_recovery` covers disable/reset/power-off and the harness covers
   live detach/unload withdrawal. Failed restoration retains scanout and
-  returns `EIO`; visual console/panel observation remains a separate manual
-  check.
+  returns `EIO`. An approved `./run-tests.sh --igfx` run passed (`rc=0`) with
+  both recovery modes, seven `display restore ok` logs (2025 PTEs and
+  `dspcntr=0x0`/`surf=0x0` matching) and no mismatch/failure; the harness
+  checks restore-ok/failure counts rather than dmesg line slicing because the
+  kernel log ring can wrap. Visual console/panel observation remains a
+  separate manual check and was not performed on the SSH-only host.
 - An `igfx` probe/bring-up skeleton is built (`usr/src/uts/common/io/igfx`):
   it validates `8086:5912`, maps BAR0/BAR2/BAR4 through DDI, exercises Gen9
   forcewake and status reads, and has a property-gated restricted blitter

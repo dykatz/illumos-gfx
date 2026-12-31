@@ -607,15 +607,21 @@ igfx_setup()
 igfx_recovery_withdrawal()
 {
 	ready="$IGFX_TMPDIR/recovery.ready"
-	before="$IGFX_TMPDIR/recovery.dmesg.before"
-	after="$IGFX_TMPDIR/recovery.dmesg.after"
 	pid=
-	lines=0
+	ok_before=0
+	ok_after=0
+	fail_before=0
+	fail_after=0
 	i=0
 
-	rm -f "$ready" "$before" "$after"
-	dmesg > "$before" 2>/dev/null || true
-	lines=$(wc -l < "$before" 2>/dev/null || print 0)
+	rm -f "$ready"
+	ok_before=$(dmesg 2>/dev/null | awk '
+	    /igfx: display restore ok/ { n++ }
+	    END { print n + 0 }')
+	fail_before=$(dmesg 2>/dev/null | awk '
+	    /igfx: display restore failed/ ||
+	    /igfx: display restore mismatch/ { n++ }
+	    END { print n + 0 }')
 	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE" "$ready" &
 	pid=$!
 	i=1
@@ -645,14 +651,18 @@ igfx_recovery_withdrawal()
 		print -u2 "igfx recovery withdrawal test failed."
 		return 1
 	fi
-	dmesg > "$after" 2>/dev/null || true
-	awk -v n="$lines" 'NR > n' "$after" > "$after.new"
-	mv "$after.new" "$after"
-	if grep -q "igfx: display restore failed" "$after"; then
-		print -u2 "igfx display restore failed during withdrawal."
+	ok_after=$(dmesg 2>/dev/null | awk '
+	    /igfx: display restore ok/ { n++ }
+	    END { print n + 0 }')
+	fail_after=$(dmesg 2>/dev/null | awk '
+	    /igfx: display restore failed/ ||
+	    /igfx: display restore mismatch/ { n++ }
+	    END { print n + 0 }')
+	if [ "$fail_after" -gt "$fail_before" ]; then
+		print -u2 "igfx display restore failure logged during withdrawal."
 		return 1
 	fi
-	if ! grep -q "igfx: display restore ok" "$after"; then
+	if [ "$ok_after" -le "$ok_before" ]; then
 		print -u2 "igfx display restore success not logged during withdrawal."
 		return 1
 	fi
