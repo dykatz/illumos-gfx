@@ -42,11 +42,12 @@ hardware-validated: with `bringup_display=1`, VBT child entries are turned
 into connector/head/plane descriptors (up to the UAPI limit of four
 connectors), and commit callbacks fail closed with `ENOTSUP` until real
 scanout programming exists. Read-only GMBUS EDID connector probing marks a
-connector `CONNECTED` only when a valid EDID block is read; the hardware run
+connector `CONNECTED` only when a valid EDID block is read; hardware runs
 probed the four exposed connectors and found no EDID, leaving them `UNKNOWN`.
-Distinct NAK/timeout/unavailable/invalid reason reporting was added after that
-run and awaits hardware validation. The host was left unbound with `igfx`
-unloaded and SLiM disabled.
+Distinct NAK/timeout/unavailable/invalid reason reporting then showed uniform
+timeouts, so the GMBUS register window was corrected to PCH offsets
+(`0xc5100`..`0xc5120`), pending hardware validation. The host was left unbound
+with `igfx` unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -608,13 +609,24 @@ gate-f-igfx-display: ok connectors=4
 
 That probe revision collapsed NAK and timeout into `rc=-1` and left those
 connectors `UNKNOWN`; no connected output was confirmed. A follow-up change
-now reports distinct GMBUS reasons (`no-ddc`, `unavailable`, `nak`, `timeout`,
-`invalid`) so the next hardware run can distinguish an unconnected port from
-a GMBUS protocol/mapping failure; this diagnostic change awaits an approved
-hardware run. This remains restricted display-topology/provider lifecycle
-evidence only: no display register was programmed for modesetting, no
-scanout/modeset or commit success was exercised, and it is not `I02`/`C10`
-evidence.
+reported distinct GMBUS reasons (`no-ddc`, `unavailable`, `nak`, `timeout`,
+`invalid`). An approved run then showed every exposed connector timing out:
+
+```
+igfx: connector igfx-DPA port=DPA ddc=3 edid=absent reason=timeout
+igfx: connector igfx-HDMIB port=HDMIB ddc=5 edid=absent reason=timeout
+igfx: connector igfx-DPC port=DPC ddc=4 edid=absent reason=timeout
+igfx: connector igfx-DPD port=DPD ddc=6 edid=absent reason=timeout
+```
+
+The uniform timeouts pointed to the register window: on PCH-split display
+platforms GMBUS lives at the PCH offset (`0xc5100`), not the CPU offset
+(`0x5100`) used by the probe. The GMBUS register offsets were corrected to
+the PCH window (`0xc5100`..`0xc5120`) and statically validated; this fix
+awaits an approved hardware run. This remains restricted
+display-topology/provider lifecycle evidence only: no display register was
+programmed for modesetting, no scanout/modeset or commit success was
+exercised, and it is not `I02`/`C10` evidence.
 
 ## Blockers and risks
 
@@ -644,11 +656,12 @@ evidence.
   fault containment and display programming remain for later stages.
 - **Display output path:** VBT/BDB child topology is recorded from the
   OpRegion and the restricted display provider exposes it on hardware. The
-  read-only GMBUS EDID probe ran on hardware and found no EDID on the four
-  probed the four exposed connectors and found no EDID, leaving them `UNKNOWN`.
-Distinct NAK/timeout/unavailable/invalid reason reporting was added after that
-run and awaits hardware validation. The host was left unbound with `igfx`
-unloaded and SLiM disabled.
+  read-only GMBUS EDID probe ran on hardware and found no EDID on the exposed
+  connectors; distinct reason reporting showed uniform timeouts, leading to
+  correcting the GMBUS window to PCH offsets (`0xc5100`..`0xc5120`), which
+  awaits hardware validation. The connected output, DDI/DP/HDMI link state
+  and console recovery path are not yet confirmed. Real display modesetting
+  remains BLOCKED until a connected output and path are established.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED and cannot be substituted by
   synthetic results.

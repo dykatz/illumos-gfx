@@ -77,10 +77,11 @@ topology query, ownership, power/disable/reset; four connectors exposed with
 one VBT entry truncated). A read-only GMBUS EDID probe was then
 hardware-validated: GMBUS was accessible but all four exposed connectors
 reported `edid=absent rc=-1`, so no connector was marked `CONNECTED`.
-Distinct GMBUS reason reporting (no-ddc/unavailable/nak/timeout/invalid) was
-added afterward and awaits hardware validation. The active connected output
-and DDI/DP/HDMI link state are not yet confirmed, and no scanout/modesetting
-path exists. The console is on the legacy VGA text path via `vgatext`; console
+Distinct GMBUS reason reporting was added afterward; a further hardware run
+reported `reason=timeout` on all four connectors, leading to correcting the
+GMBUS register window to PCH offsets (`0xc5100`..`0xc5120`), which awaits
+hardware validation. The active connected output and DDI/DP/HDMI link state
+are not yet confirmed, and no scanout/modesetting path exists. The console is on the legacy VGA text path via `vgatext`; console
 recovery must be recorded before any hardware modesetting test. The
 accelerator role is independent of display output selection.
 
