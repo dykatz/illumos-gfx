@@ -177,7 +177,7 @@ main(int argc, char *argv[])
 		if (bytes > max_bytes)
 			max_bytes = bytes;
 	}
-	max_bytes = (max_bytes + 4095ULL) & ~4095ULL;
+	max_bytes = ((max_bytes + 4095ULL) & ~4095ULL) + 4096ULL;
 	if (expect_ok(gfx_bo_create(display, max_bytes, "",
 	    GFX_EXPORT_BO_RIGHTS, &bo), "display BO create") != 0)
 		goto out;
