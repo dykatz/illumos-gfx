@@ -12,8 +12,23 @@ Build and run the full suite with repository-root script:
 ```
 
 This builds the tree, loads modules when privileged, sets proto-area runtime
-linker paths and runs all tests. If `/dev/gfx` nodes already exist, module
-reloading may be skipped; ensure the loaded modules match the current build.
+linker paths and runs all synthetic tests. If `/dev/gfx` nodes already exist,
+module reloading may be skipped; ensure the loaded modules match the current
+build.
+
+The `--igfx` flag runs the same build/module/synthetic-suite path, then
+temporarily binds the Intel `igfx` driver with `bringup_selftest=1` and
+`bringup_provider=1`, runs `gate_f_igfx_provider` and `gate_f_igfx_job` on the
+newly attached render node, and cleans up the `igfx` alias, module, config,
+`path_to_inst` entry and test binaries on exit. It requires root or `pfexec`
+authority and loads kernel modules/runs hardware tests:
+
+```sh
+./run-tests.sh --igfx
+```
+
+`IGFX_DEV_PATH`, `IGFX_PCI_ALIAS` and `IGFX_RENDER_NODE` may override the
+default device path, PCI alias and render node detection.
 
 Individual tests can also be built and run after loading modules:
 
@@ -39,8 +54,8 @@ make
 ```
 
 `gate_f_igfx_provider` and `gate_f_igfx_job` require an attached igfx device
-with `bringup_provider=1`; pass its render node explicitly and they are not
-part of `run-tests.sh`:
+with `bringup_provider=1`; they are run by `./run-tests.sh --igfx`, or
+individually by passing their render node explicitly:
 
 ```sh
 ./gate_f_igfx_provider /dev/gfx/render0

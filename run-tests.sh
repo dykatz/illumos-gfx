@@ -10,13 +10,20 @@
 # Copyright 2026 Dylan Katz
 
 #
-# Build the in-tree gfx tree and the Gate A/C/D tests, then run them with
+# Build the in-tree gfx tree and the Gate A/C/D/E tests, then run them with
 # libgfx loaded from the proto area instead of the host's system directories.
 # gate_c_withdraw and gate_d_withdraw withdraw/reload the synthetic provider
 # module.
 #
+# With --igfx, also run the full synthetic suite, then temporarily bind the
+# Intel igfx driver (bringup_selftest=1, bringup_provider=1), run the Gate F
+# igfx hardware tests, and clean up the igfx alias/module/config/path state.
+# This loads kernel modules and executes hardware tests; get explicit approval
+# before running it.
+#
 # Usage:
 #   ./run-tests.sh [/dev/gfx/displayN /dev/gfx/renderN]
+#   ./run-tests.sh --igfx [--] [/dev/gfx/displayN /dev/gfx/renderN]
 #
 
 set -eu
@@ -31,17 +38,115 @@ TMPENV=
 SYSEVENTD_PID=
 SYSEVENTD_PRIV=
 
+IGFX_MODE=0
+IGFX_DEV_PATH=${IGFX_DEV_PATH:-/devices/pci@0,0/display@2}
+IGFX_PCI_ALIAS=${IGFX_PCI_ALIAS:-pci8086,5912}
+IGFX_RENDER_NODE=${IGFX_RENDER_NODE:-}
+IGFX_TMPDIR=
+IGFX_CLEANUP_NEEDED=0
+PRIV=
+HAVE_PRIV=0
+
+usage()
+{
+	print "Usage: $0 [--igfx] [--help] [/dev/gfx/displayN /dev/gfx/renderN]"
+	print ""
+	print "Without --igfx, build the tree, load synthetic modules and run the"
+	print "synthetic conformance suite."
+	print ""
+	print "With --igfx, also build/load the updated synthetic modules, run the"
+	print "full synthetic suite, temporarily bind igfx for the Gate F hardware"
+	print "tests, and clean up the igfx host state on exit."
+	print ""
+	print "Environment overrides:"
+	print "  IGFX_DEV_PATH     device path (default $IGFX_DEV_PATH)"
+	print "  IGFX_PCI_ALIAS    PCI alias (default $IGFX_PCI_ALIAS)"
+	print "  IGFX_RENDER_NODE  render node (default: detect newly attached node)"
+}
+
+igfx_cleanup()
+{
+	if [ "$IGFX_CLEANUP_NEEDED" -eq 0 ]; then
+		return 0
+	fi
+	if [ -n "$IGFX_TMPDIR" ] && [ -x "$IGFX_TMPDIR/devctl" ]; then
+		$PRIV "$IGFX_TMPDIR/devctl" offline "$IGFX_DEV_PATH" \
+		    >/dev/null 2>&1 || true
+	fi
+
+	id=$(/usr/sbin/modinfo 2>/dev/null |
+	    awk '$6 == "igfx" {print $1; exit}')
+	if [ -n "$id" ]; then
+		$PRIV /usr/sbin/modunload -i "$id" >/dev/null 2>&1 || true
+	fi
+
+	$PRIV /usr/sbin/update_drv -d -i "$IGFX_PCI_ALIAS" igfx \
+	    >/dev/null 2>&1 || true
+	$PRIV /usr/sbin/update_drv -d -i "pciex8086,5912" igfx \
+	    >/dev/null 2>&1 || true
+	if grep -q '^igfx[[:space:]]' /etc/name_to_major 2>/dev/null; then
+		$PRIV /usr/sbin/rem_drv igfx >/dev/null 2>&1 || true
+	fi
+	$PRIV rm -f "/kernel/drv/$MACH64/igfx" /kernel/drv/igfx.conf \
+	    >/dev/null 2>&1 || true
+
+	if [ -f /etc/path_to_inst ]; then
+		$PRIV sh -c '
+			f=/etc/path_to_inst
+			tmp=$(mktemp /tmp/gfx-path.XXXXXX) || exit 0
+			grep -F -v "\"$1\"" "$f" > "$tmp" 2>/dev/null ||
+			    true
+			cat "$tmp" > "$f"
+			rm -f "$tmp"
+		' sh "$IGFX_DEV_PATH" >/dev/null 2>&1 || true
+	fi
+
+	if [ -n "$IGFX_TMPDIR" ] && [ -x "$IGFX_TMPDIR/devctl" ]; then
+		$PRIV "$IGFX_TMPDIR/devctl" online "$IGFX_DEV_PATH" \
+		    >/dev/null 2>&1 || true
+	fi
+	IGFX_CLEANUP_NEEDED=0
+}
+
 cleanup()
 {
+	igfx_cleanup || true
+	if [ "$IGFX_MODE" -eq 1 ]; then
+		rm -f "$TESTDIR/gate_f_igfx_provider" \
+		    "$TESTDIR/gate_f_igfx_job"
+	fi
+	if [ -n "$IGFX_TMPDIR" ]; then
+		rm -rf "$IGFX_TMPDIR"
+		IGFX_TMPDIR=
+	fi
 	if [ -n "$TMPENV" ]; then
 		rm -f "$TMPENV"
 	fi
 	if [ -n "$SYSEVENTD_PID" ]; then
-		$SYSEVENTD_PRIV /usr/bin/prun "$SYSEVENTD_PID" 2>/dev/null || true
+		$SYSEVENTD_PRIV /usr/bin/prun "$SYSEVENTD_PID" \
+		    2>/dev/null || true
 		SYSEVENTD_PID=
 	fi
 }
 trap cleanup EXIT INT TERM
+
+detect_priv()
+{
+	if [ "$HAVE_PRIV" -eq 1 ]; then
+		return 0
+	fi
+	if [ "$(id -u)" -eq 0 ]; then
+		PRIV=
+		HAVE_PRIV=1
+	elif [ -x /usr/bin/pfexec ] &&
+	    /usr/bin/pfexec true >/dev/null 2>&1; then
+		PRIV=/usr/bin/pfexec
+		HAVE_PRIV=1
+	else
+		return 1
+	fi
+	return 0
+}
 
 #
 # syseventd spawns devfsadm on driver-unload events, which auto-loads the
@@ -50,6 +155,9 @@ trap cleanup EXIT INT TERM
 #
 pause_syseventd()
 {
+	if [ -n "$SYSEVENTD_PID" ]; then
+		return 0
+	fi
 	SYSEVENTD_PID=$(ps -eo pid,comm | awk '$2 == "syseventd" {print $1; exit}')
 	if [ -z "$SYSEVENTD_PID" ]; then
 		return 0
@@ -63,17 +171,15 @@ pause_syseventd()
 
 load_modules()
 {
-	if [ "$(id -u)" -eq 0 ]; then
-		PRIV=
-	elif [ -x /usr/bin/pfexec ] && /usr/bin/pfexec true >/dev/null 2>&1; then
-		PRIV=/usr/bin/pfexec
-	elif [ -e /dev/gfx/display0 ] || [ -e /dev/gfx/render0 ]; then
-		#
-		# Without privilege we cannot reload the modules. If nodes already
-		# exist, assume the caller loaded a matching module build.
-		#
-		return 0
-	else
+	if ! detect_priv; then
+		if [ -e /dev/gfx/display0 ] || [ -e /dev/gfx/render0 ]; then
+			#
+			# Without privilege we cannot reload the modules. If
+			# nodes already exist, assume the caller loaded a
+			# matching module build.
+			#
+			return 0
+		fi
 		print -u2 "Root or pfexec authority is required to load the gfx modules."
 		return 1
 	fi
@@ -184,69 +290,235 @@ load_modules()
 	fi
 }
 
-if [ ! -x /usr/gcc/7/bin/gcc ]; then
-	TMPENV=$(mktemp /tmp/gfx-env.XXXXXX)
-	sed \
-	    -e 's#^export GNUC_ROOT=.*#export GNUC_ROOT=/usr#' \
-	    -e 's#^export PRIMARY_CC=.*#export PRIMARY_CC=gcc,/usr/bin/gcc,gnu#' \
-	    -e 's#^export PRIMARY_CCC=.*#export PRIMARY_CCC=gcc,/usr/bin/g++,gnu#' \
-	    -e 's#^export SHADOW_CCS=.*#export SHADOW_CCS=#' \
-	    -e 's#^export SHADOW_CCCS=.*#export SHADOW_CCCS=#' \
-	    "$REPO/myenv.sh" > "$TMPENV"
-	ENVFILE="$TMPENV"
-fi
+build_tree()
+{
+	if [ ! -x /usr/gcc/7/bin/gcc ]; then
+		TMPENV=$(mktemp /tmp/gfx-env.XXXXXX)
+		sed \
+		    -e 's#^export GNUC_ROOT=.*#export GNUC_ROOT=/usr#' \
+		    -e 's#^export PRIMARY_CC=.*#export PRIMARY_CC=gcc,/usr/bin/gcc,gnu#' \
+		    -e 's#^export PRIMARY_CCC=.*#export PRIMARY_CCC=gcc,/usr/bin/g++,gnu#' \
+		    -e 's#^export SHADOW_CCS=.*#export SHADOW_CCS=#' \
+		    -e 's#^export SHADOW_CCCS=.*#export SHADOW_CCCS=#' \
+		    "$REPO/myenv.sh" > "$TMPENV"
+		ENVFILE="$TMPENV"
+	fi
 
-cd "$REPO"
+	cd "$REPO"
 
-#
-# Build the core, providers, libgfx, gfxinfo, headers and package staging.
-#
-/usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
-    "cd usr/src ; make setup"
-/usr/bin/ksh93 "$REPO/tools/bldenv" -d "$ENVFILE" \
-    "cd usr/src/uts ; make install"
-/usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
-    "cd usr/src ; make install"
+	#
+	# Build the core, providers, libgfx, gfxinfo, headers and package
+	# staging.
+	#
+	/usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
+	    "cd usr/src ; make setup"
+	/usr/bin/ksh93 "$REPO/tools/bldenv" -d "$ENVFILE" \
+	    "cd usr/src/uts ; make install"
+	/usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
+	    "cd usr/src ; make install"
 
-#
-# Build the Gate A, Gate C and Gate D tests against the proto headers and
-# libgfx.
-#
-/usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
-    "cd usr/src/test/os-tests/tests/gfx ; make"
+	#
+	# Build the Gate A, Gate C, Gate D, Gate E and Gate F tests against the
+	# proto headers and libgfx.
+	#
+	/usr/bin/ksh93 "$REPO/tools/bldenv" "$ENVFILE" \
+	    "cd usr/src/test/os-tests/tests/gfx ; make"
+}
 
-#
-# Make the runtime linker find the in-tree libgfx before host libraries.
-#
-LIB32="$ROOT/usr/lib:$ROOT/lib"
-LIB64="$ROOT/usr/lib/$MACH64:$ROOT/lib/$MACH64"
+setup_runtime_env()
+{
+	#
+	# Make the runtime linker find the in-tree libgfx before host libraries.
+	#
+	LIB32="$ROOT/usr/lib:$ROOT/lib"
+	LIB64="$ROOT/usr/lib/$MACH64:$ROOT/lib/$MACH64"
 
-export LD_LIBRARY_PATH="$LIB32:$LIB64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export LD_LIBRARY_PATH_32="$LIB32${LD_LIBRARY_PATH_32:+:$LD_LIBRARY_PATH_32}"
-export LD_LIBRARY_PATH_64="$LIB64${LD_LIBRARY_PATH_64:+:$LD_LIBRARY_PATH_64}"
+	export LD_LIBRARY_PATH="$LIB32:$LIB64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+	export LD_LIBRARY_PATH_32="$LIB32${LD_LIBRARY_PATH_32:+:$LD_LIBRARY_PATH_32}"
+	export LD_LIBRARY_PATH_64="$LIB64${LD_LIBRARY_PATH_64:+:$LD_LIBRARY_PATH_64}"
+}
 
+run_synthetic_tests()
+{
+	if [ "$#" -eq 0 ]; then
+		if [ ! -e /dev/gfx/display0 ] &&
+		    [ ! -e /dev/gfx/render0 ]; then
+			print -u2 "gfx device nodes are not present after module load."
+			print -u2 "Load gfx and vgfx before running this script."
+			exit 1
+		fi
+	fi
+
+	"$TESTDIR/gate_a_fd" "$@"
+	"$TESTDIR/gate_c_bo" "$@"
+	"$TESTDIR/gate_c_withdraw" "$@"
+	"$TESTDIR/gate_c_fault" "$@"
+	"$TESTDIR/gate_c_baseline" "$@"
+	"$TESTDIR/gate_d_sync" "$@"
+	"$TESTDIR/gate_d_withdraw" "$@"
+	"$TESTDIR/gate_d_vm" "$@"
+	"$TESTDIR/gate_d_job" "$@"
+	"$TESTDIR/gate_d_sched" "$@"
+	"$TESTDIR/gate_d_race" "$@"
+	"$TESTDIR/gate_e_display" "$@"
+	"$TESTDIR/gate_e_split" "$@"
+	"$TESTDIR/gate_e_leases" "$@"
+	"$TESTDIR/gate_e_authority" "$@"
+}
+
+build_devctl_helper()
+{
+	IGFX_TMPDIR=$(mktemp -d /tmp/gfx-igfx.XXXXXX) || return 1
+	cat > "$IGFX_TMPDIR/devctl.c" << 'EOF'
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+#include <libdevice.h>
+
+int
+main(int argc, char **argv)
+{
+	devctl_hdl_t h;
+	int rc;
+
+	if (argc != 3)
+		return (2);
+	h = devctl_device_acquire(argv[2], 0);
+	if (h == NULL) {
+		(void) fprintf(stderr, "acquire %s: %s\n", argv[2],
+		    strerror(errno));
+		return (1);
+	}
+	if (strcmp(argv[1], "offline") == 0)
+		rc = devctl_device_offline(h);
+	else if (strcmp(argv[1], "online") == 0)
+		rc = devctl_device_online(h);
+	else
+		rc = -1;
+	if (rc != 0) {
+		(void) fprintf(stderr, "devctl %s %s: %s\n", argv[1],
+		    argv[2], strerror(errno));
+	}
+	devctl_release(h);
+	return (rc == 0 ? 0 : 1);
+}
+EOF
+	/usr/bin/gcc -m64 -o "$IGFX_TMPDIR/devctl" \
+	    "$IGFX_TMPDIR/devctl.c" -ldevice || return 1
+	chmod 0755 "$IGFX_TMPDIR/devctl"
+}
+
+igfx_setup()
+{
+	before_render=
+	candidate=
+
+	if [ "$HAVE_PRIV" -ne 1 ]; then
+		print -u2 "Root or pfexec authority is required for --igfx."
+		return 1
+	fi
+
+	IGFX_CLEANUP_NEEDED=1
+	build_devctl_helper || return 1
+
+	#
+	# Remove stale igfx host state before installing the new module.
+	#
+	igfx_cleanup
+	IGFX_CLEANUP_NEEDED=1
+
+	before_render=$(ls /devices/pseudo/gfx@0:render* 2>/dev/null || true)
+
+	$PRIV cp -f "$ROOT/kernel/drv/$MACH64/igfx" \
+	    "/kernel/drv/$MACH64/igfx"
+	$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\n" \
+	    > /kernel/drv/igfx.conf'
+	$PRIV /usr/sbin/add_drv -i "$IGFX_PCI_ALIAS" \
+	    -m '* 0666 root sys' igfx
+	$PRIV /usr/sbin/devfsadm -i igfx >/dev/null 2>&1 || true
+	$PRIV "$IGFX_TMPDIR/devctl" online "$IGFX_DEV_PATH" \
+	    >/dev/null 2>&1 || true
+
+	if [ -z "$IGFX_RENDER_NODE" ]; then
+		i=1
+		while [ "$i" -le 5 ]; do
+			for candidate in /devices/pseudo/gfx@0:render*; do
+				[ -e "$candidate" ] || continue
+				case " $before_render " in
+				*" $candidate "*) ;;
+				*)
+					IGFX_RENDER_NODE="$candidate"
+					break
+					;;
+				esac
+			done
+			if [ -n "$IGFX_RENDER_NODE" ]; then
+				break
+			fi
+			sleep 1
+			i=$((i + 1))
+		done
+	else
+		i=1
+		while [ "$i" -le 5 ]; do
+			if [ -e "$IGFX_RENDER_NODE" ]; then
+				break
+			fi
+			sleep 1
+			i=$((i + 1))
+		done
+	fi
+
+	if [ -z "$IGFX_RENDER_NODE" ] || [ ! -e "$IGFX_RENDER_NODE" ]; then
+		print -u2 "igfx render node did not appear after attach."
+		return 1
+	fi
+	print "igfx render node: $IGFX_RENDER_NODE"
+}
+
+run_igfx_tests()
+{
+	igfx_setup
+	"$TESTDIR/gate_f_igfx_provider" "$IGFX_RENDER_NODE"
+	"$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
+}
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+	--igfx)
+		IGFX_MODE=1
+		shift
+		;;
+	--help|-h)
+		usage
+		exit 0
+		;;
+	--)
+		shift
+		break
+		;;
+	-*)
+		print -u2 "Unknown option: $1"
+		usage >&2
+		exit 2
+		;;
+	*)
+		break
+		;;
+	esac
+done
+
+build_tree
+setup_runtime_env
 load_modules
 
-if [ "$#" -eq 0 ]; then
-	if [ ! -e /dev/gfx/display0 ] && [ ! -e /dev/gfx/render0 ]; then
-		print -u2 "gfx device nodes are not present after module load."
-		print -u2 "Load gfx and vgfx before running this script."
+if [ "$IGFX_MODE" -eq 1 ]; then
+	if [ "$HAVE_PRIV" -ne 1 ]; then
+		print -u2 "Root or pfexec authority is required for --igfx."
 		exit 1
 	fi
+	run_synthetic_tests "$@"
+	run_igfx_tests
+else
+	run_synthetic_tests "$@"
 fi
-
-"$TESTDIR/gate_a_fd" "$@"
-"$TESTDIR/gate_c_bo" "$@"
-"$TESTDIR/gate_c_withdraw" "$@"
-"$TESTDIR/gate_c_fault" "$@"
-"$TESTDIR/gate_c_baseline" "$@"
-"$TESTDIR/gate_d_sync" "$@"
-"$TESTDIR/gate_d_withdraw" "$@"
-"$TESTDIR/gate_d_vm" "$@"
-"$TESTDIR/gate_d_job" "$@"
-"$TESTDIR/gate_d_sched" "$@"
-"$TESTDIR/gate_d_race" "$@"
-"$TESTDIR/gate_e_display" "$@"
-"$TESTDIR/gate_e_split" "$@"
-"$TESTDIR/gate_e_leases" "$@"
-"$TESTDIR/gate_e_authority" "$@"
