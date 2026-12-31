@@ -104,7 +104,7 @@ main(int argc, char *argv[])
 		goto out;
 	}
 
-	if (expect_ok(gfx_bo_create(render, 4096, NULL, 0, &bo),
+	if (expect_ok(gfx_bo_create(render, 4096, "igfx0-mem", 0, &bo),
 	    "bo create") != 0)
 		goto out;
 	if (expect_ok(gfx_bo_query(render, bo.gbc_handle, &bq),
@@ -112,6 +112,11 @@ main(int argc, char *argv[])
 		goto out;
 	if (bq.gbq_bytes != 4096) {
 		(void) fprintf(stderr, "unexpected bo size\n");
+		goto out;
+	}
+	if (strcmp(bq.gbq_domain, "igfx0-mem") != 0) {
+		(void) fprintf(stderr, "unexpected bo domain %s\n",
+		    bq.gbq_domain);
 		goto out;
 	}
 	if (expect_ok(gfx_bo_accounting(render, bq.gbq_domain, &acct),

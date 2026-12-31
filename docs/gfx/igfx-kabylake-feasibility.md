@@ -18,9 +18,11 @@ first-submission timeout was fixed by programming both Gen8/9 ELSP ports
 DMA with `DDI_DMA_SYNC_FORDEV` before ringing the doorbell. Interrupt setup
 (MSI with fixed fallback), a Gen9 GT/BCS interrupt handler and interrupt-driven
 job wait were runtime-validated (`using MSI interrupt`, jobs completed through
-the BCS user interrupt); no GPUVM/PPGTT isolation, command validation or
-display programming is implemented. The host was left unbound with `igfx`
-unloaded and SLiM disabled.
+the BCS user interrupt). The fixed GGTT test/job windows were replaced by a
+locked bitmap allocator derived from the BAR0 PTE region; selftest and
+1/2/9-page BO jobs passed with dynamically allocated GGTT bases and repeated
+reuse. No GPUVM/PPGTT isolation, command validation or display programming is
+implemented. The host was left unbound with `igfx` unloaded and SLiM disabled.
 
 ## Scope and target
 
@@ -127,11 +129,11 @@ separate milestone and is currently blocked on recording the exact output path.
    interrupt/fence completion and CPU readback of a deterministic GPU result.
    Keep submission restricted to the test/privileged path; no unprivileged
    render node claims yet. Progress: core provider `gao_submit_job`, restricted
-   igfx core-BO GGTT mapping/taskq execution with polling and core fence
-   completion, and `gate_f_igfx_job` hardware validation are complete for the
-   restricted data path; interrupt-driven completion was runtime-validated
-   with MSI and GPUVM isolation remains. The first-submission timeout was
-   root-caused to single-port ELSP submission and fixed by writing both
+   igfx core-BO mapping/taskq execution with interrupt-driven completion and
+   core fence completion, and `gate_f_igfx_job` hardware validation are
+   complete for the restricted data path; dynamic GGTT allocation was
+   runtime-validated and GPUVM isolation remains. The first-submission timeout
+   was root-caused to single-port ELSP submission and fixed by writing both
    execlist ports.
 4. **GPUVM and isolation (`C06`, `C07`, `C08`):** add PPGTT-backed GPUVM
    bind/replace/unbind, translation invalidation, command validation, buffer
@@ -226,6 +228,42 @@ absolute tick deadline). Detach/unload disabled/removed the interrupt and
 removed `render2` cleanly. This remains restricted accelerator evidence; no
 GPUVM isolation or display evidence is claimed.
 
+## Dynamic GGTT allocator result (2026-12-31)
+
+The fixed GGTT test/job windows were replaced by a locked bitmap allocator
+derived from the BAR0 PTE region (1,048,576 pages / 4 GiB on this part). On
+first use the allocator scans PTEs and reserves slots whose present bit is set
+plus 16 MiB low/high guard ranges. Unused PTE slots are not guaranteed to read
+as zero after firmware handoff, so non-present slots are saved, overwritten and
+restored rather than treated as permanently reserved.
+
+With `bringup_selftest=1; bringup_provider=1`, attach logged:
+
+```
+igfx: ggtt allocator pages=1048576 reserved=524527
+igfx: blitter selftest ok dest=0x5a5a1234 head=0x28 tail=0x28
+igfx: using MSI interrupt
+igfx: accelerator provider registered; restricted core BO job execution enabled
+```
+
+`gate_f_igfx_provider` and repeated `gate_f_igfx_job` runs exited 0. Job logs
+showed dynamic scratch and BO bases, including 1-page, 2-page and 9-page BO
+mappings, with repeated runs reusing the freed ranges and the 10-page BO still
+rejected before mapping:
+
+```
+igfx: job 118 ggtt scratch=0x2028000 bo=0x2010000 pages=2
+igfx: job 122 ggtt scratch=0x2028000 bo=0x2068000 pages=9
+igfx: job submit invalid BO kvaddr=fffffe0cab951000 size=0xa000
+```
+
+The tests select the igfx-owned `igfx0-mem` domain explicitly. Core's default
+accelerator-domain selection still chooses the first accelerator-owned domain
+when multiple accelerator providers are registered (the synthetic `vgfxa`
+domain in this setup); making default domains provider-specific is a
+provider/core integration follow-up. This remains restricted accelerator
+evidence; no GPUVM isolation or display evidence is claimed.
+
 ## Restricted blitter self-test result (2026-12-31)
 
 With `bringup_selftest=1` in `/kernel/drv/igfx.conf`, the driver mapped a
@@ -286,9 +324,11 @@ This is probe identity/BAR-mapping evidence only, not `I01` or `I02` evidence.
   A userland watchdog around an approved hardware experiment can schedule
   detach/unload while the OS is responsive, but it is not a substitute for
   boot/console recovery.
-- **Probe module scope:** the probe maps bounded windows of BAR0/BAR2/BAR4 and
-  validates the exact vendor/device ID plus BAR sizes; interrupt allocation,
-  MMIO register access and role publication remain for later stages.
+- **Probe module scope:** the restricted driver maps BAR0/BAR2/BAR4, validates
+  the exact vendor/device ID plus BAR sizes, exercises forcewake/status and a
+  property-gated restricted blitter path, and publishes a restricted
+  accelerator role only when explicitly configured; GPUVM/PPGTT isolation,
+  command validation and display programming remain for later stages.
 - **Display output path:** VBT/DDI enumeration and connected connector are not
   yet recorded, so display bring-up is BLOCKED until that is resolved.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
@@ -308,12 +348,10 @@ Read-only target inspection is listed in `docs/gfx/targets.md`. With
 `bringup_provider=1`, the dedicated provider-registration contract is
 `gate_f_igfx_provider <render-node>` and `gate_f_igfx_job <render-node>`;
 they are not part of the default synthetic suite because they require the
-attached hardware. The job test is the planned restricted I01 data-path
+attached hardware. The job test is the restricted I01 data-path
 contract (CPU pattern in a core BO, GPU blitter store, core fence wait, CPU
-readback) and its runtime result is still pending. After the probe module and
-hardware test exist, runtime commands will be added here and
-in the test harness (for example a dedicated Gate F Intel test invoked with
-the exact device and output arguments). Each hardware result must record:
-commit, target profile, provider role scope, firmware state, test command,
-seed (if any), expected output, observed result, logs, and PASS/FAIL/BLOCKED/
-UNSUPPORTED status. Synthetic `vgfx` results do not count as Gate F evidence.
+readback) and its runtime result was recorded above. Each hardware result must
+record: commit, target profile, provider role scope, firmware state, test
+command, seed (if any), expected output, observed result, logs, and
+PASS/FAIL/BLOCKED/UNSUPPORTED status. Synthetic `vgfx` results do not count as
+Gate F evidence.

@@ -365,12 +365,15 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   restricted accelerator provider, one blitter engine descriptor and an
   accelerator-owned system-memory domain; registration and teardown were
   runtime-tested with `gate_f_igfx_provider`. Its restricted `gao_submit_job`
-  path maps a core BO through the saved/restored GGTT test window, executes a
+  path maps a core BO through dynamically allocated GGTT ranges, executes a
   blitter store batch on a taskq and reports completion through the core job
   fence; `gate_f_igfx_job` runtime-validated the CPU-pattern -> GPU store ->
-  fence wait -> CPU-readback path and fail-closed missing/oversized-BO cases.
-  Interrupt wiring, GPUVM isolation and unprivileged submission are not
-  implemented. With the GPU left unbound
+  fence wait -> CPU-readback path, 1/2/9-page mappings and fail-closed
+  missing/oversized-BO cases. The fixed GGTT windows were replaced by a locked
+  bitmap allocator over the BAR0 PTE region; because unused PTE slots are not
+  guaranteed zero after firmware handoff, only slots with the present bit set
+  are reserved and non-present slots are saved/restored. GPUVM isolation and
+  unprivileged submission are not implemented. With the GPU left unbound
   over SSH, temporary binding attached/detached/reloaded cleanly; final state
   was left unbound with `igfx` unloaded and no alias. The package deliberately
   installs no driver alias so it cannot auto-bind on boot. The earlier first-submission timeout after
@@ -378,7 +381,10 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   pair; writing both Gen8/9 execlist ports and flushing scratch DMA fixed it,
   with selftest/job first attempts now succeeding directly. Interrupt
   allocation/handler setup and interrupt-driven job completion were
-  runtime-validated with MSI.
+  runtime-validated with MSI. The job tests explicitly select `igfx0-mem`
+  because core default accelerator-domain selection still picks the first
+  registered accelerator-owned domain when multiple accelerator providers
+  exist; provider-specific default domain selection remains a follow-up.
 - Driver recovery is external, not an in-driver self-unload timer: module
   unload requires userland `modunload` and cannot help if attach wedges the
   kernel or loses the console. Approved hardware probes must be loaded/bound

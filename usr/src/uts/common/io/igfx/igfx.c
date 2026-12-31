@@ -758,8 +758,15 @@ igfx_ggtt_scan(igfx_state_t *st, uint8_t *used, uint32_t total,
 	for (i = 0; i < total; i++) {
 		uint32_t off = IGFX_GGTT_PTE_OFFSET +
 		    i * (uint32_t)sizeof (uint64_t);
+		uint64_t pte = igfx_ggtt_read64(st, off);
 
-		if (igfx_ggtt_read64(st, off) != 0) {
+		/*
+		 * Unused GGTT PTE slots are not guaranteed to read as zero
+		 * after firmware handoff.  Treat only slots whose present bit
+		 * is set as occupied so we never overwrite an active mapping;
+		 * non-present slots can be safely saved, replaced and restored.
+		 */
+		if ((pte & IGFX_GGTT_PAGE_PRESENT) != 0) {
 			igfx_ggtt_set_used(used, i);
 			count++;
 		}
@@ -889,12 +896,12 @@ igfx_ggtt_map(igfx_state_t *st, const uint64_t *pages, uint32_t count,
 		    (base_page + i) * (uint32_t)sizeof (uint64_t);
 
 		saved[i] = igfx_ggtt_read64(st, off);
-		if (saved[i] != 0) {
+		if ((saved[i] & IGFX_GGTT_PAGE_PRESENT) != 0) {
 			igfx_ggtt_release_locked(st, base_page, count);
 			mutex_exit(&st->is_ggtt_lock);
 			kmem_free(saved, count * sizeof (uint64_t));
 			cmn_err(CE_WARN,
-			    "igfx: ggtt free PTE conflict page=%u pte=0x%llx",
+			    "igfx: ggtt busy PTE conflict page=%u pte=0x%llx",
 			    base_page + i, (u_longlong_t)saved[i]);
 			return (-1);
 		}

@@ -140,7 +140,7 @@ main(int argc, char *argv[])
 	if (render < 0)
 		goto out;
 
-	if (expect_ok(gfx_bo_create(render, IGFX_TEST_BO_BYTES, NULL, 0,
+	if (expect_ok(gfx_bo_create(render, IGFX_TEST_BO_BYTES, "igfx0-mem", 0,
 	    &bo), "bo create") != 0)
 		goto out;
 	map = mmap(NULL, (size_t)bo.gbc_alloc_size,
@@ -179,8 +179,8 @@ main(int argc, char *argv[])
 	if (run_rejected_job(render, 0, 3) != 0)
 		goto out;
 
-	if (expect_ok(gfx_bo_create(render, IGFX_TEST_MIN_BO_BYTES, NULL, 0,
-	    &minbo), "min bo create") != 0)
+	if (expect_ok(gfx_bo_create(render, IGFX_TEST_MIN_BO_BYTES,
+	    "igfx0-mem", 0, &minbo), "min bo create") != 0)
 		goto out;
 	minmap = mmap(NULL, (size_t)minbo.gbc_alloc_size,
 	    PROT_READ | PROT_WRITE, MAP_SHARED, render,
@@ -202,8 +202,8 @@ main(int argc, char *argv[])
 		goto out;
 	}
 
-	if (expect_ok(gfx_bo_create(render, IGFX_TEST_MAX_BO_BYTES, NULL, 0,
-	    &maxbo), "max bo create") != 0)
+	if (expect_ok(gfx_bo_create(render, IGFX_TEST_MAX_BO_BYTES,
+	    "igfx0-mem", 0, &maxbo), "max bo create") != 0)
 		goto out;
 	maxmap = mmap(NULL, (size_t)maxbo.gbc_alloc_size,
 	    PROT_READ | PROT_WRITE, MAP_SHARED, render,
@@ -225,8 +225,8 @@ main(int argc, char *argv[])
 		goto out;
 	}
 
-	if (expect_ok(gfx_bo_create(render, IGFX_TEST_BIG_BO_BYTES, NULL, 0,
-	    &big), "big bo create") != 0)
+	if (expect_ok(gfx_bo_create(render, IGFX_TEST_BIG_BO_BYTES,
+	    "igfx0-mem", 0, &big), "big bo create") != 0)
 		goto out;
 	if (run_rejected_job(render, big.gbc_handle, 4) != 0)
 		goto out;
