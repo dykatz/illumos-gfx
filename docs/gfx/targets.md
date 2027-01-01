@@ -149,8 +149,12 @@ tests passing, 43 restores, zero failures/mismatches, zero pipe-off timeouts,
 two accelerator resets); `igfx` GPU display-audio register programming and
 `igfx` audio enable/disable callbacks are implemented behind `bringup_audio=1`
 with display snapshot/restore/rollback coverage and a one-shot
-`bringup_audio_selftest=1` hardware register probe (runtime validation
-pending), while `audiohd` consumer integration and playback remain pending. P0.3 display-lifecycle
+`bringup_audio_selftest=1` hardware register probe; an approved runtime
+validation passed (`rc=0`) with selftest success in full, repeated-full and
+display-only cycles (`aud_cfg=0x79fa60 mcts=0x0 pin=0x4`, 43 restores, zero
+failures/mismatches, zero audio readback/selftest failures, zero pipe-off
+timeouts, two accelerator resets), while `audiohd` consumer integration and
+playback remain pending. P0.3 display-lifecycle
 hardening is hardware-validated: a display-only attach cycle without
 accelerator setup (no render node or accelerator setup in dmesg), repeated
 enable/disable recovery cycles, controlled replacement-failure rollback

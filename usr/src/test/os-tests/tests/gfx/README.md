@@ -290,8 +290,9 @@ display-only cycles (HDMIB log `audio=present sads=1 eld=32`). With
 `bringup_audio=1` and `bringup_audio_selftest=1` enabled by `run-tests.sh`,
 the first successful scanout commit runs a one-shot 48 kHz stereo GPU
 audio-register enable/disable probe and logs `igfx: audio selftest ok
-count=...`; this is a bring-up test hook, not playback evidence, and its
-hardware validation is pending.
+count=...`; this is a bring-up test hook, not playback evidence. An approved
+`./run-tests.sh --igfx` run passed with `igfx: audio selftest ok count=1` in
+full, repeated-full and display-only cycles.
 
 ### Gate F igfx EDID mode discovery
 

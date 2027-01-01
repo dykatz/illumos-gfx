@@ -219,7 +219,16 @@ opt-in `bringup_audio` property:
   scanout commit, logs `igfx: audio selftest ok count=...` or failure, and is
   a hardware bring-up test hook, not playback evidence.  `run-tests.sh --igfx`
   enables both properties and checks for selftest success/failure logs.
-  Hardware validation of this programming is pending explicit approval.
+  An approved `./run-tests.sh --igfx` run passed (`rc=0`): the selftest
+  reported `igfx: audio selftest ok count=1` in the full, repeated-full and
+  display-only cycles; firmware HDMIB audio state was
+  `cfg=0x70fa60 mcts=0x0 pin=0x0`, enable programmed
+  `aud_cfg=0x79fa60 mcts=0x0 pin=0x4` at 48 kHz stereo, and disable restored
+  `pin=0x0`.  The run had 43 successful display restores with zero restore
+  failures/mismatches, zero audio readback/selftest failures, zero pipe-off
+  timeouts and two accelerator resets; host cleanup left only product
+  `gfx`/`gdi` loaded.  This validates restricted GPU audio register
+  programming only, not audiohd integration or playback.
 
 Still pending:
 

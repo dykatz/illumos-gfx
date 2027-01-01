@@ -881,8 +881,15 @@ programming and `igfx` audio enable/disable callbacks are implemented behind
 programming, display snapshot/restore/rollback coverage and a one-shot
 `bringup_audio_selftest=1` 48 kHz stereo probe after the first successful
 scanout commit; `run-tests.sh --igfx` enables the properties and checks
-selftest logs, with hardware validation pending approval.  Actual `audiohd`
-consumer integration and HDMI playback remain unimplemented.
+selftest logs.  An approved `./run-tests.sh --igfx` run passed (`rc=0`):
+selftest logged `igfx: audio selftest ok count=1` in full, repeated-full and
+display-only cycles; HDMIB firmware audio state was
+`cfg=0x70fa60 mcts=0x0 pin=0x0`, enable programmed
+`aud_cfg=0x79fa60 mcts=0x0 pin=0x4` for 48 kHz stereo and disable restored
+`pin=0x0`; 43 display restores succeeded with zero failures/mismatches, zero
+audio readback/selftest failures, zero pipe-off timeouts and two accelerator
+resets.  Actual `audiohd` consumer integration and HDMI playback remain
+unimplemented.
 
 P0.3 display lifecycle hardening is implemented and hardware-validated:
 `run-tests.sh --igfx` runs a second display-only attach (`bringup_display=1`
