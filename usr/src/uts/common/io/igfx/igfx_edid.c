@@ -477,18 +477,16 @@ igfx_edid_parse_cea_blocks(const uint8_t *ext, igfx_edid_info_t *out)
 				if (blen >= 6) {
 					uint32_t flags = data[5];
 					uint32_t dc = 8;
-					if ((flags & 0x20U) != 0)
+					if ((flags & 0x10U) != 0)
 						dc = 10;
-					if ((flags & 0x40U) != 0)
+					if ((flags & 0x20U) != 0)
 						dc = 12;
-					if ((flags & 0x80U) != 0)
+					if ((flags & 0x40U) != 0)
 						dc = 16;
 					out->iei_caps.iec_deep_color_bpc = dc;
 					if ((flags & 0x08U) != 0)
 						out->iei_caps.iec_ycbcr444 = 1;
-					if ((flags & 0x80U) != 0)
-						out->iei_caps.iec_ycbcr444 = 1;
-					if (blen >= 7 && data[6] > 34)
+					if (blen >= 7 && data[6] > 68)
 						out->iei_caps.iec_hdmi20 = 1;
 				}
 			} else if (data[0] == IGFX_EDID_CEA_HF_OUI_0 &&
