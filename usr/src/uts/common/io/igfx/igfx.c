@@ -809,6 +809,50 @@ igfx_irq_hw_enable(igfx_state_t *st)
 }
 
 static void
+igfx_irq_mask_gt(igfx_state_t *st)
+{
+	int i;
+
+	if (st->is_intr_handle == NULL)
+		return;
+	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
+		if (igfx_fw_get(st, i) != 0) {
+			igfx_fw_release_all(st);
+			return;
+		}
+	}
+	igfx_mmio_write32(st, IGFX_RING_IMR(IGFX_BLT_MMIO_BASE), 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_GEN8_GT_IER0, 0);
+	igfx_mmio_write32(st, IGFX_GEN8_GT_IMR0, 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0, 0xffffffffU);
+	igfx_fw_release_all(st);
+}
+
+static void
+igfx_irq_unmask_gt(igfx_state_t *st)
+{
+	int i;
+
+	if (st->is_intr_handle == NULL)
+		return;
+	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
+		if (igfx_fw_get(st, i) != 0) {
+			igfx_fw_release_all(st);
+			return;
+		}
+	}
+	igfx_mmio_write32(st, IGFX_RING_IMR(IGFX_BLT_MMIO_BASE),
+	    ~IGFX_GT_BCS_USER_IRQ);
+	igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0, 0xffffffffU);
+	igfx_mmio_write32(st, IGFX_GEN8_GT_IER0, IGFX_GT_BCS_USER_IRQ);
+	igfx_mmio_write32(st, IGFX_GEN8_GT_IMR0, ~IGFX_GT_BCS_USER_IRQ);
+	igfx_mmio_write32(st, IGFX_GEN8_MASTER_IRQ,
+	    IGFX_GEN8_MASTER_IRQ_CONTROL);
+	(void) igfx_mmio_read32(st, IGFX_GEN8_GT_IIR0);
+	igfx_fw_release_all(st);
+}
+
+static void
 igfx_irq_hw_disable(igfx_state_t *st)
 {
 	int i;
@@ -1111,8 +1155,14 @@ igfx_mark_wedged(igfx_state_t *st, const char *reason)
 	was_wedged = st->is_wedged;
 	st->is_wedged = B_TRUE;
 	mutex_exit(&st->is_job_lock);
-	if (!was_wedged)
+	if (!was_wedged) {
+		/*
+		 * Mask GT interrupts while wedged so a stuck engine fault
+		 * source cannot storm the MSI vector during cleanup/recovery.
+		 */
+		igfx_irq_mask_gt(st);
 		cmn_err(CE_WARN, "igfx: accelerator wedged: %s", reason);
+	}
 }
 
 static int
@@ -1216,6 +1266,8 @@ igfx_accel_reset(void *arg, uint32_t flags)
 		}
 	}
 	rc = igfx_blitter_reset(st);
+	if (rc == 0)
+		igfx_irq_unmask_gt(st);
 	for (i = 0; i < (uint32_t)IGFX_FW_DOMAIN_COUNT; i++)
 		igfx_fw_put(st, (int)i);
 	mutex_exit(&st->is_engine_lock);
@@ -2070,10 +2122,21 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 	reset_fail_once = (job != NULL && st->is_bringup_fault_inject &&
 	    pattern == IGFX_JOB_RESET_FAIL_MAGIC);
 	if (reset_fail_once) {
+		/*
+		 * Exercise the injected reset-failure path without submitting
+		 * an invalid batch.  A real engine fault followed by a failed
+		 * reset can leave the blitter unresponsive to a subsequent
+		 * reset attempt; the TEST_FAULT path separately covers engine
+		 * fault detection and successful reset.
+		 */
 		mutex_enter(&st->is_job_lock);
 		st->is_fault_reset_once = B_TRUE;
+		st->is_fault_count++;
 		mutex_exit(&st->is_job_lock);
-		fault_inject = B_TRUE;
+		if (igfx_blitter_reset(st) != 0) {
+			igfx_mark_wedged(st, "engine fault reset failed");
+			return (-1);
+		}
 	}
 	if (job != NULL && st->is_bringup_fault_inject &&
 	    pattern == IGFX_JOB_STOP_FAIL_MAGIC) {
@@ -2301,6 +2364,8 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 					    "engine fault reset failed");
 					return (-1);
 				}
+				if (fault_inject)
+					return (-1);
 				continue;
 			}
 			if (got_irq && *dest_cpu == pattern)
@@ -2334,6 +2399,8 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 					    "engine fault reset failed");
 					return (-1);
 				}
+				if (fault_inject)
+					return (-1);
 				continue;
 			}
 			if (*dest_cpu == pattern)

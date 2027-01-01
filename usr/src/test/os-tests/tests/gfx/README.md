@@ -43,9 +43,10 @@ withdrawal, then performs a display-only attach (`bringup_display=1` plus
 `--zones` creates a temporary non-global zone, exposes the `gfx` device nodes
 to it, and runs `gate_e_zone` against the synthetic provider; combined with
 `--igfx` it runs against both synthetic and `igfx` providers during the first
-full cycle. It requires root/`pfexec` authority, `zonecfg`/`zoneadm`, and a
-native zone template (default `TRIBsparse`; override with
-`GFX_ZONE_TEMPLATE`, `GFX_ZONE_PARENT`, or `GFX_ZONE_STATE=ready`). The
+full cycle. `--igfx-zones-only` attaches `igfx` and runs only the cross-zone
+test for both providers. It requires root/`pfexec` authority,
+`zonecfg`/`zoneadm`, and a native zone template (default `TRIBsparse`; override
+with `GFX_ZONE_TEMPLATE`, `GFX_ZONE_PARENT`, or `GFX_ZONE_STATE=ready`). The
 temporary zone is halted, uninstalled, deleted, and its zonepath removed on
 exit.
 
@@ -63,6 +64,9 @@ tests:
 
 # Cross-zone FD rejection test with synthetic and hardware providers:
 ./run-tests.sh --igfx --zones
+
+# Targeted cross-zone test only (attaches igfx, skips other hardware tests):
+./run-tests.sh --igfx-zones-only
 
 # Operator physical hotplug check (default timeout 120s):
 ./run-tests.sh --igfx-hotplug-wait 120

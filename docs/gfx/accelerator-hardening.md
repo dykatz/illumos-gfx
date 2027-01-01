@@ -57,7 +57,15 @@ BO/VM mappings; userspace still supplies no GPU command buffers.
   tables on failure; controlled `bringup_fault_inject` magic-BO hooks exercise
   DMA-bind failure, PTE-allocation failure, injected engine-stop failure,
   lost-interrupt timeout, and injected engine-reset failure without production
-  UAPI. Normal BOs are unaffected when the property is enabled.
+  UAPI. Normal BOs are unaffected when the property is enabled. The
+  reset-failure hook consumes the injected failure path without submitting an
+  invalid batch; `GDI_JOB_FLAG_TEST_FAULT` separately exercises real engine
+  fault detection/reset.
+- Provider `igfx` masks GT interrupts when marking the accelerator wedged and
+  restores the BCS user interrupt after successful reset recovery, so a stuck
+  engine fault source cannot storm the MSI vector during cleanup or recovery.
+  Injected `TEST_FAULT` jobs stop after one fault/reset instead of resubmitting
+  the invalid batch.
 - Provider `igfx` VM teardown keeps VM/page-table storage pinned while active
   jobs hold references, and cleanup releases any remaining VM references.
 - Core delegation creation requires `drv_priv(9F)` credentials (`EACCES`
@@ -148,10 +156,12 @@ The following are intentionally deferred rather than implemented here:
   `run-tests.sh --zones` / `--igfx --zones` now create a temporary non-global
   zone, expose the `gfx` device nodes to it, and attempt cross-zone imports
   for BO, fence, lease and delegation exports from a `zone_enter()` child,
-  followed by same-zone import verification. Static validation passed and the
-  synthetic `--zones` path passed (`gate-e-zone: ok vgfx bo fence lease
-  delegation crosszone samezone`); full `--igfx --zones` validation is pending
-  fault-matrix reset-failure cleanup investigation.
+  followed by same-zone import verification. Static validation passed and both
+  the synthetic `--zones` path and targeted `--igfx-zones-only` path passed
+  (`gate-e-zone: ok vgfx bo fence lease delegation crosszone samezone` and
+  `gate-e-zone: ok igfx bo fence lease delegation crosszone samezone`). Full
+  `--igfx --zones` validation is pending runtime validation of the engine-fault
+  hang fix below.
 
 ## Validation status
 

@@ -346,8 +346,9 @@ acceptance and Gate I ABI stabilization remain open.
   vnodes; they must be attached to `rootvfs` with `VN_SET_VFS_TYPE_DEV()` so
   `zone_enter`'s `files_can_change_zones`/`vn_can_change_zones` path sees a
   valid zone-safe `v_vfsp` (a NULL `v_vfsp` panics in `vfs_getops`). The
-  synthetic `--zones` path is runtime-validated; full `--igfx --zones`
-  validation is pending fault-matrix reset-failure cleanup investigation.
+  synthetic `--zones` path and targeted `--igfx-zones-only` path are
+  runtime-validated for both `vgfx` and `igfx`; full `--igfx --zones`
+  validation is pending runtime validation of the engine-fault hang fix.
 - Hostile-client/credential-boundary coverage uses unprivileged child
   processes (`setuid(65534)` when the harness runs tests as root), malformed
   ioctl sweeps, wrong-node checks, cross-open handle rejection and handle

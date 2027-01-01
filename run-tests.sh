@@ -34,6 +34,7 @@
 #   ./run-tests.sh --igfx [--] [/dev/gfx/displayN /dev/gfx/renderN]
 #   ./run-tests.sh --igfx-hotplug-wait [seconds]
 #   ./run-tests.sh --igfx-visual
+#   ./run-tests.sh --igfx-zones-only
 #
 
 set -eu
@@ -52,6 +53,7 @@ IGFX_MODE=0
 IGFX_HOTPLUG_WAIT=0
 IGFX_HOTPLUG_TIMEOUT=120
 IGFX_VISUAL=0
+IGFX_ZONE_ONLY=0
 IGFX_DEV_PATH=${IGFX_DEV_PATH:-/devices/pci@0,0/display@2}
 IGFX_PCI_ALIAS=${IGFX_PCI_ALIAS:-pci8086,5912}
 IGFX_RENDER_NODE=${IGFX_RENDER_NODE:-}
@@ -84,6 +86,9 @@ usage()
 	print ""
 	print "With --zones, create a temporary non-global zone, expose the gfx"
 	print "device nodes to it, and run the cross-zone FD rejection test."
+	print ""
+	print "With --igfx-zones-only, attach igfx and run only the temporary"
+	print "non-global-zone cross-zone test."
 	print ""
 	print "With --igfx-hotplug-wait, bind igfx display-only and run the"
 	print "operator physical disconnect/reconnect hotplug test."
@@ -1431,6 +1436,12 @@ while [ "$#" -gt 0 ]; do
 		IGFX_VISUAL=1
 		shift
 		;;
+	--igfx-zones-only)
+		IGFX_MODE=1
+		CROSS_ZONE=1
+		IGFX_ZONE_ONLY=1
+		shift
+		;;
 	--igfx-hotplug-wait)
 		IGFX_MODE=1
 		IGFX_HOTPLUG_WAIT=1
@@ -1481,6 +1492,17 @@ elif [ "$IGFX_HOTPLUG_WAIT" -eq 1 ]; then
 	igfx_setup display-only
 	run_test "$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE" --wait \
 	    "$IGFX_HOTPLUG_TIMEOUT"
+	igfx_cleanup
+elif [ "$IGFX_ZONE_ONLY" -eq 1 ]; then
+	if [ "$HAVE_PRIV" -ne 1 ]; then
+		print -u2 "Root or pfexec authority is required for --igfx-zones-only."
+		exit 1
+	fi
+	igfx_setup
+	if ! run_cross_zone_tests full; then
+		igfx_cleanup
+		exit 1
+	fi
 	igfx_cleanup
 elif [ "$IGFX_MODE" -eq 1 ]; then
 	if [ "$HAVE_PRIV" -ne 1 ]; then
