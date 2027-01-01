@@ -932,18 +932,40 @@ igfx_visual_run()
 	return 0
 }
 
+igfx_audio_log_count()
+{
+	if [ -r /var/adm/messages ]; then
+		grep -Ec "$1" /var/adm/messages 2>/dev/null || true
+	else
+		dmesg 2>/dev/null | grep -Ec "$1" || true
+	fi
+}
+
+igfx_audio_fail_count()
+{
+	igfx_audio_log_count \
+	    'igfx: audio (selftest (enable|disable) failed|enable readback failed|disable readback failed)'
+}
+
+igfx_audio_ok_count()
+{
+	igfx_audio_log_count 'igfx: audio selftest ok count='
+}
+
 igfx_audio_selftest_check()
 {
+	ok_before=${1:-0}
+	fail_before=${2:-0}
 	ok_after=0
 	fail_after=0
 
-	ok_after=$(dmesg 2>/dev/null | grep -c 'igfx: audio selftest ok count=' || true)
-	fail_after=$(dmesg 2>/dev/null | grep -Ec 'igfx: audio (selftest (enable|disable) failed|enable readback failed|disable readback failed)' || true)
-	if [ "$ok_after" -eq 0 ]; then
+	ok_after=$(igfx_audio_ok_count)
+	fail_after=$(igfx_audio_fail_count)
+	if [ "$ok_after" -le "$ok_before" ]; then
 		print -u2 "igfx audio selftest did not log success."
 		return 1
 	fi
-	if [ "$fail_after" -gt "${1:-0}" ]; then
+	if [ "$fail_after" -gt "$fail_before" ]; then
 		print -u2 "igfx audio selftest logged failure."
 		return 1
 	fi
@@ -952,7 +974,8 @@ igfx_audio_selftest_check()
 
 run_igfx_tests()
 {
-	audio_fail_before=$(dmesg 2>/dev/null | grep -Ec 'igfx: audio (selftest (enable|disable) failed|enable readback failed|disable readback failed)' || true)
+	audio_ok_before=$(igfx_audio_ok_count)
+	audio_fail_before=$(igfx_audio_fail_count)
 	igfx_setup
 	"$TESTDIR/gate_f_igfx_provider" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
@@ -983,7 +1006,7 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
 	igfx_recovery_withdrawal
-	igfx_audio_selftest_check "$audio_fail_before"
+	igfx_audio_selftest_check "$audio_ok_before" "$audio_fail_before"
 	igfx_cleanup
 
 	#
@@ -1005,7 +1028,8 @@ run_igfx_tests()
 	#
 	IGFX_RENDER_NODE=
 	IGFX_DISPLAY_NODE=
-	audio_fail_before=$(dmesg 2>/dev/null | grep -Ec 'igfx: audio (selftest (enable|disable) failed|enable readback failed|disable readback failed)' || true)
+	audio_ok_before=$(igfx_audio_ok_count)
+	audio_fail_before=$(igfx_audio_fail_count)
 	igfx_setup display-only
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_display_features" "$IGFX_DISPLAY_NODE"
@@ -1016,7 +1040,7 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
 	igfx_recovery_withdrawal
-	igfx_audio_selftest_check "$audio_fail_before"
+	igfx_audio_selftest_check "$audio_ok_before" "$audio_fail_before"
 }
 
 while [ "$#" -gt 0 ]; do

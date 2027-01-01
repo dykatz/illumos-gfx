@@ -253,10 +253,15 @@ test_timeouts(int fd, uint32_t vm, uint32_t bo)
 	(void) memset(&sc, 0, sizeof (sc));
 	(void) memset(&js, 0, sizeof (js));
 	(void) memset(&jp, 0, sizeof (jp));
-	if (expect_errno(submit_job(fd, GDI_JOB_FLAG_TEST_STUCK, vm, bo,
-	    0x104, 0, GDI_JOB_TIMEOUT_MAX_NS + 1, &js), EINVAL,
+	js.gjs_flags = GDI_JOB_FLAG_TEST_STUCK;
+	js.gjs_vm_handle = vm;
+	js.gjs_bo_handle = bo;
+	js.gjs_token = 0x104;
+	js.gjs_timeout_ns = GDI_JOB_TIMEOUT_MAX_NS + 1;
+	if (expect_errno(gdi_job_submit(fd, &js), EINVAL,
 	    "oversized timeout") != 0)
 		goto out;
+	(void) memset(&js, 0, sizeof (js));
 	if (submit_job(fd, GDI_JOB_FLAG_TEST_STUCK, vm, bo, 0x105,
 	    0, ms(100), &js) != 0 ||
 	    js.gjs_state != GDI_JOB_STATE_ACTIVE) {
