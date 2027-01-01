@@ -106,6 +106,7 @@ child_lifecycle(const char *path)
 	gdi_ioc_vm_create_t vmc;
 	gdi_ioc_job_submit_t js;
 	uint32_t vm;
+	uint32_t map;
 	int i;
 	int rc = -1;
 
@@ -121,7 +122,11 @@ child_lifecycle(const char *path)
 		    &vmc), "child VM") != 0)
 			goto out;
 		vm = vmc.gvc_handle;
-		if (submit_stuck(fd, vm, bo.gbc_handle,
+		if (expect_ok(gdi_vm_bind(fd, vm, bo.gbc_handle,
+		    0x00200000ULL, (uint64_t)page_size * 2,
+		    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
+		    "child bind") != 0 ||
+		    submit_stuck(fd, vm, bo.gbc_handle,
 		    0x5000 + (uint64_t)i + 1, &js) != 0)
 			goto out;
 		if (i & 1) {
@@ -163,6 +168,7 @@ main(int argc, char *argv[])
 	uint64_t cur = 0;
 	uint64_t global_cur = 0;
 	uint32_t vm = 0;
+	uint32_t map = 0;
 	uint32_t bo_handle = 0;
 	uint32_t queue = 0;
 	uint32_t dep = 0;
@@ -197,6 +203,10 @@ main(int argc, char *argv[])
 	    NULL, 0, &bo), "BO create") != 0 ||
 	    expect_ok(gdi_vm_create(render, (uint64_t)page_size * 64,
 	    &vmc), "VM create") != 0 ||
+	    expect_ok(gdi_vm_bind(render, vmc.gvc_handle, bo.gbc_handle,
+	    0x00200000ULL, (uint64_t)page_size * 2,
+	    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
+	    "VM bind") != 0 ||
 	    expect_ok(gdi_queue_create(render, 0, 0, 4, &qc),
 	    "queue create") != 0)
 		goto out;
