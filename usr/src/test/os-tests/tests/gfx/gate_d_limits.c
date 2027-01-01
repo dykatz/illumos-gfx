@@ -70,10 +70,12 @@ test_sync_limit(int fd)
 {
 	uint32_t handles[GDI_SYNC_MAX_PER_CLIENT];
 	gdi_ioc_sync_create_t sc;
+	gdi_ioc_sync_query_t sq;
 	uint32_t i;
 	int rc = -1;
 
 	(void) memset(&sc, 0, sizeof (sc));
+	(void) memset(&sq, 0, sizeof (sq));
 	for (i = 0; i < GDI_SYNC_MAX_PER_CLIENT; i++) {
 		if (expect_ok(gdi_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0,
 		    0, &sc), "sync create") != 0) {
@@ -90,7 +92,7 @@ test_sync_limit(int fd)
 	    "destroy sync") != 0 ||
 	    expect_ok(gdi_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &sc), "sync create after destroy") != 0 ||
-	    expect_errno(gdi_sync_query(fd, handles[0], NULL), EBADF,
+	    expect_errno(gdi_sync_query(fd, handles[0], &sq), EBADF,
 	    "stale sync handle") != 0)
 		goto out;
 	handles[0] = sc.gsc_handle;
