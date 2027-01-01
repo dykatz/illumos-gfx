@@ -184,6 +184,9 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_modes" \
 		    "$TESTDIR/gate_f_igfx_modes.o" \
 		    "$TESTDIR/gate_f_igfx_modes.d" \
+		    "$TESTDIR/gate_f_igfx_audio" \
+		    "$TESTDIR/gate_f_igfx_audio.o" \
+		    "$TESTDIR/gate_f_igfx_audio.d" \
 		    "$TESTDIR/gate_f_igfx_modeset" \
 		    "$TESTDIR/gate_f_igfx_modeset.o" \
 		    "$TESTDIR/gate_f_igfx_modeset.d" \
@@ -474,6 +477,7 @@ run_synthetic_tests()
 	"$TESTDIR/gate_e_split" "$@"
 	"$TESTDIR/gate_e_leases" "$@"
 	"$TESTDIR/gate_e_authority" "$@"
+	"$TESTDIR/gate_f_igfx_edid"
 }
 
 build_devctl_helper()
@@ -906,6 +910,7 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_audio" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modeset" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
@@ -937,6 +942,7 @@ run_igfx_tests()
 	igfx_setup display-only
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_audio" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modeset" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"

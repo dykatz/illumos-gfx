@@ -15,7 +15,7 @@
 #include <sys/gdi/gdi_memory_provider.h>
 
 #define	GDI_DISPLAY_PROVIDER_VERSION	3
-#define	GDI_DISPLAY_OPS_VERSION		3
+#define	GDI_DISPLAY_OPS_VERSION		4
 
 #define	GDI_DISPLAY_COMPLETE_OK		0U
 #define	GDI_DISPLAY_COMPLETE_ERROR	1U
@@ -78,6 +78,14 @@ struct gdi_display_ops {
 	int (*gdo_get_modes)(void *priv, uint32_t connector_id,
 	    gdi_display_mode_desc_t *modes, uint32_t max_modes,
 	    uint32_t *countp);
+	/*
+	 * Optional connector display-audio capability query.  Invoked with
+	 * the core lock held; must not sleep, allocate blocking memory or
+	 * call core entry points.  The provider fills a zeroed descriptor
+	 * with current ELD/audio summary state for the connector.
+	 */
+	int (*gdo_get_audio)(void *priv, uint32_t connector_id,
+	    gdi_display_audio_desc_t *desc);
 };
 
 struct gdi_display_provider {

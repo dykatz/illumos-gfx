@@ -92,6 +92,67 @@ typedef struct gdi_ioc_display_modes {
 	gdi_display_mode_desc_t gdm_modes[GDI_DISPLAY_MAX_MODES];
 } gdi_ioc_display_modes_t;
 
+/*
+ * Display audio endpoint capability query.  The provider reports connector
+ * audio support as an ELD (EDID-Like Data) blob plus parsed summary fields.
+ * This is display-side state only; connecting an audio driver is a separate
+ * consumer contract.  The raw ELD is capped at the HDA ELD buffer maximum.
+ */
+#define	GDI_DISPLAY_AUDIO_VERSION	1
+#define	GDI_DISPLAY_AUDIO_ELD_MAX	96U
+#define	GDI_DISPLAY_AUDIO_FLAG_PRESENT		0x00000001U
+#define	GDI_DISPLAY_AUDIO_FLAG_ELD_VALID	0x00000002U
+#define	GDI_DISPLAY_AUDIO_FLAGS_MASK		\
+	(GDI_DISPLAY_AUDIO_FLAG_PRESENT | \
+	GDI_DISPLAY_AUDIO_FLAG_ELD_VALID)
+
+#define	GDI_DISPLAY_AUDIO_RATE_32K	(1U << 0)
+#define	GDI_DISPLAY_AUDIO_RATE_44K1	(1U << 1)
+#define	GDI_DISPLAY_AUDIO_RATE_48K	(1U << 2)
+#define	GDI_DISPLAY_AUDIO_RATE_88K2	(1U << 3)
+#define	GDI_DISPLAY_AUDIO_RATE_96K	(1U << 4)
+#define	GDI_DISPLAY_AUDIO_RATE_176K4	(1U << 5)
+#define	GDI_DISPLAY_AUDIO_RATE_192K	(1U << 6)
+#define	GDI_DISPLAY_AUDIO_RATE_MASK	0x7fU
+
+/*
+ * CEA-861 audio format codes are represented as a bitmask with bit N set
+ * for format code N (1 = LPCM, 2 = AC-3, ...).  Format code 0 is reserved.
+ */
+#define	GDI_DISPLAY_AUDIO_FORMAT_LPCM	(1U << 1)
+#define	GDI_DISPLAY_AUDIO_FORMATS_MASK	0x0000fffeU
+#define	GDI_DISPLAY_AUDIO_SPEAKER_MASK	0x7fU
+#define	GDI_DISPLAY_AUDIO_MAX_CHANNELS	32U
+
+typedef struct gdi_display_audio_desc {
+	uint32_t gdad_flags;
+	uint32_t gdad_eld_size;
+	uint32_t gdad_sad_count;
+	uint32_t gdad_speaker_mask;
+	uint32_t gdad_max_channels;
+	uint32_t gdad_sample_rates;
+	uint32_t gdad_formats;
+	uint32_t gdad_reserved0;
+	uint8_t gdad_eld[GDI_DISPLAY_AUDIO_ELD_MAX];
+} gdi_display_audio_desc_t;
+
+typedef struct gdi_ioc_display_audio {
+	uint32_t gda_size;
+	uint32_t gda_version;
+	uint32_t gda_connector_id;
+	uint32_t gda_flags;
+	uint32_t gda_eld_size;
+	uint32_t gda_sad_count;
+	uint32_t gda_speaker_mask;
+	uint32_t gda_max_channels;
+	uint32_t gda_sample_rates;
+	uint32_t gda_formats;
+	uint32_t gda_reserved0;
+	uint32_t gda_reserved1;
+	uint32_t gda_reserved2;
+	uint8_t gda_eld[GDI_DISPLAY_AUDIO_ELD_MAX];
+} gdi_ioc_display_audio_t;
+
 typedef struct gdi_display_connector_desc {
 	uint32_t gdcd_id;
 	uint32_t gdcd_type;
@@ -392,5 +453,7 @@ typedef struct gdi_ioc_display_event_read {
 	    gdi_ioc_display_lease_t)
 #define	GDI_IOC_DISPLAY_MODES		_IOWR('G', 0x5f, \
 	    gdi_ioc_display_modes_t)
+#define	GDI_IOC_DISPLAY_AUDIO		_IOWR('G', 0x60, \
+	    gdi_ioc_display_audio_t)
 
 #endif /* _SYS_GDI_GDI_DISPLAY_H */

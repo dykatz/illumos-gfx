@@ -167,7 +167,10 @@ display state. The phases are:
 - Complete manual visual/console acceptance for all supported modes and
   record the result.
 - Decide and document HDMI audio scope (currently explicitly unsupported in
-  the restricted display-only path; no HDA integration).
+  the restricted display-only path; no HDA integration). Display-side
+  audio/ELD query groundwork is implemented in `gdi`/`igfx` without an
+  `audiohd` consumer; consumer binding, GPU audio register programming and
+  playback remain pending (see `docs/gfx/igfx-hdmi-audio-investigation.md`).
 - Keep `I02`/`C10` claims limited to the restricted single HDMIB/DDI B/
   transcoder A path until visual acceptance and broader display scope are
   complete.

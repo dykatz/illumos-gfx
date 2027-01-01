@@ -598,7 +598,15 @@ display-only cycles, with 43 successful display restores, zero restore
 failures/mismatches, zero pipe-off timeouts and two successful accelerator
 resets. HDMI audio is explicitly outside the restricted display-only path
 (no HDA integration); initial architecture investigation is recorded in
-`docs/gfx/igfx-hdmi-audio-investigation.md`. P0.3 display-lifecycle hardening is hardware-validated: an approved
+`docs/gfx/igfx-hdmi-audio-investigation.md`. Display-side groundwork is
+implemented without an `audiohd` consumer: `gdi` ops v4 adds `gdo_get_audio`
+and `GDI_IOC_DISPLAY_AUDIO` with core ELD validation; `igfx_edid` parses CEA
+audio/speaker/HDMI-VSDB blocks and builds a CEA-861D ELD; `igfx` reads the
+first CEA extension, stores per-connector audio/ELD state, exposes it through
+the query and clears it on disconnect; `gate_f_igfx_edid` and
+`gate_e_display` cover the synthetic contract, and `gate_f_igfx_audio` adds a
+hardware display-audio query test.  Audio consumer binding, GPU display-audio
+register programming and actual `audiohd` playback remain pending. P0.3 display-lifecycle hardening is hardware-validated: an approved
 `./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only
 cycles, with no render node or accelerator setup in display-only mode,
 repeated enable/disable cycles, controlled replacement-failure rollback

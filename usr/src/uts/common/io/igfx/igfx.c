@@ -22,9 +22,10 @@
  * restricted HDMIB/DDI B/transcoder A path, EDID mode discovery and explicit
  * progressive HDMI modesetting with DPLL1/DDI/pipe/plane programming and
  * AVI/GCP infoframes; selected-connector hotplug polling and connector-status
- * notifications are implemented.  Visual console observation, HDMI audio and
- * full GPUVM isolation/security remain incomplete.  Unprivileged submission
- * is not implemented.
+ * notifications are implemented, and connector display-audio/ELD capability
+ * queries are exposed through gdi.  Visual console observation, HDMI audio
+ * playback/audiohd integration and full GPUVM isolation/security remain
+ * incomplete.  Unprivileged submission is not implemented.
  */
 
 #include <sys/types.h>
@@ -63,7 +64,6 @@
 #define	IGFX_PROBE_MAP_LEN	4096
 #define	IGFX_BAR0_MAP_LEN	0x01000000
 #define	IGFX_FW_MAX_DOMAINS	3
-#define	IGFX_EDID_BLOCK_SIZE	128U
 #define	IGFX_EDID_SLAVE_ADDR	0x50U
 #define	IGFX_GMBUS_POLL_USECS	100
 #define	IGFX_GMBUS_POLL_COUNT	500
@@ -216,6 +216,8 @@ struct igfx_state {
 	    is_connector_modes[GDI_DISPLAY_MAX_CONNECTORS]
 	    [GDI_DISPLAY_MAX_MODES];
 	uint32_t	is_connector_mode_counts[GDI_DISPLAY_MAX_CONNECTORS];
+	gdi_display_audio_desc_t
+	    is_connector_audio[GDI_DISPLAY_MAX_CONNECTORS];
 	uint8_t		is_connector_ddc[GDI_DISPLAY_MAX_CONNECTORS];
 	uint32_t	is_connector_count;
 	uint32_t	is_head_count;
@@ -2560,7 +2562,8 @@ igfx_gmbus_clear_error(igfx_state_t *st, int rc)
 }
 
 static int
-igfx_gmbus_read_edid(igfx_state_t *st, uint8_t ddc_pin, uint8_t *buf)
+igfx_gmbus_read_edid_block(igfx_state_t *st, uint8_t ddc_pin,
+    uint32_t index, uint8_t *buf)
 {
 	uint32_t gmbus1;
 	uint32_t val;
@@ -2583,6 +2586,7 @@ igfx_gmbus_read_edid(igfx_state_t *st, uint8_t ddc_pin, uint8_t *buf)
 	igfx_mmio_write32(st, IGFX_GMBUS0,
 	    (uint32_t)ddc_pin | IGFX_GMBUS_RATE_100KHZ);
 	gmbus1 = IGFX_GMBUS_CYCLE_INDEX | IGFX_GMBUS_CYCLE_WAIT |
+	    (index << IGFX_GMBUS_SLAVE_INDEX_SHIFT) |
 	    (len << IGFX_GMBUS_BYTE_COUNT_SHIFT) |
 	    (IGFX_EDID_SLAVE_ADDR << IGFX_GMBUS_SLAVE_ADDR_SHIFT) |
 	    IGFX_GMBUS_SLAVE_READ | IGFX_GMBUS_SW_RDY;
@@ -2611,6 +2615,31 @@ igfx_gmbus_read_edid(igfx_state_t *st, uint8_t ddc_pin, uint8_t *buf)
 	igfx_mmio_write32(st, IGFX_GMBUS0, 0);
 	igfx_mmio_write32(st, IGFX_SDEIIR,
 	    IGFX_SDE_GMBUS_CPT | IGFX_SDE_GMBUS);
+	return (0);
+}
+
+static int
+igfx_gmbus_read_edid(igfx_state_t *st, uint8_t ddc_pin, uint8_t *buf,
+    uint32_t *lenp)
+{
+	uint32_t len = IGFX_EDID_BLOCK_SIZE;
+	int rc;
+
+	if (buf == NULL || lenp == NULL)
+		return (-EINVAL);
+	(void) memset(buf, 0, IGFX_EDID_READ_SIZE);
+	rc = igfx_gmbus_read_edid_block(st, ddc_pin, 0, buf);
+	if (rc != 0) {
+		*lenp = 0;
+		return (rc);
+	}
+	if (buf[126] != 0) {
+		rc = igfx_gmbus_read_edid_block(st, ddc_pin,
+		    IGFX_EDID_BLOCK_SIZE, buf + IGFX_EDID_BLOCK_SIZE);
+		if (rc == 0)
+			len = IGFX_EDID_READ_SIZE;
+	}
+	*lenp = len;
 	return (0);
 }
 
@@ -3634,6 +3663,25 @@ igfx_display_get_modes(void *priv, uint32_t connector_id,
 }
 
 static int
+igfx_display_get_audio(void *priv, uint32_t connector_id,
+    gdi_display_audio_desc_t *desc)
+{
+	igfx_state_t *st = priv;
+
+	if (st == NULL || desc == NULL)
+		return (EINVAL);
+	mutex_enter(&st->is_display_lock);
+	if (connector_id >= st->is_connector_count) {
+		mutex_exit(&st->is_display_lock);
+		return (ENOENT);
+	}
+	(void) memcpy(desc, &st->is_connector_audio[connector_id],
+	    sizeof (*desc));
+	mutex_exit(&st->is_display_lock);
+	return (0);
+}
+
+static int
 igfx_display_validate_plane(igfx_state_t *st,
     const gdi_display_state_plane_t *plane)
 {
@@ -3869,14 +3917,13 @@ igfx_display_mode_flags(uint32_t edid_flags)
 
 static void
 igfx_display_store_edid_modes(igfx_state_t *st, uint32_t connector_id,
-    const uint8_t *edid)
+    const uint8_t *edid, uint32_t edid_len)
 {
 	igfx_edid_info_t info;
 	uint32_t i;
 
 	st->is_connector_mode_counts[connector_id] = 0;
-	if (igfx_edid_parse(edid, IGFX_EDID_BLOCK_SIZE,
-	    &info) != 0)
+	if (igfx_edid_parse(edid, edid_len, &info) != 0)
 		return;
 	for (i = 0; i < info.iei_mode_count &&
 	    i < GDI_DISPLAY_MAX_MODES; i++) {
@@ -3906,6 +3953,32 @@ igfx_display_store_edid_modes(igfx_state_t *st, uint32_t connector_id,
 	}
 }
 
+static void
+igfx_display_store_edid_audio(igfx_state_t *st, uint32_t connector_id,
+    const uint8_t *edid, uint32_t edid_len)
+{
+	igfx_edid_audio_t audio;
+	gdi_display_audio_desc_t *desc =
+	    &st->is_connector_audio[connector_id];
+
+	(void) memset(desc, 0, sizeof (*desc));
+	if (igfx_edid_parse_audio(edid, edid_len, &audio) != 0 ||
+	    !audio.iea_present)
+		return;
+	desc->gdad_flags = GDI_DISPLAY_AUDIO_FLAG_PRESENT;
+	if (audio.iea_eld_valid) {
+		desc->gdad_flags |= GDI_DISPLAY_AUDIO_FLAG_ELD_VALID;
+		desc->gdad_eld_size = audio.iea_eld_size;
+		desc->gdad_sad_count = audio.iea_sad_count;
+		desc->gdad_speaker_mask = audio.iea_speaker_mask;
+		desc->gdad_max_channels = audio.iea_max_channels;
+		desc->gdad_sample_rates = audio.iea_sample_rates;
+		desc->gdad_formats = audio.iea_formats;
+		(void) memcpy(desc->gdad_eld, audio.iea_eld,
+		    audio.iea_eld_size);
+	}
+}
+
 static int
 igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 {
@@ -3925,6 +3998,8 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	    sizeof (st->is_connector_mode_counts));
 	(void) memset(st->is_connector_ddc, 0,
 	    sizeof (st->is_connector_ddc));
+	(void) memset(st->is_connector_audio, 0,
+	    sizeof (st->is_connector_audio));
 	if (vbt == NULL || !vbt->ivi_found || !vbt->ivi_bdb_found)
 		return (-1);
 	for (i = 0; i < vbt->ivi_child_count; i++) {
@@ -3932,7 +4007,8 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		gdi_display_connector_desc_t *conn;
 		gdi_display_head_desc_t *head;
 		gdi_display_plane_desc_t *plane;
-		uint8_t edid[IGFX_EDID_BLOCK_SIZE];
+		uint8_t edid[IGFX_EDID_READ_SIZE];
+		uint32_t edid_len = 0;
 		uint32_t ddi_buf;
 		uint32_t ddi_tp;
 		uint32_t type;
@@ -3959,16 +4035,25 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		    "igfx-%s", igfx_vbt_port_name(child->ivc_dvo_port));
 		(void) memset(edid, 0, sizeof (edid));
 		edid_rc = igfx_gmbus_read_edid(st, child->ivc_ddc_pin,
-		    edid);
+		    edid, &edid_len);
 		if (edid_rc == 0 && igfx_edid_valid(edid)) {
 			conn->gdcd_status = GDI_DISPLAY_CONNECTOR_CONNECTED;
-			igfx_display_store_edid_modes(st, count, edid);
+			igfx_display_store_edid_modes(st, count, edid,
+			    edid_len);
+			igfx_display_store_edid_audio(st, count, edid,
+			    edid_len);
 			cmn_err(CE_NOTE,
 			    "igfx: connector %s port=%s ddc=%u edid=present "
-			    "modes=%u", conn->gdcd_name,
+			    "modes=%u audio=%s sads=%u eld=%u",
+			    conn->gdcd_name,
 			    igfx_vbt_port_name(child->ivc_dvo_port),
 			    child->ivc_ddc_pin,
-			    st->is_connector_mode_counts[count]);
+			    st->is_connector_mode_counts[count],
+			    (st->is_connector_audio[count].gdad_flags &
+			    GDI_DISPLAY_AUDIO_FLAG_PRESENT) != 0 ?
+			    "present" : "absent",
+			    st->is_connector_audio[count].gdad_sad_count,
+			    st->is_connector_audio[count].gdad_eld_size);
 			for (mode_i = 0; mode_i <
 			    st->is_connector_mode_counts[count]; mode_i++) {
 				const gdi_display_mode_desc_t *dm =
@@ -4249,6 +4334,7 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	st->is_display_ops.gdo_set_power = igfx_display_set_power;
 	st->is_display_ops.gdo_reset = igfx_display_reset;
 	st->is_display_ops.gdo_get_modes = igfx_display_get_modes;
+	st->is_display_ops.gdo_get_audio = igfx_display_get_audio;
 	(void) memset(&st->is_display_provider, 0,
 	    sizeof (st->is_display_provider));
 	st->is_display_provider.gdp_size = sizeof (gdi_display_provider_t);
@@ -4278,7 +4364,8 @@ igfx_display_register(igfx_state_t *st)
 static void
 igfx_display_hotplug_poll(igfx_state_t *st)
 {
-	uint8_t edid[IGFX_EDID_BLOCK_SIZE];
+	uint8_t edid[IGFX_EDID_READ_SIZE];
+	uint32_t edid_len = 0;
 	uint32_t selected;
 	uint32_t ddc;
 	uint32_t old_status;
@@ -4296,7 +4383,7 @@ igfx_display_hotplug_poll(igfx_state_t *st)
 	mutex_exit(&st->is_display_lock);
 
 	(void) memset(edid, 0, sizeof (edid));
-	rc = igfx_gmbus_read_edid(st, ddc, edid);
+	rc = igfx_gmbus_read_edid(st, ddc, edid, &edid_len);
 	new_status = (rc == 0 && igfx_edid_valid(edid)) ?
 	    GDI_DISPLAY_CONNECTOR_CONNECTED :
 	    GDI_DISPLAY_CONNECTOR_DISCONNECTED;
@@ -4316,13 +4403,24 @@ igfx_display_hotplug_poll(igfx_state_t *st)
 		st->is_hotplug_retry = B_FALSE;
 		st->is_connectors[selected].gdcd_status = new_status;
 		if (new_status == GDI_DISPLAY_CONNECTOR_CONNECTED) {
-			igfx_display_store_edid_modes(st, selected, edid);
+			igfx_display_store_edid_modes(st, selected, edid,
+			    edid_len);
+			igfx_display_store_edid_audio(st, selected, edid,
+			    edid_len);
 			cmn_err(CE_NOTE,
-			    "igfx: connector %s hotplug connected modes=%u",
+			    "igfx: connector %s hotplug connected modes=%u "
+			    "audio=%s sads=%u eld=%u",
 			    st->is_connectors[selected].gdcd_name,
-			    st->is_connector_mode_counts[selected]);
+			    st->is_connector_mode_counts[selected],
+			    (st->is_connector_audio[selected].gdad_flags &
+			    GDI_DISPLAY_AUDIO_FLAG_PRESENT) != 0 ?
+			    "present" : "absent",
+			    st->is_connector_audio[selected].gdad_sad_count,
+			    st->is_connector_audio[selected].gdad_eld_size);
 		} else {
 			st->is_connector_mode_counts[selected] = 0;
+			(void) memset(&st->is_connector_audio[selected], 0,
+			    sizeof (st->is_connector_audio[selected]));
 			cmn_err(CE_NOTE,
 			    "igfx: connector %s hotplug disconnected "
 			    "reason=%s",

@@ -19,7 +19,15 @@
 
 #include <sys/types.h>
 
+#define	IGFX_EDID_BLOCK_SIZE		128U
+#define	IGFX_EDID_READ_SIZE		256U
 #define	IGFX_EDID_MAX_MODES		16U
+#define	IGFX_EDID_MAX_SADS		15U
+#define	IGFX_EDID_ELD_MAX		96U
+#define	IGFX_EDID_AUDIO_RATE_MASK	0x7fU
+#define	IGFX_EDID_AUDIO_FORMATS_MASK	0x0000fffeU
+#define	IGFX_EDID_AUDIO_SPEAKER_MASK	0x7fU
+#define	IGFX_EDID_AUDIO_MAX_CHANNELS	32U
 #define	IGFX_EDID_MODE_INTERLACED	0x00000001U
 #define	IGFX_EDID_MODE_HSYNC_POSITIVE	0x00000002U
 #define	IGFX_EDID_MODE_VSYNC_POSITIVE	0x00000004U
@@ -46,6 +54,19 @@ typedef struct igfx_edid_info {
 	igfx_edid_mode_t iei_modes[IGFX_EDID_MAX_MODES];
 } igfx_edid_info_t;
 
+typedef struct igfx_edid_audio {
+	uint32_t	iea_present;
+	uint32_t	iea_eld_valid;
+	uint32_t	iea_eld_size;
+	uint32_t	iea_sad_count;
+	uint32_t	iea_speaker_mask;
+	uint32_t	iea_max_channels;
+	uint32_t	iea_sample_rates;
+	uint32_t	iea_formats;
+	uint8_t		iea_eld[IGFX_EDID_ELD_MAX];
+} igfx_edid_audio_t;
+
 int igfx_edid_parse(const uint8_t *, uint32_t, igfx_edid_info_t *);
+int igfx_edid_parse_audio(const uint8_t *, uint32_t, igfx_edid_audio_t *);
 
 #endif /* _IGFX_EDID_H */

@@ -448,6 +448,40 @@ vgfx_display_reset(void *arg)
 	return (0);
 }
 
+static const uint8_t vgfx_display_audio_eld[] = {
+	0x10, 0x00, 0x05, 0x00,		/* ELD header, baseline len 5 */
+	0x60, 0x10, 0x00, 0x01,		/* CEA rev 3, 1 SAD, HDMI, FL/FR */
+	0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00,
+	0x4c, 0x2d, 0x01, 0x00,		/* manufacturer/product bytes */
+	0x09, 0x07, 0x01, 0x00		/* LPCM 2ch, 32/44.1/48k, 16-bit */
+};
+
+static int
+vgfx_display_get_audio(void *arg, uint32_t connector_id,
+    gdi_display_audio_desc_t *desc)
+{
+	vgfx_state_t *st = arg;
+
+	if (st == NULL || desc == NULL)
+		return (EINVAL);
+	if (connector_id != 0)
+		return (ENOENT);
+	desc->gdad_flags = GDI_DISPLAY_AUDIO_FLAG_PRESENT |
+	    GDI_DISPLAY_AUDIO_FLAG_ELD_VALID;
+	desc->gdad_eld_size = sizeof (vgfx_display_audio_eld);
+	desc->gdad_sad_count = 1;
+	desc->gdad_speaker_mask = 0x01;
+	desc->gdad_max_channels = 2;
+	desc->gdad_sample_rates = GDI_DISPLAY_AUDIO_RATE_32K |
+	    GDI_DISPLAY_AUDIO_RATE_44K1 | GDI_DISPLAY_AUDIO_RATE_48K;
+	desc->gdad_formats = GDI_DISPLAY_AUDIO_FORMAT_LPCM;
+	desc->gdad_reserved0 = 0;
+	(void) memcpy(desc->gdad_eld, vgfx_display_audio_eld,
+	    sizeof (vgfx_display_audio_eld));
+	return (0);
+}
+
 static void
 vgfx_init_domain(gdi_memory_domain_t *domain, const char *name,
     const char *provider, uint32_t owner, uint32_t capabilities,
@@ -523,6 +557,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_display_ops.gdo_disable_scanout = vgfx_display_disable_scanout;
 	st->vs_display_ops.gdo_set_power = vgfx_display_set_power;
 	st->vs_display_ops.gdo_reset = vgfx_display_reset;
+	st->vs_display_ops.gdo_get_audio = vgfx_display_get_audio;
 
 	st->vs_display_provider.gdp_size = sizeof (gdi_display_provider_t);
 	st->vs_display_provider.gdp_version = GDI_DISPLAY_PROVIDER_VERSION;

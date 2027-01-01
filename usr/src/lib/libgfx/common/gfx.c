@@ -709,6 +709,26 @@ gdi_display_modes(int fd, uint32_t connector_id,
 }
 
 int
+gdi_display_audio(int fd, uint32_t connector_id,
+    gdi_ioc_display_audio_t *out)
+{
+	gdi_ioc_display_audio_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gda_size = sizeof (ent);
+	ent.gda_version = GDI_DISPLAY_AUDIO_VERSION;
+	ent.gda_connector_id = connector_id;
+	if (ioctl(fd, GDI_IOC_DISPLAY_AUDIO, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
 gdi_display_owner_acquire(int fd, uint32_t flags,
     gdi_ioc_display_owner_t *out)
 {

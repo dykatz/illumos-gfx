@@ -524,6 +524,7 @@ static int gdi_display_scanout_release_locked(gdi_provider_inst_t *,
     boolean_t);
 static int gdi_ioc_display_topology(dev_t, intptr_t, int);
 static int gdi_ioc_display_modes(dev_t, intptr_t, int);
+static int gdi_ioc_display_audio(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_acquire(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_release(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_query(dev_t, intptr_t, int);
@@ -6006,6 +6007,145 @@ gdi_ioc_display_modes(dev_t dev, intptr_t arg, int mode)
 }
 
 static int
+gdi_display_audio_validate(const gdi_display_audio_desc_t *desc)
+{
+	uint32_t baseline;
+	uint32_t mnl;
+	uint32_t sad_count;
+	uint32_t required;
+	uint32_t i;
+
+	if (desc == NULL || desc->gdad_reserved0 != 0 ||
+	    (desc->gdad_flags & ~GDI_DISPLAY_AUDIO_FLAGS_MASK) != 0)
+		return (EIO);
+	if ((desc->gdad_flags & GDI_DISPLAY_AUDIO_FLAG_PRESENT) == 0) {
+		if (desc->gdad_flags != 0 || desc->gdad_eld_size != 0 ||
+		    desc->gdad_sad_count != 0 ||
+		    desc->gdad_speaker_mask != 0 ||
+		    desc->gdad_max_channels != 0 ||
+		    desc->gdad_sample_rates != 0 ||
+		    desc->gdad_formats != 0)
+			return (EIO);
+		return (0);
+	}
+	if ((desc->gdad_flags & GDI_DISPLAY_AUDIO_FLAG_ELD_VALID) == 0) {
+		if (desc->gdad_eld_size != 0 ||
+		    desc->gdad_sad_count != 0 ||
+		    desc->gdad_speaker_mask != 0 ||
+		    desc->gdad_max_channels != 0 ||
+		    desc->gdad_sample_rates != 0 ||
+		    desc->gdad_formats != 0)
+			return (EIO);
+		return (0);
+	}
+	if (desc->gdad_eld_size < 4 ||
+	    desc->gdad_eld_size > GDI_DISPLAY_AUDIO_ELD_MAX ||
+	    (desc->gdad_eld_size & 3U) != 0)
+		return (EIO);
+	if ((desc->gdad_eld[0] & 0xf8U) != (2U << 3))
+		return (EIO);
+	baseline = desc->gdad_eld[2];
+	if (baseline == 0 || 4U + baseline * 4U != desc->gdad_eld_size)
+		return (EIO);
+	mnl = desc->gdad_eld[4] & 0x1fU;
+	if (mnl > 16U)
+		return (EIO);
+	sad_count = desc->gdad_eld[5] >> 4;
+	if (sad_count != desc->gdad_sad_count || sad_count > 15U)
+		return (EIO);
+	required = 20U - 4U + mnl + sad_count * 3U;
+	if ((required + 3U) / 4U != baseline)
+		return (EIO);
+	if (desc->gdad_speaker_mask != (desc->gdad_eld[7] & 0x7fU) ||
+	    desc->gdad_speaker_mask > GDI_DISPLAY_AUDIO_SPEAKER_MASK)
+		return (EIO);
+	if ((desc->gdad_sample_rates & ~GDI_DISPLAY_AUDIO_RATE_MASK) != 0 ||
+	    (desc->gdad_formats & ~GDI_DISPLAY_AUDIO_FORMATS_MASK) != 0 ||
+	    desc->gdad_max_channels > GDI_DISPLAY_AUDIO_MAX_CHANNELS)
+		return (EIO);
+	for (i = desc->gdad_eld_size; i < GDI_DISPLAY_AUDIO_ELD_MAX; i++) {
+		if (desc->gdad_eld[i] != 0)
+			return (EIO);
+	}
+	return (0);
+}
+
+static int
+gdi_ioc_display_audio(dev_t dev, intptr_t arg, int mode)
+{
+	gdi_ioc_display_audio_t ent;
+	gdi_display_audio_desc_t desc;
+	gdi_open_t *op;
+	gdi_provider_inst_t *p;
+	uint32_t i;
+	boolean_t found = B_FALSE;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gda_size != sizeof (ent) ||
+	    ent.gda_version != GDI_DISPLAY_AUDIO_VERSION ||
+	    ent.gda_reserved0 != 0 || ent.gda_reserved1 != 0 ||
+	    ent.gda_reserved2 != 0)
+		return (EINVAL);
+
+	mutex_enter(&gdi_lock);
+	op = gdi_open_find_locked(getminor(dev));
+	error = gdi_open_display_role_locked(op);
+	if (error == 0 && op->go_provider->gpi_withdrawn)
+		error = ENXIO;
+	if (error != 0) {
+		mutex_exit(&gdi_lock);
+		return (error);
+	}
+	p = op->go_provider;
+	for (i = 0; i < p->gpi_connector_count; i++) {
+		if (p->gpi_connectors[i].gdcd_id == ent.gda_connector_id) {
+			found = B_TRUE;
+			break;
+		}
+	}
+	if (!found) {
+		mutex_exit(&gdi_lock);
+		return (ENOENT);
+	}
+	if (!p->gpi_has_display_ops ||
+	    p->gpi_display_ops.gdo_get_audio == NULL) {
+		mutex_exit(&gdi_lock);
+		return (ENOTSUP);
+	}
+	(void) memset(&desc, 0, sizeof (desc));
+	error = p->gpi_display_ops.gdo_get_audio(p->gpi_display_priv,
+	    ent.gda_connector_id, &desc);
+	if (error == 0)
+		error = gdi_display_audio_validate(&desc);
+	if (error != 0) {
+		mutex_exit(&gdi_lock);
+		return (error);
+	}
+	(void) memset(ent.gda_eld, 0, sizeof (ent.gda_eld));
+	ent.gda_flags = desc.gdad_flags;
+	ent.gda_eld_size = desc.gdad_eld_size;
+	ent.gda_sad_count = desc.gdad_sad_count;
+	ent.gda_speaker_mask = desc.gdad_speaker_mask;
+	ent.gda_max_channels = desc.gdad_max_channels;
+	ent.gda_sample_rates = desc.gdad_sample_rates;
+	ent.gda_formats = desc.gdad_formats;
+	ent.gda_reserved0 = 0;
+	ent.gda_reserved1 = 0;
+	ent.gda_reserved2 = 0;
+	if (desc.gdad_eld_size != 0) {
+		(void) memcpy(ent.gda_eld, desc.gdad_eld,
+		    desc.gdad_eld_size);
+	}
+	mutex_exit(&gdi_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+static int
 gdi_ioc_display_owner_acquire(dev_t dev, intptr_t arg, int mode)
 {
 	gdi_ioc_display_owner_t ent;
@@ -8260,6 +8400,8 @@ gdi_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gdi_ioc_display_lease_destroy(dev, arg, mode));
 	if (cmd == GDI_IOC_DISPLAY_MODES)
 		return (gdi_ioc_display_modes(dev, arg, mode));
+	if (cmd == GDI_IOC_DISPLAY_AUDIO)
+		return (gdi_ioc_display_audio(dev, arg, mode));
 	if (cmd == GDI_IOC_ACCEL_DELEGATE_CREATE)
 		return (gdi_ioc_accel_delegation_create(dev, arg, mode));
 	if (cmd == GDI_IOC_ACCEL_DELEGATE_QUERY)

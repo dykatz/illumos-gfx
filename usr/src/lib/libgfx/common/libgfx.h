@@ -76,6 +76,7 @@ extern int gdi_queue_query(int, uint32_t, gdi_ioc_queue_query_t *);
 extern int gdi_queue_destroy(int, uint32_t);
 extern int gdi_display_topology(int, gdi_ioc_display_topology_t *);
 extern int gdi_display_modes(int, uint32_t, gdi_ioc_display_modes_t *);
+extern int gdi_display_audio(int, uint32_t, gdi_ioc_display_audio_t *);
 extern int gdi_display_owner_acquire(int, uint32_t,
     gdi_ioc_display_owner_t *);
 extern int gdi_display_owner_acquire_lease(int, uint32_t, uint32_t,

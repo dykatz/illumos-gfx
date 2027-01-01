@@ -854,7 +854,15 @@ run after these changes passed (`rc=0`) across full, repeated-full and
 display-only cycles, with 43 successful display restores, zero restore
 failures/mismatches, zero pipe-off timeouts and two successful accelerator
 resets. HDMI audio is explicitly outside this restricted display-only path
-because no HDA audio stack is integrated.
+because no HDA audio stack is integrated. Display-side audio groundwork is
+implemented without `audiohd`: `gdi` ops v4 adds `gdo_get_audio` and
+`GDI_IOC_DISPLAY_AUDIO` with core ELD validation; `igfx_edid` parses CEA audio
+data/speaker/HDMI-VSDB blocks and builds a CEA-861D ELD; `igfx` reads the first
+CEA extension via GMBUS, stores per-connector audio/ELD state, exposes it
+through the query and clears it on disconnect; `gate_f_igfx_edid` and
+`gate_e_display` cover the synthetic contract.  Audio consumer binding, GPU
+display-audio register programming and actual `audiohd` playback remain
+unimplemented.
 
 P0.3 display lifecycle hardening is implemented and hardware-validated:
 `run-tests.sh --igfx` runs a second display-only attach (`bringup_display=1`

@@ -476,7 +476,15 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   43 successful display restores, zero restore failures/mismatches, zero
   pipe-off timeouts and two successful accelerator resets. HDMI audio is
   explicitly unsupported in this restricted display-only path (no HDA
-  integration).
+  integration). Display-side HDMI-audio groundwork is implemented without an
+  `audiohd` consumer: `gdi` ops v4 adds `gdo_get_audio` and
+  `GDI_IOC_DISPLAY_AUDIO` with core ELD/descriptor validation; `igfx_edid`
+  parses CEA audio/speaker/HDMI-VSDB blocks and builds a CEA-861D ELD;
+  `igfx` reads the first CEA extension, stores per-connector audio/ELD state,
+  exposes it through the new query and clears it on disconnect; synthetic
+  `gate_f_igfx_edid` and `gate_e_display` audio-query checks cover the
+  contract.  Audio consumer binding, GPU `AUD_*` register programming and
+  actual `audiohd` playback remain unimplemented.
   An approved
   `./run-tests.sh --igfx` run passed (`rc=0`) with
   `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB

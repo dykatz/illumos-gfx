@@ -85,9 +85,10 @@ make
 
 `gate_f_igfx_provider` and `gate_f_igfx_job` require an attached igfx device
 with `bringup_provider=1`; `gate_f_igfx_display`,
-`gate_f_igfx_modes`, `gate_f_igfx_modeset`, `gate_f_igfx_hotplug`,
-`gate_f_igfx_scanout`, `gate_f_igfx_recovery` and `gate_f_igfx_combined`
-require `bringup_display=1` (combined also requires `bringup_provider=1`), and
+`gate_f_igfx_modes`, `gate_f_igfx_audio`, `gate_f_igfx_modeset`,
+`gate_f_igfx_hotplug`, `gate_f_igfx_scanout`, `gate_f_igfx_recovery` and
+`gate_f_igfx_combined` require `bringup_display=1` (combined also requires
+`bringup_provider=1`), and
 the modeset, hotplug, scanout, recovery and combined tests require an active
 HDMIB/DDI B/transcoder A path. Hotplug polling additionally requires
 `bringup_hotplug=1` (enabled by `run-tests.sh --igfx`). They are run by `./run-tests.sh --igfx`, or
@@ -98,6 +99,7 @@ individually by passing their render or display node explicitly:
 ./gate_f_igfx_job /dev/gfx/render0
 ./gate_f_igfx_display /dev/gfx/display0
 ./gate_f_igfx_modes /dev/gfx/display0
+./gate_f_igfx_audio /dev/gfx/display0
 ./gate_f_igfx_modeset /dev/gfx/display0
 ./gate_f_igfx_hotplug /dev/gfx/display0
 ./gate_f_igfx_scanout /dev/gfx/display0
@@ -201,7 +203,9 @@ processes.
 
 ### Gate E display ownership and commits
 
-`gate_e_display` covers display topology snapshots, exclusive ownership,
+`gate_e_display` covers display topology snapshots, display-audio capability
+query validation via the synthetic provider (including wrong-node, invalid
+connector and malformed-request rejection), exclusive ownership,
 explicit revocation/handoff, owner-close release, wrong-node rejection,
 validate-only commits, layout/format/domain rejection, renderer-to-display
 fence input, display-release-to-accelerator-wait output, blocking commit
@@ -253,6 +257,25 @@ completion is ignored), concurrent job submission and reset from multiple
 processes (including a shared queue), concurrent VM bind/unbind and reset, and
 queue destruction racing with submission; it verifies all accepted work
 reaches a terminal state and accounting returns to baseline.
+
+### Gate F igfx EDID/ELD parser
+
+`gate_f_igfx_edid` compiles the in-tree `igfx_edid.c` parser directly and
+exercises synthetic base EDID plus CEA extension data: monitor-name
+descriptor extraction, audio data block SADs, speaker allocation, HDMI VSDB
+AI flag, CEA-861D ELD header/length/SAD layout, base-only and no-audio
+extensions, bad checksums and invalid-argument rejection. It requires no
+kernel modules or hardware and is run as part of the synthetic suite.
+
+### Gate F igfx display-audio capability query
+
+`gate_f_igfx_audio` queries `GDI_IOC_DISPLAY_AUDIO` for every connector,
+validates the fixed-width response and ELD header/summary fields, requires a
+connected HDMI/DisplayPort connector to report a valid ELD with at least one
+SAD, and checks invalid-connector and malformed-header rejection. This is
+display-side capability/ELD evidence only; it does not open an audio device,
+program GPU audio registers or prove HDMI playback. It requires hardware and
+`bringup_display=1`.
 
 ### Gate F igfx EDID mode discovery
 

@@ -129,6 +129,41 @@ references.
 - Do not hard-require `gdi` for generic `audiohd` operation on systems without
   the graphics framework.
 
+## Display-side implementation progress
+
+The first display-side slice is now implemented without an `audiohd` consumer:
+
+- `gdi` core exposes an optional `gdo_get_audio` display-provider callback
+  (display ops version 4) and `GDI_IOC_DISPLAY_AUDIO`
+  (`gdi_ioc_display_audio_t`).  The contract returns a fixed-width ELD blob
+  (up to 96 bytes) plus parsed summary fields (SAD count, speaker mask, max
+  channels, sample-rate mask and format mask).
+- `gdi` core validates provider output, including ELD version, baseline
+  length, SAD count, summary consistency and reserved fields.  Wrong-node
+  requests return `ENOTTY`, unknown connectors `ENOENT`, absent provider
+  support `ENOTSUP`, and malformed requests or provider output `EINVAL`/
+  `EIO`.
+- `igfx_edid.c` parses the CEA extension audio data block, speaker allocation
+  block and HDMI VSDB, extracts the EDID monitor name, and builds a CEA-861D
+  ELD.  `igfx` reads the base EDID plus the first CEA extension block via
+  GMBUS, stores per-connector ELD/audio state, exposes it through
+  `gdo_get_audio`, and clears it on hotplug disconnect.
+- Synthetic coverage includes `gate_f_igfx_edid` for the parser/ELD builder
+  and `gate_e_display` checks for the display-audio query contract using the
+  `vgfx` synthetic endpoint.  Hardware-only `gate_f_igfx_audio` checks the
+  `igfx` connector query and ELD header once hardware validation is approved.
+
+Still pending:
+
+- GDI audio consumer registration/binding and enable/disable/config callbacks
+  for a real audio driver.
+- `igfx` GPU display-audio register programming (`AUD_*`, N/CTS, ELD
+  valid/output enable, audio clock/power sequencing) and its
+  snapshot/restore integration.
+- `audiohd` Intel HDMI codec/pin/DMA integration and actual HDMI playback.
+- An opt-in `bringup_audio` property once audio register programming is
+  wired; no GPU audio registers are written by this slice.
+
 ## Recommendation
 
 Start with **Option A**: add a core-owned display-audio endpoint to `gdi`

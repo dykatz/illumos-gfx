@@ -263,6 +263,64 @@ main(int argc, char *argv[])
 		    "modes invalid connector") != 0)
 			goto out;
 	}
+	{
+		gdi_ioc_display_audio_t da;
+		gdi_ioc_display_audio_t bad;
+
+		(void) memset(&da, 0, sizeof (da));
+		if (expect_errno(gdi_display_audio(r, 0, &da), ENOTTY,
+		    "render audio") != 0)
+			goto out;
+		if (expect_ok(gdi_display_audio(d, 0, &da), "display audio")
+		    != 0)
+			goto out;
+		if (da.gda_size != sizeof (da) ||
+		    da.gda_version != GDI_DISPLAY_AUDIO_VERSION ||
+		    da.gda_connector_id != 0 ||
+		    (da.gda_flags & GDI_DISPLAY_AUDIO_FLAG_PRESENT) == 0 ||
+		    (da.gda_flags & GDI_DISPLAY_AUDIO_FLAG_ELD_VALID) == 0 ||
+		    da.gda_eld_size != 24 || da.gda_sad_count != 1 ||
+		    da.gda_speaker_mask != 1 || da.gda_max_channels != 2 ||
+		    da.gda_sample_rates != (GDI_DISPLAY_AUDIO_RATE_32K |
+		    GDI_DISPLAY_AUDIO_RATE_44K1 |
+		    GDI_DISPLAY_AUDIO_RATE_48K) ||
+		    da.gda_formats != GDI_DISPLAY_AUDIO_FORMAT_LPCM ||
+		    da.gda_reserved0 != 0 || da.gda_reserved1 != 0 ||
+		    da.gda_reserved2 != 0 || da.gda_eld[0] != 0x10 ||
+		    da.gda_eld[2] != 5 || da.gda_eld[5] != 0x10 ||
+		    da.gda_eld[7] != 1 || da.gda_eld[20] != 0x09 ||
+		    da.gda_eld[21] != 0x07 || da.gda_eld[22] != 0x01) {
+			(void) fprintf(stderr,
+			    "display audio descriptor mismatch "
+			    "flags=0x%x eld=%u sads=%u spk=%u ch=%u "
+			    "rates=0x%x formats=0x%x\n",
+			    da.gda_flags, da.gda_eld_size, da.gda_sad_count,
+			    da.gda_speaker_mask, da.gda_max_channels,
+			    da.gda_sample_rates, da.gda_formats);
+			goto out;
+		}
+		if (expect_errno(gdi_display_audio(d, 1000, &da), ENOENT,
+		    "audio invalid connector") != 0)
+			goto out;
+		(void) memset(&bad, 0, sizeof (bad));
+		bad.gda_size = sizeof (bad);
+		bad.gda_version = GDI_DISPLAY_AUDIO_VERSION;
+		bad.gda_connector_id = 0;
+		bad.gda_reserved0 = 1;
+		if (expect_errno(ioctl(d, GDI_IOC_DISPLAY_AUDIO, &bad),
+		    EINVAL, "audio reserved") != 0)
+			goto out;
+		bad.gda_reserved0 = 0;
+		bad.gda_version = 0;
+		if (expect_errno(ioctl(d, GDI_IOC_DISPLAY_AUDIO, &bad),
+		    EINVAL, "audio version") != 0)
+			goto out;
+		bad.gda_version = GDI_DISPLAY_AUDIO_VERSION;
+		bad.gda_size = 0;
+		if (expect_errno(ioctl(d, GDI_IOC_DISPLAY_AUDIO, &bad),
+		    EINVAL, "audio size") != 0)
+			goto out;
+	}
 
 	/* Ownership acquisition, exclusion, handoff and release. */
 	if (gdi_display_owner_query(d, &owner) != 0 ||
