@@ -483,10 +483,9 @@ Remaining work:
    validated and hardware runtime-validated. The follow-on pass (privileged
    delegation creation, lease/delegation handle rights, hostile-client and
    credential-boundary matrix, command/path conformance, and synthetic/hardware
-   soak tests) is implemented and statically validated; its hardware runtime
-   validation is pending explicit approval. Remaining: runtime validation of
-   that follow-on pass, true second-zone FD transfer test, optional second
-   fixed engine/render-engine work, and GuC/HuC/power/suspend-resume
+   soak tests) is implemented, statically validated and hardware
+   runtime-validated. Remaining: true second-zone FD transfer test, optional
+   second fixed engine/render-engine work, and GuC/HuC/power/suspend-resume
    implementation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.

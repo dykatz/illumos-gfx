@@ -346,7 +346,9 @@ acceptance and Gate I ABI stabilization remain open.
   ioctl sweeps, wrong-node checks, cross-open handle rejection and handle
   rights enforcement. `run-tests.sh` runs test binaries through `pfexec` when
   available so the unprivileged child path is exercised; direct non-root test
-  invocation cannot create privileged delegations.
+  invocation cannot create privileged delegations. The synthetic hostile/soak
+  and hardware security/conformance/soak tests are implemented, statically
+  validated and hardware runtime-validated.
 - Accelerator conformance remains bounded to the fixed kernel-built blitter
   engine (`igfx-bcs0`, software-scheduled, no userspace command stream).
   A second engine/render engine, GuC/HuC firmware, and independent

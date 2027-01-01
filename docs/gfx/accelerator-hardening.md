@@ -201,6 +201,22 @@ check.
 The follow-on security/conformance/soak pass (privileged delegation creation,
 lease/delegation handle rights, harness credential drop, synthetic hostile and
 soak tests, hardware security/conformance/soak tests) passed static validation
-(`cstyle`, `smatch`, kernel and test builds, `ksh93 -n run-tests.sh`).  Hardware
-runtime validation is pending explicit approval; the new hardware tests have
-not yet been run on the device.
+(`cstyle`, `smatch`, kernel and test builds, `ksh93 -n run-tests.sh`).  An
+approved `./run-tests.sh --igfx` runtime validation run then passed (`rc=0`)
+with:
+
+- `gate-d-hostile: ok unpriv rights crossopen malformed`
+- `gate-d-soak: ok cycles=64 jobs=64 faults=12 timeouts=9 cancels=7 remaps=9`
+- `gate-f-igfx-conformance: ok engine queue ggtt ppgtt token invalid stale`
+- `gate-f-igfx-security: ok unpriv delegation rights crossopen malformed reset`
+- `gate-f-igfx-soak: ok cycles=24 jobs=24 faults=4 timeouts=3 cancels=2 resets=3 binds=8`
+
+All existing synthetic and hardware tests also passed across full,
+repeated-full and display-only cycles.  The run completed 59 display restores
+with zero restore failures/mismatches and zero pipe-off timeouts, three audio
+selftests, 17 engine-fault events, 41 accelerator resets, and the injected
+engine-stop and reset-failure logs were observed.  Host cleanup left only
+product `gfx`/`gdi` loaded with no `igfx`/`vgfx*` artifacts or `/dev/gfx`
+nodes.  The harness ran test binaries under root/`pfexec`, so the synthetic and
+hardware unprivileged child tests exercised the real uid/gid 65534 credential
+boundary.

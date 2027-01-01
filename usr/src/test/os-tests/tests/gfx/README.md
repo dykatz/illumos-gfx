@@ -505,6 +505,15 @@ malformed descriptors and stale handles. `gate_f_igfx_soak` runs a configurable
 mix of normal jobs, injected faults, timeouts, cancels, explicit resets and VM
 mapping churn.
 
+An approved `./run-tests.sh --igfx` runtime validation run for the follow-on
+security/conformance/soak pass passed with
+`gate-d-hostile: ok unpriv rights crossopen malformed`,
+`gate-d-soak: ok cycles=64 jobs=64 faults=12 timeouts=9 cancels=7 remaps=9`,
+`gate-f-igfx-conformance: ok engine queue ggtt ppgtt token invalid stale`,
+`gate-f-igfx-security: ok unpriv delegation rights crossopen malformed reset`
+and `gate-f-igfx-soak: ok cycles=24 jobs=24 faults=4 timeouts=3 cancels=2 resets=3 binds=8`,
+with all existing tests passing and clean host teardown.
+
 An approved `./run-tests.sh --igfx` runtime validation run passed with
 `gate-d-limits: ok sync vm queue job submitfail stale`,
 `gate-d-lifecycle: ok close pending reset clients`,
