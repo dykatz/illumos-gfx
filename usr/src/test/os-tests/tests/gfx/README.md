@@ -565,7 +565,9 @@ admission, GGTT and PPGTT job paths, token idempotency, terminal cancel,
 missing-BO/unmapped-VM failures, malformed descriptors and stale handles.
 `gate_f_igfx_engines` covers per-engine queue creation/query, GGTT and PPGTT
 jobs on both engines, engine-1 cancel/timeout/fault recovery, and execution on
-both engines after an RCS fault reset. `gate_f_igfx_soak` runs a configurable
+both engines after an RCS fault reset; it is hardware runtime-validated
+(`gate-f-igfx-engines: ok bcs rcs queue ggtt ppgtt cancel timeout fault
+reset`). `gate_f_igfx_soak` runs a configurable
 mix of normal jobs, injected faults, timeouts, cancels, explicit resets and VM
 mapping churn.
 

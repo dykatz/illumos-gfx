@@ -132,10 +132,10 @@ and accelerator operation must not depend on a display role being active.
   handling, `/dev/sound` HDMI enumeration and real playback; optional
   test-only GDI consumer on `igfx`.
 - **Accelerator follow-on:** second fixed render engine (`igfx-rcs0`) path
-  implemented and statically validated (22-page Gen9 RCS context, RCS
-  interrupt/reset, GGTT/PPGTT jobs, `gate_f_igfx_engines`), with hardware
-  validation pending; provider serializes execution across engines; GuC/HuC
-  firmware loading path implemented, statically validated and
+  implemented and hardware-validated (22-page Gen9 RCS context, RCS
+  interrupt/reset, GGTT/PPGTT jobs, `gate_f_igfx_engines`); provider
+  serializes execution across engines and concurrent execution remains open;
+  GuC/HuC firmware loading path implemented, statically validated and
   hardware-validated for load/startup/HuC authentication via the targeted
   `--igfx-firmware` mode, including negative-image attach failure cases and
   post-reset GuC/HuC health across accelerator resets and injected faults;

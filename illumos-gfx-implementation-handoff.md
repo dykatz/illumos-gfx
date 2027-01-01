@@ -514,10 +514,9 @@ Remaining work:
    idle/wake was observed only in a pipe-off diagnostic, and real
    suspend/resume has not been runtime-tested (needs a separate approved
    run).  A second fixed render engine (`igfx-rcs0`) path is implemented and
-   statically validated with `gate_f_igfx_engines`; hardware validation is
-   pending and execution across engines is serialized.  Remaining: hardware
-   validation of the RCS engine path, deciding whether GuC scheduling/logging
-   or HuC media use the firmware, optional concurrent multi-engine execution,
+   hardware-validated with `gate_f_igfx_engines`; execution across engines is
+   serialized.  Remaining: deciding whether GuC scheduling/logging or HuC
+   media use the firmware, optional concurrent multi-engine execution,
    optional RPS/GuC power features, RC6/DC5 follow-up, and suspend/resume
    hardware validation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and

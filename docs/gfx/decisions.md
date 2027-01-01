@@ -363,8 +363,9 @@ acceptance and Gate I ABI stabilization remain open.
   initialization, GT2 RPCS state, RCS user interrupt and `GRDOM_RENDER`
   reset; provider execution is serialized across engines through the existing
   engine lock/job taskq.  The RCS path and `gate_f_igfx_engines` are
-  statically validated; hardware validation is pending.  Parallel execution
-  across engines remains deferred per `docs/gfx/accelerator-hardening.md`.  Opt-in power management
+  hardware runtime-validated (`gate-f-igfx-engines: ok bcs rcs queue ggtt
+  ppgtt cancel timeout fault reset`).  Parallel execution across engines
+  remains deferred per `docs/gfx/accelerator-hardening.md`.  Opt-in power management
   (`bringup_power=1`) is implemented and `./run-tests.sh --igfx-power` passed
   (`rc=0`): power-state probe, DMC/DC5/power-well management, illumos
   `pm-components`/`devo_power`, and `DDI_SUSPEND`/`DDI_RESUME` entry points.

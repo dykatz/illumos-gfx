@@ -157,11 +157,10 @@ boundary, including both GGTT and persistent PPGTT execution on both engines.
 
 The following remain deferred rather than implemented here:
 
-- **Second-engine hardware validation and concurrency:** the `igfx-rcs0`
-  path and `gate_f_igfx_engines` are statically validated but require hardware
-  validation before RCS support is claimed as validated.  Concurrent execution
-  across engines (multiple job taskq threads and per-engine locking) is not
-  implemented; the provider serializes execution.
+- **Concurrent multi-engine execution:** the `igfx-rcs0` path and
+  `gate_f_igfx_engines` are hardware runtime-validated, but concurrent
+  execution across engines (multiple job taskq threads and per-engine locking)
+  is not implemented; the provider serializes execution.
 - **GuC/HuC firmware:** the unmodified Kaby Lake GuC/HuC images are vendored
   under `usr/src/uts/common/io/igfx/firmware` (installed under
   `kernel/firmware/igfx`, covered by `THIRDPARTYLICENSE.i915`).  The opt-in
@@ -212,8 +211,18 @@ test builds, `ksh93 -n run-tests.sh`, UAPI 32/64 layout check).
 The two-engine (`igfx-bcs0` + `igfx-rcs0`) change and
 `gate_f_igfx_engines` passed static validation (`cstyle`, `smatch`, kernel
 install, test builds with `-Werror`, `ksh93 -n run-tests.sh`,
-`git diff --check`).  Hardware validation of the RCS path is pending explicit
-approval.
+`git diff --check`).  An approved `./run-tests.sh --igfx` hardware validation
+run then passed (`rc=0`) with:
+
+- `gate-f-igfx-engines: ok bcs rcs queue ggtt ppgtt cancel timeout fault reset`
+
+Observed evidence: engine-1 GGTT and PPGTT jobs completed (`igfx: job ...
+engine=1 ggtt ...` and `... engine=1 ppgtt ...`), an engine-1 injected fault
+was detected and reset (`igfx: job engine fault ... acthd=0x201f08c`,
+`igfx: accelerator reset ok count=3 faults=1`), and post-fault jobs completed
+on both engine 1 and engine 0.  The full run completed 59 display restores
+with zero failures/mismatches, zero pipe-off timeouts, three audio selftests,
+17 engine-fault events and 41 accelerator resets, with clean host teardown.
 
 An approved `./run-tests.sh --igfx` runtime validation run passed (`rc=0`):
 
