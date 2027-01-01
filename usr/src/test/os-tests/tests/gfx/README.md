@@ -355,11 +355,12 @@ validate the pinned vendored images, compute/program the Gen9 WOPCM layout,
 upload HuC/GuC, start GuC and authenticate HuC; it is not enabled by
 `--igfx`, and is documented in `docs/gfx/igfx-firmware.md`. The firmware is
 installed under `kernel/firmware/igfx` and covered by
-`THIRDPARTYLICENSE.i915`. Hardware runtime validation via `--igfx-firmware`
-passed for the positive load path: both attach cycles log `igfx: firmware load
-ok guc_status=0x8002f0ec huc_status=0x6080` (GuC ready, HuC verified). The
-negative-image attach cases and post-reset health checks are implemented and
-statically validated; their hardware run is pending.
+`THIRDPARTYLICENSE.i915`. Hardware runtime validation passed: the seven
+negative-image attach cases all fail closed with the expected errors and no
+bound device, and both positive attach cycles log `igfx: firmware load ok
+guc_status=0x8002f0ec huc_status=0x6080` (GuC ready, HuC verified). The full
+suite with `IGFX_BRINGUP_FIRMWARE=1` passed 41 accelerator resets with 59
+verified post-reset GuC/HuC health checks and zero degraded events.
 
 ### Gate F igfx display-audio capability query
 

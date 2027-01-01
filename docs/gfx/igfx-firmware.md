@@ -140,15 +140,38 @@ firmware load, GuC startup and HuC authentication only.  GuC submission,
 GuC logging and HuC media use remain disabled and unvalidated, and no playback
 or scheduling claim is made.
 
+### Negative-image and accelerator-reset validation
+
+Hardware runtime validation of the negative-image attach cases and the
+post-reset GuC/HuC health checks passed on the same Kaby Lake target:
+
+- `./run-tests.sh --igfx-firmware` (`rc=0`) ran all seven negative-image
+  attach cases (`missing-guc`, `missing-huc`, `truncated-header`,
+  `truncated-payload`, `wrong-version`, `oversized`, `malformed-header`).
+  Each failed closed with the expected load error (`rc=2` ENOENT, `rc=61`
+  ENODATA, `rc=8` ENOEXEC, `rc=7` E2BIG), logged no successful load, and left
+  no driver bound to the device, followed by two positive attach/detach
+  cycles (`firmware load ok guc_status=0x8002f0ec huc_status=0x6080`, device
+  bound).
+- `IGFX_BRINGUP_FIRMWARE=1 ./run-tests.sh --igfx` (`rc=0`) ran the full
+  synthetic and hardware suite with `bringup_firmware=1` in both full cycles
+  and the display-only cycle.  All three attaches loaded firmware
+  (`guc_status=0x8002f0ec huc_status=0x6080`).  Across 41 accelerator resets
+  (including 16 injected engine faults, injected engine-stop failure, lost
+  interrupt and injected reset failure), all 59 post-engine-reset health
+  checks reported `igfx: firmware health ok guc_status=0x8002f076
+  huc_status=0x6080` with zero degraded/recovered events; display restore
+  stayed at 59 ok / 0 failures/mismatches and three audio selftests passed.
+- Plain `./run-tests.sh --igfx` with firmware off also passed (`rc=0`) after
+  the health-check change.
+
 ## Remaining work
 
-1. **Hardware negative-image and recovery validation:** the negative-image
-   harness cases, firmware health check and `IGFX_BRINGUP_FIRMWARE=1`
-   full-cycle checks are implemented and statically validated; the approved
-   hardware run for those cases and for firmware across accelerator resets and
-   fault injection is still pending.
-2. **Firmware integration:** decide whether/when GuC scheduling, GuC logging or
+1. **Firmware integration:** decide whether/when GuC scheduling, GuC logging or
    HuC media features use the loaded firmware; currently they remain disabled.
-3. **Firmware updates:** if newer Kaby Lake images are published, update the
+   Negative-image attach failure, repeated attach/detach (WOPCM lock) and
+   post-reset GuC/HuC health across accelerator resets and injected faults are
+   hardware-validated.
+2. **Firmware updates:** if newer Kaby Lake images are published, update the
    vendored blobs, hashes, expected names/versions and license notices
    together; do not modify the upstream binaries.

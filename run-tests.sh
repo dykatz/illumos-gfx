@@ -1049,8 +1049,8 @@ igfx_setup()
 	fi
 	if [ "$setup_mode" = firmware-only ] ||
 	    [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
-		fw_ok_before=$(igfx_firmware_ok_count)
-		fw_fail_before=$(igfx_firmware_fail_count)
+		setup_fw_ok_before=$(igfx_firmware_ok_count)
+		setup_fw_fail_before=$(igfx_firmware_fail_count)
 	fi
 	$PRIV /usr/sbin/add_drv -i "$IGFX_PCI_ALIAS" \
 	    -m '* 0666 root sys' igfx
@@ -1058,7 +1058,8 @@ igfx_setup()
 	    >/dev/null 2>&1 || true
 
 	if [ "$setup_mode" = firmware-only ]; then
-		if ! igfx_firmware_wait "$fw_ok_before" "$fw_fail_before"; then
+		if ! igfx_firmware_wait "$setup_fw_ok_before" \
+		    "$setup_fw_fail_before"; then
 			return 1
 		fi
 		if ! igfx_dev_attached; then
@@ -1096,8 +1097,8 @@ igfx_setup()
 			$PRIV chmod 0666 "$IGFX_RENDER_NODE" "$IGFX_DISPLAY_NODE"
 		fi
 		if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
-			if ! igfx_firmware_wait "$fw_ok_before" \
-			    "$fw_fail_before"; then
+			if ! igfx_firmware_wait "$setup_fw_ok_before" \
+			    "$setup_fw_fail_before"; then
 				return 1
 			fi
 			if ! igfx_dev_attached; then

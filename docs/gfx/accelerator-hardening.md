@@ -156,8 +156,12 @@ The following are intentionally deferred rather than implemented here:
   truncated, wrong-version, oversized, malformed), a post-engine-reset
   GuC/HuC health check (degraded GuC is logged but does not wedge the fixed
   blitter path; recovery is detach/re-attach) and `IGFX_BRINGUP_FIRMWARE=1`
-  full-cycle health checks are implemented and statically validated; the
-  hardware run for them is pending.
+  full-cycle health checks are implemented, statically validated and hardware
+  runtime-validated: all seven negative-image cases failed attach closed, two
+  positive attach/detach cycles loaded firmware, and the full hardware suite
+  with firmware loaded passed 41 accelerator resets with all 59 post-reset
+  health checks verified (`guc_status=0x8002f076 huc_status=0x6080`) and zero
+  degraded events.
 - **Accelerator suspend/resume and power management:** `igfx` remains
   `ddi_quiesce_not_needed` with no `devo_power` implementation.  Independent
   accelerator suspend/resume, display/audio interaction and power-domain

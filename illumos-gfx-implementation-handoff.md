@@ -499,10 +499,13 @@ Remaining work:
    attach cycles).  Negative-image attach harness cases, a post-engine-reset
    GuC/HuC health check (degraded GuC logged without wedging the fixed blitter
    path; recovery by detach/re-attach) and `IGFX_BRINGUP_FIRMWARE=1` full-cycle
-   health checks are implemented and statically validated; hardware validation
-   of those cases is pending.  Remaining: that hardware validation, optional
-   second fixed engine/render-engine work, and power/suspend-resume
-   implementation.
+   health checks are implemented and hardware runtime-validated: all seven
+   negative-image cases failed attach closed, two positive cycles loaded
+   firmware, and the full hardware suite with firmware loaded passed 41
+   accelerator resets with 59 verified post-reset health checks and zero
+   degraded events.  Remaining: deciding whether GuC scheduling/logging or HuC
+   media use the firmware, optional second fixed engine/render-engine work, and
+   power/suspend-resume implementation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.
 5. **Gate G:** pin external userspace integration repositories and validate a
