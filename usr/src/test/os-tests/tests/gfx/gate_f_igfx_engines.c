@@ -128,14 +128,16 @@ test_engines_and_queues(int fd)
 	if (eq.geq_count != 2 ||
 	    eq.geq_engines[0].gei_id != 0 ||
 	    eq.geq_engines[0].gei_capabilities !=
-	    GDI_ENGINE_CAP_SOFTWARE_SCHED ||
+	    (GDI_ENGINE_CAP_SOFTWARE_SCHED |
+	    GDI_ENGINE_CAP_USER_COMMAND) ||
 	    eq.geq_engines[0].gei_priorities != 1 ||
 	    eq.geq_engines[0].gei_max_queue_depth != 16 ||
 	    eq.geq_engines[0].gei_max_active != 1 ||
 	    strcmp(eq.geq_engines[0].gei_name, "igfx-bcs0") != 0 ||
 	    eq.geq_engines[1].gei_id != 1 ||
 	    eq.geq_engines[1].gei_capabilities !=
-	    GDI_ENGINE_CAP_SOFTWARE_SCHED ||
+	    (GDI_ENGINE_CAP_SOFTWARE_SCHED |
+	    GDI_ENGINE_CAP_USER_COMMAND) ||
 	    eq.geq_engines[1].gei_priorities != 1 ||
 	    eq.geq_engines[1].gei_max_queue_depth != 16 ||
 	    eq.geq_engines[1].gei_max_active != 1 ||

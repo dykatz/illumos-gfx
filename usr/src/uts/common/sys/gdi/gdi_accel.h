@@ -25,9 +25,10 @@
 #define	GDI_ENGINE_CAP_SOFTWARE_SCHED	0x00000001U
 #define	GDI_ENGINE_CAP_HARDWARE_SCHED	0x00000002U
 #define	GDI_ENGINE_CAP_PREEMPT		0x00000004U
+#define	GDI_ENGINE_CAP_USER_COMMAND	0x00000008U
 #define	GDI_ENGINE_CAP_MASK		\
 	(GDI_ENGINE_CAP_SOFTWARE_SCHED | GDI_ENGINE_CAP_HARDWARE_SCHED | \
-	GDI_ENGINE_CAP_PREEMPT)
+	GDI_ENGINE_CAP_PREEMPT | GDI_ENGINE_CAP_USER_COMMAND)
 #define	GDI_ENGINE_MAX_PRIORITIES	16U
 #define	GDI_ENGINE_MAX_QUEUE_DEPTH	256U
 #define	GDI_ENGINE_MAX_ACTIVE		16U
@@ -170,7 +171,7 @@ typedef struct gdi_ioc_vm_destroy {
 	uint32_t gvd_reserved;
 } gdi_ioc_vm_destroy_t;
 
-#define	GDI_JOB_VERSION		3
+#define	GDI_JOB_VERSION		4
 #define	GDI_JOB_MAX_DEPS	4U
 #define	GDI_JOB_MAX_PER_CLIENT	32U
 #define	GDI_JOB_MAX_GLOBAL	128U
@@ -178,8 +179,21 @@ typedef struct gdi_ioc_vm_destroy {
 #define	GDI_JOB_TIMEOUT_MAX_NS	GDI_SYNC_DELAY_MAX_NS
 
 /*
- * Gate D controlled test execution sources.  They stand in for provider
- * command execution until real submission exists and are never hardware
+ * User-supplied command buffer limits.  A command job identifies a command
+ * buffer bound in the caller's VM; the provider validates the command stream
+ * and executes it with kernel-owned engine/context setup.  The core enforces
+ * the generic length/alignment and VM mapping checks; providers may reject
+ * commands they cannot validate safely.
+ */
+#define	GDI_COMMAND_FLAG_NONE		0x00000000U
+#define	GDI_COMMAND_FLAGS_MASK		GDI_COMMAND_FLAG_NONE
+#define	GDI_COMMAND_MAX_LENGTH		(64U * 1024U)
+#define	GDI_COMMAND_ALIGNMENT		4U
+
+/*
+ * GDI_JOB_FLAG_COMMAND marks a job whose execution source is a user-supplied
+ * command buffer rather than the provider's fixed kernel-built stream.
+ * GDI_JOB_FLAG_TEST_* are Gate D controlled test hooks and are never hardware
  * execution evidence.
  */
 #define	GDI_JOB_FLAG_NONE		0x00000000U
@@ -188,10 +202,13 @@ typedef struct gdi_ioc_vm_destroy {
 #define	GDI_JOB_FLAG_TEST_STUCK		0x00000004U
 #define	GDI_JOB_FLAG_TEST_FAULT		0x00000008U
 #define	GDI_JOB_FLAG_TEST_SUBMIT_FAIL	0x00000010U
+#define	GDI_JOB_FLAG_COMMAND		0x00000020U
 #define	GDI_JOB_FLAG_TEST_MASK		\
 	(GDI_JOB_FLAG_TEST_DELAYED | GDI_JOB_FLAG_TEST_FAIL | \
 	GDI_JOB_FLAG_TEST_STUCK | GDI_JOB_FLAG_TEST_FAULT | \
 	GDI_JOB_FLAG_TEST_SUBMIT_FAIL)
+#define	GDI_JOB_FLAGS_MASK		\
+	(GDI_JOB_FLAG_TEST_MASK | GDI_JOB_FLAG_COMMAND)
 
 #define	GDI_JOB_STATE_PENDING		1U
 #define	GDI_JOB_STATE_ACTIVE		2U
@@ -225,6 +242,19 @@ typedef struct gdi_ioc_job_submit {
 	uint32_t gjs_dep_handles[GDI_JOB_MAX_DEPS];
 	uint64_t gjs_dep_points[GDI_JOB_MAX_DEPS];
 	uint64_t gjs_reserved1;
+	/*
+	 * Command-buffer submission fields (GDI_JOB_FLAG_COMMAND).
+	 * The command buffer must be bound in gjs_vm_handle at gjs_cmd_va
+	 * with at least read permission; gjs_cmd_bo_handle identifies the
+	 * backing BO and
+	 * gjs_cmd_length is the command byte length.  Fields are zero for fixed
+	 * kernel-built jobs.
+	 */
+	uint64_t gjs_cmd_va;
+	uint64_t gjs_cmd_length;
+	uint64_t gjs_cmd_reserved;
+	uint32_t gjs_cmd_bo_handle;
+	uint32_t gjs_cmd_flags;
 } gdi_ioc_job_submit_t;
 
 typedef struct gdi_ioc_job_query {

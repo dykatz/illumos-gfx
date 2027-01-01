@@ -1,9 +1,13 @@
 # Gate F `igfx` accelerator `I01` hardening
 
 This document records the accelerator hardening contract, state/error matrix
-and validation coverage added for Gate F `igfx`.  The security boundary remains
-the kernel-built blitter command stream restricted to the caller's validated
-BO/VM mappings; userspace still supplies no GPU command buffers.
+and validation coverage added for Gate F `igfx`.  Fixed jobs remain bounded
+kernel-built BCS/RCS command streams restricted to the caller's validated
+BO/VM mappings.  Command jobs additionally accept a user-supplied command
+buffer through the standard `gdi`/`libgfx` contract, but only after provider
+validation against an explicit allowlist and the caller's VM mappings; raw
+unvalidated GPU command streams remain outside the security boundary.  See
+`docs/gfx/igfx-command-submission.md`.
 
 ## State and error contract
 
@@ -34,13 +38,28 @@ BO/VM mappings; userspace still supplies no GPU command buffers.
 | Submit while wedged | job terminalizes `ERROR` (provider rejects with `EIO`) |
 | Successful reset | clears wedged, terminalizes provider jobs `ERROR`, submission resumes |
 | Withdrawn provider | new operations fail `ENXIO`; quarantined objects release on final refs |
+| Command job missing VM/queue/command BO or bad length/alignment/flags | `EINVAL` |
+| Command VA not covered by a read-permitted VM mapping | `ENOENT` |
+| Command job on engine without `GDI_ENGINE_CAP_USER_COMMAND` | `EOPNOTSUPP` |
+| Unprivileged command submission without provider command opt-in | `EACCES` |
+| Provider command-validation rejection | job `ERROR`, fence error, no hardware programming |
+| Command stream store outside writable VM mapping or unsupported instruction | job `ERROR`, fail closed |
 
 ## Implemented hardening
 
 - Core job cancellation ioctl `GDI_IOC_JOB_CANCEL` and optional per-job
   `gjs_timeout_ns` (`GDI_JOB_VERSION 3`), with explicit 32/64-bit layout
-  parity (`gdi_ioc_job_submit_t` 128 bytes, cancel/query/destroy unchanged on
-  both data models).
+  parity (`gdi_ioc_job_submit_t` 128 bytes at that revision; command fields
+  in `GDI_JOB_VERSION 4` make it 160 bytes on both data models).
+- Standard user command-buffer submission (`GDI_JOB_VERSION 4`,
+  `GDI_JOB_FLAG_COMMAND`, `GDI_ENGINE_CAP_USER_COMMAND`,
+  `GDI_ACCEL_PROVIDER_VERSION 6`, `GDI_ACCEL_JOB_DESC_VERSION 4`,
+  `GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_COMMAND`): core validates/pins the
+  command BO and VM mapping, passes command metadata to providers, and
+  `libgfx` exposes `gfx_job_submit_command()`.  `igfx` validates a narrow
+  allowlist and executes the copied stream in kernel-owned GGTT scratch with
+  the caller's PPGTT active; details are in
+  `docs/gfx/igfx-command-submission.md`.
 - Core job timeout timers for pending and active jobs; timeout/cancel invokes
   provider `gao_cancel` once and terminalizes fences safely.
 - Core synchronization object admission limits (`GDI_SYNC_MAX_PER_CLIENT`,
@@ -132,11 +151,19 @@ BO/VM mappings; userspace still supplies no GPU command buffers.
     (`igfx-bcs0` and `igfx-rcs0`), per-engine queue creation/query, GGTT and
     PPGTT execution on both engines, engine-1 cancel/timeout/fault recovery,
     and normal execution on both engines after an RCS fault reset.
+  - `gate_d_command` (synthetic): command capability, valid command job,
+    token retry, descriptor/mapping validation, provider rejection and
+    dependency/cancel lifecycle.
+  - `gate_f_igfx_command` (hardware, runtime pending): both engines execute a
+    validated command-buffer store into the caller's VM; invalid,
+    out-of-VM and read-only stores fail closed; unmapped VA/flags rejected.
 
 ## Conformance scope and follow-on evaluation
 
-The accelerator role exposes two fixed kernel-built engines with core
-software scheduling and no userspace GPU command stream:
+The accelerator role exposes two software-scheduled engines with core
+scheduling.  Fixed jobs use kernel-built command streams; command jobs use
+the validated user command-buffer contract described in
+`docs/gfx/igfx-command-submission.md`:
 
 - **`igfx-bcs0` (engine 0, blitter BCS):** the previously validated fixed
   blitter path.
@@ -145,9 +172,9 @@ software scheduling and no userspace GPU command stream:
   Gen9 render register-state initialization stream, full Kaby Lake GT2 RPCS
   power/clock state, RCS user-interrupt delivery and `GRDOM_RENDER` reset.
   It executes the same bounded kernel-built `MI_STORE_DWORD` batch restricted
-  to the caller's validated BO/VM mappings; userspace still supplies no GPU
-  command buffers.  Both engines share the existing persistent per-VM PPGTT
-  and scratch-mapping infrastructure.
+  to the caller's validated BO/VM mappings, and supports the validated
+  command-buffer allowlist described above.  Both engines share the existing
+  persistent per-VM PPGTT and scratch-mapping infrastructure.
 
 Core schedules queues independently per engine; the provider currently
 serializes hardware execution across engines through its existing engine lock
@@ -300,3 +327,10 @@ pipe-off timeouts, 3 audio selftests, 16 engine-fault events, 41 accelerator
 resets, and the injected engine-stop and reset-failure hooks. Host cleanup left
 only product `gfx`/`gdi` loaded with no test modules, aliases, `/dev/gfx`
 nodes, path entries, zones or temporary ZFS datasets.
+
+The standard user command-buffer submission contract and `igfx` adapter were
+statically validated (`cstyle`, `smatch` on `gdi.c`/`igfx.c`/`vgfx.c`, kernel
+install, `libgfx` install, test builds with `-Werror`, 32/64-bit layout check,
+`ksh93 -n run-tests.sh`, `git diff --check`).  `gate_d_command` and
+`gate_f_igfx_command` are built and wired into the harness; hardware runtime
+validation of the command path is pending explicit approval.

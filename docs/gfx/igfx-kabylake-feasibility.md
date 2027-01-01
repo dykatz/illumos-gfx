@@ -52,10 +52,12 @@ and accelerator operation must not depend on a display role being active.
   CPU-mappability capabilities; scanout addresses remain separate from GPU
   virtual addresses.
 - **GPU execution:** Gen9.5 provides blitter/render engines, GGTT/PPGTT page
-  tables, forcewake and engine/GT reset. The current accelerator path uses
+  tables, forcewake and engine/GT reset. The accelerator path uses
   core-allocated system-memory BOs, dynamic GGTT, persistent per-VM 3-level
-  PPGTT, a fixed kernel-built blitter batch and interrupt-driven completion.
-  Userspace supplies no GPU command stream.
+  PPGTT, interrupt-driven completion, and two software-scheduled engines.
+  Fixed jobs use bounded kernel-built streams; command jobs use the standard
+  `gdi`/`libgfx` user command-buffer contract with provider validation and
+  VM isolation (`docs/gfx/igfx-command-submission.md`).
 - **Display:** the display engine has multiple pipes/planes and DDI/DP/HDMI
   paths. VBT/OpRegion enumeration yields five non-empty child entries (DPA,
   HDMIB, DPC, DPD, DPE). The connected sink is on HDMIB/DDI B/transcoder A.
@@ -133,8 +135,11 @@ and accelerator operation must not depend on a display role being active.
   test-only GDI consumer on `igfx`.
 - **Accelerator follow-on:** second fixed render engine (`igfx-rcs0`) path
   implemented and hardware-validated (22-page Gen9 RCS context, RCS
-  interrupt/reset, GGTT/PPGTT jobs, `gate_f_igfx_engines`); provider
-  serializes execution across engines and concurrent execution remains open;
+  interrupt/reset, GGTT/PPGTT jobs, `gate_f_igfx_engines`); standard user
+  command-buffer submission and `igfx` allowlist adapter are implemented and
+  statically validated, with hardware validation pending
+  (`docs/gfx/igfx-command-submission.md`); provider serializes execution
+  across engines and concurrent execution remains open;
   GuC/HuC firmware loading path implemented, statically validated and
   hardware-validated for load/startup/HuC authentication via the targeted
   `--igfx-firmware` mode, including negative-image attach failure cases and

@@ -65,7 +65,16 @@ extern int gfx_vm_bind(int, uint32_t, uint32_t, uint64_t, uint64_t,
 extern int gfx_vm_unbind(int, uint32_t, uint64_t, uint64_t);
 extern int gfx_vm_query(int, uint32_t, gdi_ioc_vm_query_t *);
 extern int gfx_vm_destroy(int, uint32_t);
+typedef struct gfx_command_desc {
+	uint32_t gcd_bo_handle;
+	uint32_t gcd_flags;
+	uint64_t gcd_va;
+	uint64_t gcd_length;
+} gfx_command_desc_t;
+
 extern int gfx_job_submit(int, gdi_ioc_job_submit_t *);
+extern int gfx_job_submit_command(int, const gfx_command_desc_t *,
+    gdi_ioc_job_submit_t *);
 extern int gfx_job_query(int, uint32_t, gdi_ioc_job_query_t *);
 extern int gfx_job_destroy(int, uint32_t);
 extern int gfx_job_cancel(int, uint32_t);

@@ -32,6 +32,7 @@ SYMBOL_VERSION GFX_1.0 {
         gfx_vm_query;
         gfx_vm_destroy;
         gfx_job_submit;
+        gfx_job_submit_command;
         gfx_job_query;
         gfx_job_destroy;
         gfx_job_cancel;

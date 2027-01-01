@@ -557,6 +557,23 @@ gfx_job_submit(int fd, gdi_ioc_job_submit_t *ent)
 }
 
 int
+gfx_job_submit_command(int fd, const gfx_command_desc_t *cmd,
+    gdi_ioc_job_submit_t *ent)
+{
+	if (cmd == NULL || ent == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	ent->gjs_flags |= GDI_JOB_FLAG_COMMAND;
+	ent->gjs_cmd_bo_handle = cmd->gcd_bo_handle;
+	ent->gjs_cmd_flags = cmd->gcd_flags;
+	ent->gjs_cmd_va = cmd->gcd_va;
+	ent->gjs_cmd_length = cmd->gcd_length;
+	ent->gjs_cmd_reserved = 0;
+	return (gfx_job_submit(fd, ent));
+}
+
+int
 gfx_job_query(int fd, uint32_t handle, gdi_ioc_job_query_t *out)
 {
 	gdi_ioc_job_query_t ent;

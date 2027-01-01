@@ -13,21 +13,27 @@
 #include <sys/gdi/gdi_provider.h>
 #include <sys/gdi/gdi_accel.h>
 
-#define	GDI_ACCEL_PROVIDER_VERSION	5
+#define	GDI_ACCEL_PROVIDER_VERSION	6
 #define	GDI_ACCEL_MAX_ENGINES		4
 #define	GDI_ENGINE_DESC_VERSION		1
 #define	GDI_ACCEL_OPS_VERSION		4
 
 /*
  * Provider flags.  A provider may advertise UNPRIVILEGED_SUBMIT only when
- * its job path enforces an isolation boundary (for example, kernel-built
- * command streams restricted to the caller's validated BO/VM mappings).
- * Without this flag, job submission requires drv_priv(9F) credentials.
+ * its fixed-job path enforces an isolation boundary (for example,
+ * kernel-built command streams restricted to the caller's validated BO/VM
+ * mappings).  UNPRIVILEGED_COMMAND is a separate opt-in for user-supplied
+ * command buffers and requires an engine advertising
+ * GDI_ENGINE_CAP_USER_COMMAND plus provider-side command validation and VM
+ * isolation.  Without the
+ * applicable flag, submission requires drv_priv(9F) credentials.
  */
 #define	GDI_ACCEL_PROVIDER_FLAG_NONE			0U
 #define	GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT	0x00000001U
+#define	GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_COMMAND	0x00000002U
 #define	GDI_ACCEL_PROVIDER_FLAGS_MASK			\
-	GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT
+	(GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT | \
+	GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_COMMAND)
 
 #define	GDI_ACCEL_COMPLETE_OK		0U
 #define	GDI_ACCEL_COMPLETE_ERROR	1U
@@ -44,7 +50,7 @@ typedef struct gdi_engine_desc {
 	char ged_name[GDI_ENGINE_NAME_MAX];
 } gdi_engine_desc_t;
 
-#define	GDI_ACCEL_JOB_DESC_VERSION	3
+#define	GDI_ACCEL_JOB_DESC_VERSION	4
 
 /*
  * Core-owned job context passed to gao_submit_job.  The BO fields describe
@@ -55,6 +61,13 @@ typedef struct gdi_engine_desc {
  * gajd_vm_mapping_id identifies the core VM mapping that covers the job BO
  * and gajd_vm_va/gajd_vm_length/gajd_vm_prot describe that mapping at
  * submission time.
+ *
+ * When GDI_JOB_FLAG_COMMAND is set, the command fields describe the pinned
+ * command BO and its VM mapping.  gajd_cmd_bo_kvaddr is the BO base kernel VA
+ * and gajd_cmd_offset is the byte offset of the command buffer within that
+ * BO (also equal to gajd_cmd_va - mapping base VA).  Providers must validate
+ * the command stream and all referenced VM addresses before touching the
+ * engine; an invalid command must fail the job without partial execution.
  */
 typedef struct gdi_accel_job_desc {
 	uint32_t gajd_size;
@@ -73,6 +86,16 @@ typedef struct gdi_accel_job_desc {
 	uint32_t gajd_vm_prot;
 	uint32_t gajd_reserved0;
 	uint64_t gajd_reserved;
+	uint64_t gajd_cmd_bo_id;
+	uint64_t gajd_cmd_bo_size;
+	void *gajd_cmd_bo_kvaddr;
+	uint64_t gajd_cmd_mapping_id;
+	uint64_t gajd_cmd_va;
+	uint64_t gajd_cmd_length;
+	uint64_t gajd_cmd_offset;
+	uint32_t gajd_cmd_prot;
+	uint32_t gajd_cmd_flags;
+	uint64_t gajd_cmd_reserved;
 } gdi_accel_job_desc_t;
 
 /*

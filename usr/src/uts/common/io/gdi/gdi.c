@@ -347,6 +347,13 @@ typedef struct gdi_job {
 	uint64_t gjb_vm_va;
 	uint64_t gjb_vm_length;
 	uint32_t gjb_vm_prot;
+	gdi_bo_t *gjb_cmd_bo;
+	uint64_t gjb_cmd_mapping_id;
+	uint64_t gjb_cmd_mapping_va;
+	uint64_t gjb_cmd_va;
+	uint64_t gjb_cmd_length;
+	uint32_t gjb_cmd_prot;
+	uint32_t gjb_cmd_flags;
 	gdi_queue_t *gjb_queue;
 	uint32_t gjb_dep_count;
 	gdi_sync_t *gjb_deps[GDI_JOB_MAX_DEPS];
@@ -4145,6 +4152,8 @@ gdi_job_free_locked(gdi_job_t *job)
 		gdi_sync_release_locked(job->gjb_fence);
 	if (job->gjb_bo != NULL)
 		gdi_bo_release_locked(job->gjb_bo);
+	if (job->gjb_cmd_bo != NULL)
+		gdi_bo_release_locked(job->gjb_cmd_bo);
 	if (job->gjb_vm != NULL)
 		gdi_vm_release_locked(job->gjb_vm);
 	if (job->gjb_queue != NULL)
@@ -4291,6 +4300,24 @@ gdi_job_activate_locked(gdi_job_t *job)
 				desc.gajd_vm_va = job->gjb_vm_va;
 				desc.gajd_vm_length = job->gjb_vm_length;
 				desc.gajd_vm_prot = job->gjb_vm_prot;
+			}
+			if (job->gjb_cmd_bo != NULL) {
+				desc.gajd_cmd_bo_id =
+				    job->gjb_cmd_bo->gbo_id;
+				desc.gajd_cmd_bo_size =
+				    job->gjb_cmd_bo->gbo_size;
+				desc.gajd_cmd_bo_kvaddr =
+				    job->gjb_cmd_bo->gbo_kvaddr;
+				desc.gajd_cmd_mapping_id =
+				    job->gjb_cmd_mapping_id;
+				desc.gajd_cmd_va = job->gjb_cmd_va;
+				desc.gajd_cmd_length =
+				    job->gjb_cmd_length;
+				desc.gajd_cmd_offset =
+				    job->gjb_cmd_va -
+				    job->gjb_cmd_mapping_va;
+				desc.gajd_cmd_prot = job->gjb_cmd_prot;
+				desc.gajd_cmd_flags = job->gjb_cmd_flags;
 			}
 			error = job->gjb_provider->gpi_ops.gao_submit_job(
 			    job->gjb_provider->gpi_priv, &desc);
@@ -4647,25 +4674,48 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 	gdi_job_handle_t *existing;
 	gdi_vm_handle_t *gvh = NULL;
 	gdi_bo_handle_t *gbh = NULL;
+	gdi_bo_handle_t *gc_bh = NULL;
 	gdi_vm_mapping_t *jmap = NULL;
+	gdi_vm_mapping_t *cmap = NULL;
 	gdi_vm_mapping_t *vm_map;
 	gdi_queue_handle_t *gqh = NULL;
 	gdi_queue_t *queue = NULL;
+	gdi_engine_desc_t *engine;
 	gdi_sync_handle_t *dsh;
 	uint32_t handle;
 	uint32_t fence_handle;
 	uint32_t i;
+	boolean_t command;
 	int error = 0;
 
 	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
 		return (EFAULT);
+	command = (ent.gjs_flags & GDI_JOB_FLAG_COMMAND) != 0;
 	if (ent.gjs_size != sizeof (ent) ||
 	    ent.gjs_version != GDI_JOB_VERSION ||
-	    (ent.gjs_flags & ~GDI_JOB_FLAG_TEST_MASK) != 0 ||
+	    (ent.gjs_flags & ~GDI_JOB_FLAGS_MASK) != 0 ||
 	    ent.gjs_dep_count > GDI_JOB_MAX_DEPS ||
 	    ent.gjs_reserved1 != 0 || ent.gjs_token == 0 ||
-	    ent.gjs_timeout_ns > GDI_JOB_TIMEOUT_MAX_NS)
+	    ent.gjs_timeout_ns > GDI_JOB_TIMEOUT_MAX_NS ||
+	    ent.gjs_cmd_reserved != 0 ||
+	    (ent.gjs_cmd_flags & ~GDI_COMMAND_FLAGS_MASK) != 0)
 		return (EINVAL);
+	if (command) {
+		if ((ent.gjs_flags & GDI_JOB_FLAG_TEST_MASK) != 0 ||
+		    ent.gjs_vm_handle == 0 ||
+		    ent.gjs_queue_handle == 0 ||
+		    ent.gjs_cmd_bo_handle == 0 ||
+		    ent.gjs_cmd_length == 0 ||
+		    ent.gjs_cmd_length > GDI_COMMAND_MAX_LENGTH ||
+		    (ent.gjs_cmd_length & (GDI_COMMAND_ALIGNMENT - 1)) != 0 ||
+		    (ent.gjs_cmd_va & (GDI_COMMAND_ALIGNMENT - 1)) != 0 ||
+		    ent.gjs_cmd_va > UINT64_MAX - ent.gjs_cmd_length)
+			return (EINVAL);
+	} else if (ent.gjs_cmd_bo_handle != 0 ||
+	    ent.gjs_cmd_flags != 0 || ent.gjs_cmd_va != 0 ||
+	    ent.gjs_cmd_length != 0) {
+		return (EINVAL);
+	}
 	if ((ent.gjs_flags & GDI_JOB_FLAG_TEST_STUCK) != 0 &&
 	    (ent.gjs_flags & (GDI_JOB_FLAG_TEST_DELAYED |
 	    GDI_JOB_FLAG_TEST_FAIL | GDI_JOB_FLAG_TEST_FAULT |
@@ -4714,8 +4764,10 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 		error = ENXIO;
 		goto fail;
 	}
-	if ((op->go_provider->gpi_accel_flags &
-	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT) == 0 &&
+	if (((command ? (op->go_provider->gpi_accel_flags &
+	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_COMMAND) :
+	    (op->go_provider->gpi_accel_flags &
+	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT)) == 0) &&
 	    drv_priv(cr) != 0) {
 		error = EACCES;
 		goto fail;
@@ -4764,6 +4816,14 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 			goto fail;
 		}
 	}
+	if (ent.gjs_cmd_bo_handle != 0) {
+		gc_bh = gdi_bo_handle_find_locked(op,
+		    ent.gjs_cmd_bo_handle);
+		if (gc_bh == NULL) {
+			error = EBADF;
+			goto fail;
+		}
+	}
 	if (gvh != NULL && gbh != NULL) {
 		gdi_vm_mapping_t *fallback = NULL;
 
@@ -4787,6 +4847,36 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 			goto fail;
 		}
 	}
+	if (command) {
+		if (gvh == NULL || gc_bh == NULL) {
+			error = ENOENT;
+			goto fail;
+		}
+		for (vm_map = list_head(&gvh->gvh_vm->gvm_mappings);
+		    vm_map != NULL;
+		    vm_map = list_next(&gvh->gvh_vm->gvm_mappings,
+		    vm_map)) {
+			uint64_t off;
+
+			if (vm_map->gvmm_bo != gc_bh->gbh_bo)
+				continue;
+			if (ent.gjs_cmd_va < vm_map->gvmm_va)
+				continue;
+			off = ent.gjs_cmd_va - vm_map->gvmm_va;
+			if (off > vm_map->gvmm_length ||
+			    ent.gjs_cmd_length >
+			    vm_map->gvmm_length - off)
+				continue;
+			if ((vm_map->gvmm_prot & GDI_VM_PROT_READ) == 0)
+				continue;
+			cmap = vm_map;
+			break;
+		}
+		if (cmap == NULL) {
+			error = ENOENT;
+			goto fail;
+		}
+	}
 	if (ent.gjs_queue_handle != 0) {
 		gqh = gdi_queue_handle_find_locked(op,
 		    ent.gjs_queue_handle);
@@ -4798,6 +4888,19 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 		if (gdi_queue_pending_locked(queue) >= queue->gqu_depth) {
 			error = ENOSPC;
 			goto fail;
+		}
+		if (command) {
+			engine = gdi_provider_engine_locked(queue->gqu_provider,
+			    queue->gqu_engine);
+			if (engine == NULL) {
+				error = ENOENT;
+				goto fail;
+			}
+			if ((engine->ged_capabilities &
+			    GDI_ENGINE_CAP_USER_COMMAND) == 0) {
+				error = EOPNOTSUPP;
+				goto fail;
+			}
 		}
 	}
 	for (i = 0; i < ent.gjs_dep_count; i++) {
@@ -4873,6 +4976,16 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 		job->gjb_vm_va = jmap->gvmm_va;
 		job->gjb_vm_length = jmap->gvmm_length;
 		job->gjb_vm_prot = jmap->gvmm_prot;
+	}
+	if (cmap != NULL) {
+		job->gjb_cmd_bo = gc_bh->gbh_bo;
+		gdi_bo_hold_locked(job->gjb_cmd_bo);
+		job->gjb_cmd_mapping_id = cmap->gvmm_id;
+		job->gjb_cmd_mapping_va = cmap->gvmm_va;
+		job->gjb_cmd_va = ent.gjs_cmd_va;
+		job->gjb_cmd_length = ent.gjs_cmd_length;
+		job->gjb_cmd_prot = cmap->gvmm_prot;
+		job->gjb_cmd_flags = ent.gjs_cmd_flags;
 	}
 	if (queue != NULL) {
 		job->gjb_queue = queue;

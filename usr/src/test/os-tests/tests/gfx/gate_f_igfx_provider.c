@@ -99,11 +99,13 @@ main(int argc, char *argv[])
 	if (eq.geq_count != 2 ||
 	    eq.geq_engines[0].gei_id != 0 ||
 	    eq.geq_engines[0].gei_capabilities !=
-	    GDI_ENGINE_CAP_SOFTWARE_SCHED ||
+	    (GDI_ENGINE_CAP_SOFTWARE_SCHED |
+	    GDI_ENGINE_CAP_USER_COMMAND) ||
 	    strcmp(eq.geq_engines[0].gei_name, "igfx-bcs0") != 0 ||
 	    eq.geq_engines[1].gei_id != 1 ||
 	    eq.geq_engines[1].gei_capabilities !=
-	    GDI_ENGINE_CAP_SOFTWARE_SCHED ||
+	    (GDI_ENGINE_CAP_SOFTWARE_SCHED |
+	    GDI_ENGINE_CAP_USER_COMMAND) ||
 	    strcmp(eq.geq_engines[1].gei_name, "igfx-rcs0") != 0) {
 		(void) fprintf(stderr, "unexpected engine descriptor\n");
 		goto out;

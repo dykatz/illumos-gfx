@@ -273,6 +273,9 @@ cleanup()
 		rm -f "$TESTDIR/gate_d_job_cancel" \
 		    "$TESTDIR/gate_d_job_cancel.o" \
 		    "$TESTDIR/gate_d_job_cancel.d" \
+		    "$TESTDIR/gate_d_command" \
+		    "$TESTDIR/gate_d_command.o" \
+		    "$TESTDIR/gate_d_command.d" \
 		    "$TESTDIR/gate_d_limits" \
 		    "$TESTDIR/gate_d_limits.o" \
 		    "$TESTDIR/gate_d_limits.d" \
@@ -318,6 +321,9 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_engines" \
 		    "$TESTDIR/gate_f_igfx_engines.o" \
 		    "$TESTDIR/gate_f_igfx_engines.d" \
+		    "$TESTDIR/gate_f_igfx_command" \
+		    "$TESTDIR/gate_f_igfx_command.o" \
+		    "$TESTDIR/gate_f_igfx_command.d" \
 		    "$TESTDIR/gate_f_igfx_soak" \
 		    "$TESTDIR/gate_f_igfx_soak.o" \
 		    "$TESTDIR/gate_f_igfx_soak.d" \
@@ -876,6 +882,7 @@ run_synthetic_tests()
 	run_test "$TESTDIR/gate_d_vm" "$@"
 	run_test "$TESTDIR/gate_d_job" "$@"
 	run_test "$TESTDIR/gate_d_job_cancel" "$@"
+	run_test "$TESTDIR/gate_d_command" "$@"
 	run_test "$TESTDIR/gate_d_limits" "$@"
 	run_test "$TESTDIR/gate_d_lifecycle" "$@"
 	run_test "$TESTDIR/gate_d_hostile" "$@"
@@ -1827,6 +1834,7 @@ run_igfx_tests()
 	run_test "$TESTDIR/gate_f_igfx_gpuvm_matrix" "$IGFX_RENDER_NODE"
 	run_test "$TESTDIR/gate_f_igfx_conformance" "$IGFX_RENDER_NODE"
 	run_test "$TESTDIR/gate_f_igfx_engines" "$IGFX_RENDER_NODE"
+	run_test "$TESTDIR/gate_f_igfx_command" "$IGFX_RENDER_NODE"
 	run_test "$TESTDIR/gate_f_igfx_security" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
 	stop_fail_before=$(igfx_audio_log_count \

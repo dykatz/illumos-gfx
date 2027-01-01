@@ -26,7 +26,7 @@ It runs the synthetic suite plus the hardware `igfx` tests
 (`gate_f_igfx_provider`, `gate_f_igfx_job`, `gate_f_igfx_cancel`,
 `gate_f_igfx_gpuvm`, `gate_f_igfx_gpuvm_matrix`, `gate_f_igfx_fault_matrix`,
 `gate_f_igfx_lifecycle`, `gate_f_igfx_isolation`, `gate_f_igfx_conformance`,
-`gate_f_igfx_security`, `gate_f_igfx_display`,
+`gate_f_igfx_command`, `gate_f_igfx_security`, `gate_f_igfx_display`,
 `gate_f_igfx_display_full`, `gate_f_igfx_display_features`,
 `gate_f_igfx_display_stress`, `gate_f_igfx_modes`, `gate_f_igfx_audio`,
 `gate_f_igfx_modeset`, `gate_f_igfx_hotplug`, `gate_f_igfx_scanout`,
@@ -111,6 +111,7 @@ make
 ./gate_d_withdraw /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_vm /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_job /dev/gfx/display0 /dev/gfx/render0
+./gate_d_command /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_hostile /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_soak /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_sched /dev/gfx/display0 /dev/gfx/render0
@@ -128,8 +129,9 @@ It is not run directly without zone setup.
 Accelerator hardware tests (`gate_f_igfx_provider`, `gate_f_igfx_job`,
 `gate_f_igfx_cancel`, `gate_f_igfx_gpuvm`, `gate_f_igfx_gpuvm_matrix`,
 `gate_f_igfx_fault_matrix`, `gate_f_igfx_lifecycle`, `gate_f_igfx_isolation`,
-`gate_f_igfx_conformance`, `gate_f_igfx_security`, `gate_f_igfx_soak`,
-`gate_f_igfx_fault_scanout` and `gate_f_igfx_reset_stress`) require an attached
+`gate_f_igfx_conformance`, `gate_f_igfx_command`, `gate_f_igfx_security`,
+`gate_f_igfx_soak`, `gate_f_igfx_fault_scanout` and
+`gate_f_igfx_reset_stress`) require an attached
 `igfx` device with `bringup_provider=1`; `gate_f_igfx_security` also needs the
 display node for wrong-node checks; `gate_f_igfx_gpuvm` and
 `gate_f_igfx_gpuvm_matrix` also require `bringup_fault_inject=1`. Display tests require `bringup_display=1` (combined
@@ -149,6 +151,7 @@ display node explicitly:
 ./gate_f_igfx_isolation /dev/gfx/render0
 ./gate_f_igfx_lifecycle /dev/gfx/render0
 ./gate_f_igfx_conformance /dev/gfx/render0
+./gate_f_igfx_command /dev/gfx/render0
 ./gate_f_igfx_security /dev/gfx/display0 /dev/gfx/render0
 ./gate_f_igfx_soak /dev/gfx/render0 24
 ./gate_f_igfx_reset_stress /dev/gfx/render0
@@ -567,7 +570,14 @@ missing-BO/unmapped-VM failures, malformed descriptors and stale handles.
 jobs on both engines, engine-1 cancel/timeout/fault recovery, and execution on
 both engines after an RCS fault reset; it is hardware runtime-validated
 (`gate-f-igfx-engines: ok bcs rcs queue ggtt ppgtt cancel timeout fault
-reset`). `gate_f_igfx_soak` runs a configurable
+reset`). `gate_d_command` covers the synthetic command-submission contract
+(capability, valid command job, token retry, descriptor/mapping validation,
+provider rejection and dependency/cancel lifecycle).
+`gate_f_igfx_command` covers both engines executing a validated command
+buffer store into the caller's VM and fail-closed rejection of invalid,
+out-of-VM, read-only and unmapped command submissions; it is statically
+validated and built, with hardware runtime validation pending.
+`gate_f_igfx_soak` runs a configurable
 mix of normal jobs, injected faults, timeouts, cancels, explicit resets and VM
 mapping churn.
 

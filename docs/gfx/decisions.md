@@ -356,9 +356,19 @@ acceptance and Gate I ABI stabilization remain open.
   invocation cannot create privileged delegations. The synthetic hostile/soak
   and hardware security/conformance/soak tests are implemented, statically
   validated and hardware runtime-validated.
-- Accelerator conformance covers two fixed kernel-built engines
-  (`igfx-bcs0` blitter and `igfx-rcs0` render, software-scheduled, no
-  userspace command stream) with shared per-VM PPGTT/GGTT infrastructure.
+- Accelerator conformance covers two software-scheduled engines
+  (`igfx-bcs0` blitter and `igfx-rcs0` render) with shared per-VM PPGTT/GGTT
+  infrastructure.  Fixed jobs use kernel-built command streams; command jobs
+  use the standard validated user command-buffer contract
+  (`GDI_JOB_VERSION 4`, `GDI_JOB_FLAG_COMMAND`,
+  `GDI_ENGINE_CAP_USER_COMMAND`, `GDI_ACCEL_PROVIDER_VERSION 6`,
+  `GDI_ACCEL_JOB_DESC_VERSION 4`,
+  `GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_COMMAND`,
+  `libgfx` `gfx_job_submit_command()`).  The core pins the command BO/VM
+  mapping and passes command metadata to the provider; `igfx` validates a
+  narrow allowlist and executes a copy in kernel-owned GGTT scratch with the
+  caller's PPGTT active.  The full contract is in
+  `docs/gfx/igfx-command-submission.md`; hardware validation is pending.
   RCS uses a 22-page Gen9 render context image, Gen9 render register-state
   initialization, GT2 RPCS state, RCS user interrupt and `GRDOM_RENDER`
   reset; provider execution is serialized across engines through the existing
@@ -400,11 +410,15 @@ acceptance and Gate I ABI stabilization remain open.
   `kernel/firmware/igfx` and covered by `THIRDPARTYLICENSE.i915`; hardware
   validation and recovery integration remain pending
   (`docs/gfx/igfx-firmware.md`).
-- Unprivileged render submission is gated by
-  `GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` (provider descriptor version
-  5) and otherwise requires `drv_priv(9F)` credentials. `igfx` opts in only
-  for the fixed kernel-built blitter stream bounded to the caller's validated
-  BO/VM mapping; userspace supplies no GPU command stream.
+- Unprivileged render submission is gated by provider opt-in flags and
+  otherwise requires `drv_priv(9F)` credentials.
+  `GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` covers fixed kernel-built
+  jobs; `GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_COMMAND` is a separate opt-in
+  for validated user command buffers and requires the target engine to
+  advertise `GDI_ENGINE_CAP_USER_COMMAND`.  `igfx` advertises both only with
+  its validation/VM-isolation paths active.  Fixed jobs remain bounded
+  kernel-built streams; command jobs are restricted to the documented
+  allowlist and writable VM mappings (`docs/gfx/igfx-command-submission.md`).
 - VBT/OpRegion discovery maps the ACPI OpRegion at the raw ASLS offset with a
   relocatable PCI regspec, parses VBT/BDB child entries (VBT 100, BDB 209,
   child size 38; DPA, HDMIB, DPC, DPD and DPE on this host) and never treats
@@ -559,15 +573,19 @@ expanded sink-dependent breadth is still required before claiming full
 ## Accelerator `I01` hardening decisions
 
 Explicit job cancellation (`GDI_IOC_JOB_CANCEL`), per-job timeout
-(`gjs_timeout_ns`, `GDI_JOB_VERSION 3`), provider cancel/timeout integration,
-stuck-job support, active-job mapping mutation protection, PPGTT allocation
-rollback and controlled fault-injection hooks are implemented and
-hardware-validated for the fixed blitter path. The extended hardening pass
-adds synchronization-object admission limits, `GDI_JOB_FLAG_TEST_SUBMIT_FAIL`,
-provider VM DMA/PTE allocation-failure and engine-stop/lost-interrupt/reset
-failure magic hooks, and GPUVM boundary/lifecycle stress coverage; these are
-statically validated and hardware runtime-validated. The state/error matrix
-and test coverage are maintained in
-`docs/gfx/accelerator-hardening.md`; broader command-stream conformance,
-cross-zone/hostile-client hardening and Gate H operational work remain in the
-handoff remaining-work list.
+(`gjs_timeout_ns`, `GDI_JOB_VERSION 3`; current `GDI_JOB_VERSION 4` adds
+command fields), provider cancel/timeout integration, stuck-job support,
+active-job mapping mutation protection, PPGTT allocation rollback and
+controlled fault-injection hooks are implemented and hardware-validated for
+the fixed blitter path. The extended hardening pass adds synchronization-object
+admission limits, `GDI_JOB_FLAG_TEST_SUBMIT_FAIL`, provider VM DMA/PTE
+allocation-failure and engine-stop/lost-interrupt/reset failure magic hooks,
+and GPUVM boundary/lifecycle stress coverage; these are statically validated
+and hardware runtime-validated. The standard user command-buffer contract and
+`igfx` allowlist adapter are implemented and statically validated; hardware
+runtime validation is pending. The state/error matrix and test coverage are
+maintained in `docs/gfx/accelerator-hardening.md` and
+`docs/gfx/igfx-command-submission.md`; broader instruction allowlists,
+relocations/multi-buffer commands, concurrent engines, cross-zone/hostile
+hardening and Gate H operational work remain in the handoff remaining-work
+list.

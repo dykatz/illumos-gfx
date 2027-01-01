@@ -327,11 +327,16 @@ VirtualBox and ARM remain blocked on hardware/configuration selection.
 
 Implemented and hardware-validated for `igfx`:
 
-- Accelerator role: fixed kernel-built blitter jobs over core BOs, dynamic
-  GGTT and persistent per-VM PPGTT, interrupt-driven completion, provider
-  reset/wedged handling, job cancellation and timeouts, unprivileged
-  submission gating, fault injection, multi-VM isolation and
-  display-survival/reset-stress coverage. Contract and error matrix:
+- Accelerator role: fixed kernel-built blitter/render jobs over core BOs,
+  dynamic GGTT and persistent per-VM PPGTT, interrupt-driven completion,
+  provider reset/wedged handling, job cancellation and timeouts,
+  unprivileged submission gating, fault injection, multi-VM isolation and
+  display-survival/reset-stress coverage. Standard user command-buffer
+  submission (`GDI_JOB_VERSION 4`, `GDI_JOB_FLAG_COMMAND`,
+  `GDI_ENGINE_CAP_USER_COMMAND`, `libgfx` `gfx_job_submit_command()`) and the
+  `igfx` validated allowlist adapter are implemented and statically
+  validated; hardware validation is pending
+  (`docs/gfx/igfx-command-submission.md`). Contract and error matrix:
   `docs/gfx/accelerator-hardening.md`.
 - Display role: canonical full display contract, VBT/EDID topology and mode
   discovery, DPLL/DDI/pipe modesetting, hotplug (including physical
@@ -364,8 +369,9 @@ Remaining Gate F `igfx` work:
   coverage on `igfx` (`docs/gfx/igfx-hdmi-audio-audiohd-handoff.md`).
 - Broaden accelerator `I01` conformance/security: hostile-client and
   zone-boundary matrix, max VM/mapping limits and allocation-failure paths,
-  deeper timeout/wedged and close/withdrawal race stress, and command/path
-  conformance beyond the fixed kernel-built blitter stream.
+  deeper timeout/wedged and close/withdrawal race stress, hardware validation
+  of user command-buffer submission, and broader instruction/relocation
+  coverage beyond the current validated allowlist.
 - Keep NVIDIA, VirtualBox and ARM targets explicitly BLOCKED until hardware
   and configuration are selected.
 
@@ -515,10 +521,17 @@ Remaining work:
    suspend/resume has not been runtime-tested (needs a separate approved
    run).  A second fixed render engine (`igfx-rcs0`) path is implemented and
    hardware-validated with `gate_f_igfx_engines`; execution across engines is
-   serialized.  Remaining: deciding whether GuC scheduling/logging or HuC
-   media use the firmware, optional concurrent multi-engine execution,
-   optional RPS/GuC power features, RC6/DC5 follow-up, and suspend/resume
-   hardware validation.
+   serialized.  Standard user command-buffer submission
+   (`GDI_JOB_VERSION 4`, `GDI_ENGINE_CAP_USER_COMMAND`,
+   `GDI_ACCEL_PROVIDER_VERSION 6`, `GDI_ACCEL_JOB_DESC_VERSION 4`,
+   `libgfx` `gfx_job_submit_command()`) and the `igfx` validated allowlist
+   adapter are implemented and statically validated; `gate_d_command` and
+   `gate_f_igfx_command` are built and wired into the harness, with hardware
+   validation pending explicit approval (`docs/gfx/igfx-command-submission.md`).
+   Remaining: deciding whether GuC scheduling/logging or HuC media use the
+   firmware, optional concurrent multi-engine execution, optional RPS/GuC
+   power features, RC6/DC5 follow-up, suspend/resume hardware validation,
+   and broader command-stream instruction/relocation coverage.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.
 5. **Gate G:** pin external userspace integration repositories and validate a
@@ -537,6 +550,8 @@ Focused documents:
   and remaining risks.
 - `docs/gfx/accelerator-hardening.md` — accelerator `I01` state/error
   contract and test coverage.
+- `docs/gfx/igfx-command-submission.md` — standard user command-buffer
+  UAPI/provider/libgfx contract, `igfx` allowlist policy and tests.
 - `docs/gfx/igfx-power-management-investigation.md` — power-management
   current state, illumos PM model, Gen9.5 hardware options, phased plan and
   open decisions.

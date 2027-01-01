@@ -190,6 +190,48 @@ vgfx_job_timeout(void *arg)
 	mutex_exit(&st->vs_lock);
 }
 
+static int vgfx_job_submit(void *, uint64_t, uint32_t, uint32_t, uint64_t);
+
+static int
+vgfx_job_submit_job(void *arg, const gdi_accel_job_desc_t *desc)
+{
+	if (desc == NULL || desc->gajd_size != sizeof (*desc) ||
+	    desc->gajd_version != GDI_ACCEL_JOB_DESC_VERSION ||
+	    desc->gajd_reserved != 0 || desc->gajd_reserved0 != 0 ||
+	    desc->gajd_cmd_reserved != 0)
+		return (EINVAL);
+	if ((desc->gajd_flags & GDI_JOB_FLAG_COMMAND) != 0) {
+		if ((desc->gajd_flags & GDI_JOB_FLAG_TEST_MASK) != 0 ||
+		    desc->gajd_vm_id == 0 ||
+		    desc->gajd_cmd_mapping_id == 0 ||
+		    desc->gajd_cmd_bo_id == 0 ||
+		    desc->gajd_cmd_bo_size == 0 ||
+		    desc->gajd_cmd_bo_kvaddr == NULL ||
+		    desc->gajd_cmd_length == 0 ||
+		    desc->gajd_cmd_length > GDI_COMMAND_MAX_LENGTH ||
+		    (desc->gajd_cmd_length &
+		    (GDI_COMMAND_ALIGNMENT - 1)) != 0 ||
+		    (desc->gajd_cmd_offset &
+		    (GDI_COMMAND_ALIGNMENT - 1)) != 0 ||
+		    desc->gajd_cmd_offset > desc->gajd_cmd_bo_size ||
+		    desc->gajd_cmd_length >
+		    desc->gajd_cmd_bo_size - desc->gajd_cmd_offset ||
+		    desc->gajd_cmd_flags != 0 ||
+		    (desc->gajd_cmd_prot & GDI_VM_PROT_READ) == 0)
+			return (EINVAL);
+		/*
+		 * Controlled negative-command hook for synthetic tests.  The
+		 * first command word 0xffffffff is rejected before completion.
+		 */
+		if (*(const uint32_t *)((const uint8_t *)
+		    desc->gajd_cmd_bo_kvaddr + desc->gajd_cmd_offset) ==
+		    0xffffffffU)
+			return (EIO);
+	}
+	return (vgfx_job_submit(arg, desc->gajd_job_id, desc->gajd_engine,
+	    desc->gajd_flags, desc->gajd_delay_ns));
+}
+
 static int
 vgfx_job_submit(void *arg, uint64_t job_id, uint32_t engine,
     uint32_t flags, uint64_t delay_ns)
@@ -1030,7 +1072,8 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_engine.ged_size = sizeof (gdi_engine_desc_t);
 	st->vs_engine.ged_version = GDI_ENGINE_DESC_VERSION;
 	st->vs_engine.ged_id = 0;
-	st->vs_engine.ged_capabilities = GDI_ENGINE_CAP_SOFTWARE_SCHED;
+	st->vs_engine.ged_capabilities = GDI_ENGINE_CAP_SOFTWARE_SCHED |
+	    GDI_ENGINE_CAP_USER_COMMAND;
 	st->vs_engine.ged_priorities = 4;
 	st->vs_engine.ged_max_queue_depth = 16;
 	st->vs_engine.ged_max_active = 1;
@@ -1041,6 +1084,7 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_ops.gao_size = sizeof (gdi_accel_ops_t);
 	st->vs_ops.gao_version = GDI_ACCEL_OPS_VERSION;
 	st->vs_ops.gao_submit = vgfx_job_submit;
+	st->vs_ops.gao_submit_job = vgfx_job_submit_job;
 	st->vs_ops.gao_cancel = vgfx_job_cancel;
 
 	st->vs_accel_provider.gac_size = sizeof (gdi_accel_provider_t);
@@ -1048,7 +1092,8 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_accel_provider.gac_name = st->vs_name;
 	st->vs_accel_provider.gac_capabilities = GDI_CAP_RENDER;
 	st->vs_accel_provider.gac_flags =
-	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT;
+	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT |
+	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_COMMAND;
 	st->vs_accel_provider.gac_engine_count = 1;
 	st->vs_accel_provider.gac_engines = &st->vs_engine;
 	st->vs_accel_provider.gac_ops = &st->vs_ops;

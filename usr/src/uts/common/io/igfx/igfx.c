@@ -33,9 +33,11 @@
  * post-reset GuC/HuC health has passed.
  * Extended accelerator hardening and the follow-on hostile-client,
  * conformance and soak tests are hardware-validated.  Unprivileged
- * submission is advertised only for the kernel-built fixed engine command
- * paths (blitter BCS and render RCS) with validated BO/VM mappings.  Opt-in
- * power management
+ * submission is advertised for the kernel-built fixed engine command paths
+ * (blitter BCS and render RCS) with validated BO/VM mappings, and separately
+ * for validated user command buffers submitted through the standard gdi job
+ * contract (narrow MI allowlist and writable VM mappings; command stream
+ * copied into kernel-owned GGTT scratch).  Opt-in power management
  * (`bringup_power=1`) adds read-only power-state probing, GT RC6 idle power
  * saving, display power-well/DC5 management with DMC firmware, illumos PM
  * components and suspend/resume entry points.
@@ -103,6 +105,9 @@
 #define	IGFX_JOB_RESET_FAIL_MAGIC	0x1f2e3d4fU
 #define	IGFX_VM_FAIL_DMA_MAGIC	0x1f2e3d50U
 #define	IGFX_VM_FAIL_PTE_MAGIC	0x1f2e3d51U
+#define	IGFX_COMMAND_MAX_BYTES	GDI_COMMAND_MAX_LENGTH
+#define	IGFX_COMMAND_PATTERN		0x434d4401U
+#define	IGFX_COMMAND_TAIL_DWORDS	6U
 
 /* Power management, DMC, power-well and RC6 constants. */
 #define	IGFX_POWER_WELL_POLL_USECS	10U
@@ -302,10 +307,20 @@ typedef struct igfx_job {
 	caddr_t		ij_bo_kvaddr;
 	uint32_t	ij_engine;
 	uint32_t	ij_flags;
+	uint64_t	ij_cmd_bo_id;
+	uint64_t	ij_cmd_bo_size;
+	caddr_t		ij_cmd_kvaddr;
+	uint64_t	ij_cmd_mapping_id;
+	uint64_t	ij_cmd_va;
+	uint64_t	ij_cmd_length;
+	uint32_t	ij_cmd_prot;
+	uint32_t	ij_cmd_flags;
+	uint32_t	ij_cmd_exec_len;
 	boolean_t	ij_canceled;
 	boolean_t	ij_suspend_cancel;
 	igfx_vm_t	*ij_vm;
 	igfx_vm_mapping_t *ij_mapping;
+	igfx_vm_mapping_t *ij_cmd_mapping;
 } igfx_job_t;
 
 struct igfx_wrpll_params {
@@ -4127,6 +4142,116 @@ igfx_rcs_context_init(uint32_t *ctx, uint32_t base, uint32_t ring_ggtt,
 	*ctx++ = IGFX_MI_BATCH_BUFFER_END;
 }
 
+static boolean_t
+igfx_vm_range_writable(igfx_state_t *st, igfx_vm_t *vm, uint64_t addr,
+    uint64_t length)
+{
+	igfx_vm_mapping_t *m;
+	boolean_t ok = B_FALSE;
+
+	if (st == NULL || vm == NULL || length == 0 ||
+	    addr > IGFX_PPGTT_MAX_VA - length)
+		return (B_FALSE);
+	mutex_enter(&st->is_vm_lock);
+	for (m = list_head(&vm->iv_mappings); m != NULL;
+	    m = list_next(&vm->iv_mappings, m)) {
+		uint64_t off;
+
+		if ((m->ivm_prot & GDI_VM_PROT_WRITE) == 0)
+			continue;
+		if (addr < m->ivm_va)
+			continue;
+		off = addr - m->ivm_va;
+		if (off > m->ivm_length)
+			continue;
+		if (length > m->ivm_length - off)
+			continue;
+		ok = B_TRUE;
+		break;
+	}
+	mutex_exit(&st->is_vm_lock);
+	return (ok);
+}
+
+/*
+ * Validate the user-supplied command stream before any engine programming.
+ * The supported subset is deliberately small and confined to MI no-ops,
+ * user interrupts, arbitration hints and immediate dword stores into
+ * writable mappings of the caller's VM.  Register/MMIO writes, nested batch
+ * starts, indirect buffers and all other instructions are rejected so a
+ * command buffer cannot escape the caller's VM or touch privileged engine
+ * state.  The stream must end with MI_BATCH_BUFFER_END; trailing bytes after
+ * the end are ignored.
+ */
+static int
+igfx_command_validate(igfx_state_t *st, igfx_job_t *job)
+{
+	const uint32_t *words;
+	uint32_t count;
+	uint32_t exec_len = 0;
+	uint32_t i;
+	uint32_t word;
+	uint64_t addr;
+	boolean_t found_end = B_FALSE;
+
+	if (st == NULL || job == NULL || job->ij_vm == NULL ||
+	    job->ij_cmd_mapping == NULL || job->ij_cmd_kvaddr == NULL ||
+	    job->ij_cmd_length == 0 ||
+	    job->ij_cmd_length > IGFX_COMMAND_MAX_BYTES ||
+	    (job->ij_cmd_length & (GDI_COMMAND_ALIGNMENT - 1)) != 0 ||
+	    job->ij_cmd_bo_size == 0 ||
+	    job->ij_cmd_length > job->ij_cmd_bo_size ||
+	    (job->ij_cmd_prot & GDI_VM_PROT_READ) == 0)
+		return (-1);
+	words = (const uint32_t *)job->ij_cmd_kvaddr;
+	count = (uint32_t)(job->ij_cmd_length / sizeof (uint32_t));
+	for (i = 0; i < count; i++) {
+		word = words[i];
+		if (word == IGFX_MI_NOOP ||
+		    word == IGFX_MI_USER_INTERRUPT ||
+		    word == IGFX_MI_ARB_ON_OFF ||
+		    word == (IGFX_MI_ARB_ON_OFF | IGFX_MI_ARB_ENABLE) ||
+		    word == IGFX_MI_ARB_CHECK)
+			continue;
+		if (word == IGFX_MI_STORE_DWORD_IMM_GEN4) {
+			if (i + 3 >= count) {
+				cmn_err(CE_WARN,
+				    "igfx: command truncated store at word %u",
+				    i);
+				return (-1);
+			}
+			addr = (uint64_t)words[i + 1] |
+			    ((uint64_t)words[i + 2] << 32);
+			if ((addr & (sizeof (uint32_t) - 1)) != 0 ||
+			    addr > IGFX_PPGTT_MAX_VA - sizeof (uint32_t) ||
+			    !igfx_vm_range_writable(st, job->ij_vm, addr,
+			    sizeof (uint32_t))) {
+				cmn_err(CE_WARN,
+				    "igfx: command store outside writable "
+				    "VM range addr=0x%llx",
+				    (u_longlong_t)addr);
+				return (-1);
+			}
+			i += 3;
+			continue;
+		}
+		if (word == IGFX_MI_BATCH_BUFFER_END) {
+			exec_len = i * (uint32_t)sizeof (uint32_t);
+			found_end = B_TRUE;
+			break;
+		}
+		cmn_err(CE_WARN,
+		    "igfx: command rejected word[%u]=0x%x", i, word);
+		return (-1);
+	}
+	if (!found_end) {
+		cmn_err(CE_WARN, "igfx: command missing batch end");
+		return (-1);
+	}
+	job->ij_cmd_exec_len = exec_len;
+	return (0);
+}
+
 static int
 igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
     igfx_scratch_t *scratch, uint32_t scratch_ggtt, uint64_t dest_addr,
@@ -4158,6 +4283,8 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 	boolean_t fault_inject;
 	boolean_t irq_loss;
 	boolean_t reset_fail_once;
+	boolean_t command_job;
+	uint32_t cmd_off;
 	int attempt;
 
 	if (info == NULL || scratch == NULL || scratch->isc_vaddr == NULL)
@@ -4167,6 +4294,9 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 	ctx_ggtt = scratch_ggtt + info->iei_ctx_off;
 	batch_ggtt = scratch_ggtt + info->iei_batch_off;
 	hws_ggtt = scratch_ggtt + info->iei_hws_off;
+	command_job = (job != NULL &&
+	    (job->ij_flags & GDI_JOB_FLAG_COMMAND) != 0);
+	cmd_off = info->iei_scratch_pages * PAGESIZE;
 
 	fault_inject = (job != NULL &&
 	    (job->ij_flags & GDI_JOB_FLAG_TEST_FAULT) != 0);
@@ -4220,6 +4350,8 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 
 	for (attempt = 0; attempt < 2; attempt++) {
 		(void) memset(scratch->isc_vaddr, 0, scratch->isc_size);
+		batch_ggtt = scratch_ggtt + (command_job ? cmd_off :
+		    info->iei_batch_off);
 
 		hws = (uint32_t *)(scratch->isc_vaddr + info->iei_hws_off);
 		for (i = 0; i < 12; i++)
@@ -4292,23 +4424,41 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 			*ctx++ = IGFX_MI_BATCH_BUFFER_END;
 		}
 
-		batch = (uint32_t *)(scratch->isc_vaddr +
-		    info->iei_batch_off);
-		if (fault_inject) {
-			/*
-			 * Controlled fault-containment hook: an invalid
-			 * command must raise an engine fault, be detected and
-			 * reset, and fail only this job.
-			 */
-			*batch++ = 0xffffffffU;
-		} else {
+		if (command_job) {
+			uint8_t *cmd_dst = scratch->isc_vaddr + cmd_off;
+			uint8_t *batch_dst;
+
+			if (job->ij_cmd_exec_len > 0) {
+				(void) memcpy(cmd_dst, job->ij_cmd_kvaddr,
+				    job->ij_cmd_exec_len);
+			}
+			batch_dst = cmd_dst + job->ij_cmd_exec_len;
+			batch = (uint32_t *)batch_dst;
 			*batch++ = IGFX_MI_STORE_DWORD_IMM_GEN4 |
-			    (use_ggtt ? IGFX_MI_USE_GGTT : 0);
+			    IGFX_MI_USE_GGTT;
 			*batch++ = (uint32_t)dest_addr;
 			*batch++ = (uint32_t)(dest_addr >> 32);
 			*batch++ = pattern;
+			*batch++ = IGFX_MI_BATCH_BUFFER_END;
+		} else {
+			batch = (uint32_t *)(scratch->isc_vaddr +
+			    info->iei_batch_off);
+			if (fault_inject) {
+				/*
+				 * Controlled fault-containment hook: an invalid
+				 * command must raise an engine fault, be
+				 * detected and reset, and fail only this job.
+				 */
+				*batch++ = 0xffffffffU;
+			} else {
+				*batch++ = IGFX_MI_STORE_DWORD_IMM_GEN4 |
+				    (use_ggtt ? IGFX_MI_USE_GGTT : 0);
+				*batch++ = (uint32_t)dest_addr;
+				*batch++ = (uint32_t)(dest_addr >> 32);
+				*batch++ = pattern;
+			}
+			*batch++ = IGFX_MI_BATCH_BUFFER_END;
 		}
-		*batch++ = IGFX_MI_BATCH_BUFFER_END;
 
 		*dest_cpu = 0;
 		membar_producer();
@@ -4421,7 +4571,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 					    "engine fault reset failed");
 					return (-1);
 				}
-				if (fault_inject)
+				if (fault_inject || command_job)
 					return (-1);
 				continue;
 			}
@@ -4456,7 +4606,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 					    "engine fault reset failed");
 					return (-1);
 				}
-				if (fault_inject)
+				if (fault_inject || command_job)
 					return (-1);
 				continue;
 			}
@@ -4483,6 +4633,8 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 			igfx_mark_wedged(st, "timeout reset failed");
 			return (-1);
 		}
+		if (command_job)
+			return (-1);
 	}
 	if (attempt == 2)
 		return (-1);
@@ -4552,16 +4704,18 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 	igfx_scratch_t scratch;
 	igfx_dma_map_t bo_map;
 	igfx_ggtt_map_t bo_ggtt_map;
-	volatile uint32_t *dest;
-	uint64_t dest_addr;
+	volatile uint32_t *dest = NULL;
+	uint64_t dest_addr = 0;
 	uint64_t pd_dma = 0;
 	ddi_dma_handle_t dest_dma = NULL;
 	uint64_t bo_pages[IGFX_GGTT_JOB_MAX_PAGES];
 	uint32_t bo_page_count = 0;
 	uint32_t ctx_tag;
-	uint32_t pattern;
+	uint32_t pattern = 0;
 	uint32_t i;
+	uint32_t cmd_pages = 0;
 	size_t scratch_size;
+	boolean_t command_job;
 	boolean_t use_ppgtt;
 	int fw_held = 0;
 	int safe;
@@ -4573,46 +4727,86 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 		    job->ij_engine);
 		return (-1);
 	}
-	if (job->ij_bo_kvaddr == NULL ||
-	    job->ij_bo_size < 2 * sizeof (uint32_t)) {
-		cmn_err(CE_WARN,
-		    "igfx: job missing BO kvaddr=%p size=0x%llx",
-		    job->ij_bo_kvaddr, (u_longlong_t)job->ij_bo_size);
-		return (-1);
-	}
-	use_ppgtt = job->ij_vm != NULL;
-	if (use_ppgtt) {
-		if (job->ij_mapping == NULL ||
-		    job->ij_vm_va >= IGFX_PPGTT_MAX_VA ||
-		    (job->ij_vm_va & (PAGESIZE - 1)) != 0 ||
-		    job->ij_vm_length == 0 ||
-		    (job->ij_vm_length & (PAGESIZE - 1)) != 0 ||
-		    job->ij_vm_length > job->ij_bo_size ||
-		    job->ij_vm_length > IGFX_PPGTT_MAX_VA - job->ij_vm_va ||
-		    (job->ij_vm_prot & GDI_VM_PROT_WRITE) == 0) {
+	command_job = (job->ij_flags & GDI_JOB_FLAG_COMMAND) != 0;
+	if (command_job) {
+		if (job->ij_vm == NULL || job->ij_cmd_mapping == NULL ||
+		    job->ij_cmd_kvaddr == NULL || job->ij_cmd_length == 0 ||
+		    job->ij_cmd_bo_size == 0 ||
+		    job->ij_cmd_length > IGFX_COMMAND_MAX_BYTES ||
+		    (job->ij_cmd_length & (GDI_COMMAND_ALIGNMENT - 1)) != 0) {
 			cmn_err(CE_WARN,
-			    "igfx: job invalid VM mapping va=0x%llx "
-			    "len=0x%llx prot=0x%x",
-			    (u_longlong_t)job->ij_vm_va,
-			    (u_longlong_t)job->ij_vm_length,
-			    job->ij_vm_prot);
+			    "igfx: job %llu invalid command descriptor",
+			    (u_longlong_t)job->ij_job_id);
 			return (-1);
 		}
+		if (igfx_command_validate(st, job) != 0) {
+			cmn_err(CE_WARN,
+			    "igfx: job %llu command validation failed",
+			    (u_longlong_t)job->ij_job_id);
+			return (-1);
+		}
+		use_ppgtt = B_TRUE;
 		pd_dma = job->ij_vm->iv_pd_dma;
-		dest_dma = job->ij_mapping->ivm_dma.idm_handle;
+	} else {
+		if (job->ij_bo_kvaddr == NULL ||
+		    job->ij_bo_size < 2 * sizeof (uint32_t)) {
+			cmn_err(CE_WARN,
+			    "igfx: job missing BO kvaddr=%p size=0x%llx",
+			    job->ij_bo_kvaddr,
+			    (u_longlong_t)job->ij_bo_size);
+			return (-1);
+		}
+		use_ppgtt = job->ij_vm != NULL;
+		if (use_ppgtt) {
+			if (job->ij_mapping == NULL ||
+			    job->ij_vm_va >= IGFX_PPGTT_MAX_VA ||
+			    (job->ij_vm_va & (PAGESIZE - 1)) != 0 ||
+			    job->ij_vm_length == 0 ||
+			    (job->ij_vm_length & (PAGESIZE - 1)) != 0 ||
+			    job->ij_vm_length > job->ij_bo_size ||
+			    job->ij_vm_length >
+			    IGFX_PPGTT_MAX_VA - job->ij_vm_va ||
+			    (job->ij_vm_prot & GDI_VM_PROT_WRITE) == 0) {
+				cmn_err(CE_WARN,
+				    "igfx: job invalid VM mapping "
+				    "va=0x%llx len=0x%llx prot=0x%x",
+				    (u_longlong_t)job->ij_vm_va,
+				    (u_longlong_t)job->ij_vm_length,
+				    job->ij_vm_prot);
+				return (-1);
+			}
+			pd_dma = job->ij_vm->iv_pd_dma;
+			dest_dma = job->ij_mapping->ivm_dma.idm_handle;
+		}
+		pattern = *(volatile uint32_t *)(job->ij_bo_kvaddr);
+		dest = (volatile uint32_t *)(job->ij_bo_kvaddr +
+		    sizeof (uint32_t));
 	}
-	pattern = *(volatile uint32_t *)(job->ij_bo_kvaddr);
-	dest = (volatile uint32_t *)(job->ij_bo_kvaddr +
-	    sizeof (uint32_t));
 
 	(void) memset(&scratch, 0, sizeof (scratch));
 	(void) memset(&bo_map, 0, sizeof (bo_map));
 	(void) memset(&bo_ggtt_map, 0, sizeof (bo_ggtt_map));
-	scratch_size = (size_t)info->iei_scratch_pages * PAGESIZE;
+	if (command_job) {
+		cmd_pages = (uint32_t)((job->ij_cmd_length +
+		    IGFX_COMMAND_TAIL_DWORDS * sizeof (uint32_t) +
+		    PAGESIZE - 1) / PAGESIZE);
+		scratch_size = ((size_t)info->iei_scratch_pages +
+		    cmd_pages) * PAGESIZE;
+	} else {
+		scratch_size = (size_t)info->iei_scratch_pages * PAGESIZE;
+	}
 	if (igfx_scratch_alloc(st, scratch_size, &scratch) != 0) {
 		cmn_err(CE_WARN, "igfx: job scratch alloc failed engine=%u",
 		    job->ij_engine);
 		return (-1);
+	}
+	if (command_job) {
+		pattern = IGFX_COMMAND_PATTERN;
+		dest = (volatile uint32_t *)(scratch.isc_vaddr +
+		    info->iei_dest_off);
+		dest_addr = (uint64_t)scratch.isc_ggtt.igm_base +
+		    info->iei_dest_off;
+		dest_dma = NULL;
 	}
 	if (!use_ppgtt &&
 	    igfx_dma_bind_pages(st, job->ij_bo_kvaddr, job->ij_bo_size,
@@ -4637,13 +4831,23 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 		}
 		dest_addr = bo_ggtt_map.igm_base + sizeof (uint32_t);
 		dest_dma = bo_map.idm_handle;
-	} else {
+	} else if (!command_job) {
 		dest_addr = job->ij_vm_va + sizeof (uint32_t);
 	}
 	ctx_tag = (uint32_t)(job->ij_job_id & 0x1fffffU);
 	if (ctx_tag == 0)
 		ctx_tag = 1;
-	if (use_ppgtt) {
+	if (command_job) {
+		cmn_err(CE_NOTE,
+		    "igfx: job %llu engine=%u command scratch=0x%x "
+		    "pd=0x%llx va=0x%llx len=0x%llx pages=%u",
+		    (u_longlong_t)job->ij_job_id, job->ij_engine,
+		    scratch.isc_ggtt.igm_base,
+		    (u_longlong_t)pd_dma,
+		    (u_longlong_t)job->ij_cmd_va,
+		    (u_longlong_t)job->ij_cmd_length,
+		    cmd_pages);
+	} else if (use_ppgtt) {
 		cmn_err(CE_NOTE,
 		    "igfx: job %llu engine=%u ppgtt scratch=0x%x "
 		    "pd=0x%llx va=0x%llx pages=%u",
@@ -4663,7 +4867,7 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 	if (igfx_blitter_exec(st, job->ij_engine, &scratch,
 	    scratch.isc_ggtt.igm_base, dest_addr,
 	    !use_ppgtt, use_ppgtt, pd_dma, ctx_tag, dest,
-	    pattern, "job", job, dest_dma) != 0) {
+	    pattern, command_job ? "command" : "job", job, dest_dma) != 0) {
 		cmn_err(CE_WARN, "igfx: job engine execution failed");
 		goto out;
 	}
@@ -4688,10 +4892,10 @@ out:
 		    "igfx: leaving job mappings pinned; engine stop failed");
 		return (-2);
 	}
-	if (use_ppgtt && job->ij_mapping != NULL) {
+	if (!command_job && use_ppgtt && job->ij_mapping != NULL) {
 		(void) ddi_dma_sync(job->ij_mapping->ivm_dma.idm_handle,
 		    0, 0, DDI_DMA_SYNC_FORKERNEL);
-	} else if (bo_map.idm_bound) {
+	} else if (!command_job && bo_map.idm_bound) {
 		(void) ddi_dma_sync(bo_map.idm_handle, 0, 0,
 		    DDI_DMA_SYNC_FORKERNEL);
 	}
@@ -4740,6 +4944,7 @@ igfx_job_worker(void *arg)
 		igfx_vm_release_locked(job->ij_vm);
 		job->ij_vm = NULL;
 		job->ij_mapping = NULL;
+		job->ij_cmd_mapping = NULL;
 		mutex_exit(&st->is_vm_lock);
 	}
 	if ((!canceled || job->ij_suspend_cancel) && rc != -2) {
@@ -4757,64 +4962,148 @@ igfx_accel_submit_job(void *arg, const gdi_accel_job_desc_t *desc)
 	igfx_job_t *job;
 	igfx_vm_t *vm = NULL;
 	igfx_vm_mapping_t *mapping = NULL;
+	igfx_vm_mapping_t *cmd_mapping = NULL;
+	boolean_t command;
+	uint32_t allowed_flags;
 
 	if (desc == NULL || desc->gajd_size != sizeof (*desc) ||
 	    desc->gajd_version != GDI_ACCEL_JOB_DESC_VERSION ||
 	    desc->gajd_reserved != 0 || desc->gajd_reserved0 != 0 ||
-	    desc->gajd_job_id == 0 || desc->gajd_bo_id == 0) {
+	    desc->gajd_cmd_reserved != 0 || desc->gajd_job_id == 0) {
 		cmn_err(CE_WARN, "igfx: job submit bad descriptor");
 		return (EINVAL);
 	}
+	command = (desc->gajd_flags & GDI_JOB_FLAG_COMMAND) != 0;
+	allowed_flags = GDI_JOB_FLAG_COMMAND | GDI_JOB_FLAG_TEST_FAULT |
+	    GDI_JOB_FLAG_TEST_STUCK | GDI_JOB_FLAG_TEST_SUBMIT_FAIL;
 	if (igfx_engine_info(desc->gajd_engine) == NULL ||
-	    (desc->gajd_flags & ~(GDI_JOB_FLAG_TEST_FAULT |
-	    GDI_JOB_FLAG_TEST_STUCK |
-	    GDI_JOB_FLAG_TEST_SUBMIT_FAIL)) != 0 ||
+	    (desc->gajd_flags & ~allowed_flags) != 0 ||
 	    ((desc->gajd_flags & GDI_JOB_FLAG_TEST_FAULT) != 0 &&
 	    (desc->gajd_flags & GDI_JOB_FLAG_TEST_STUCK) != 0) ||
 	    ((desc->gajd_flags & GDI_JOB_FLAG_TEST_SUBMIT_FAIL) != 0 &&
-	    (desc->gajd_flags & ~GDI_JOB_FLAG_TEST_SUBMIT_FAIL) != 0)) {
+	    (desc->gajd_flags & ~GDI_JOB_FLAG_TEST_SUBMIT_FAIL) != 0) ||
+	    (command && (desc->gajd_flags & GDI_JOB_FLAG_TEST_MASK) != 0)) {
 		cmn_err(CE_WARN,
 		    "igfx: job submit unsupported engine=%u flags=0x%x",
 		    desc->gajd_engine, desc->gajd_flags);
 		return (EINVAL);
 	}
-	if (desc->gajd_bo_kvaddr == NULL || desc->gajd_bo_size == 0 ||
-	    desc->gajd_bo_size < 2 * sizeof (uint32_t) ||
-	    desc->gajd_bo_size >
-	    (uint64_t)IGFX_GGTT_JOB_MAX_PAGES * PAGESIZE ||
-	    (desc->gajd_bo_size & (PAGESIZE - 1)) != 0 ||
-	    ((uintptr_t)desc->gajd_bo_kvaddr & (PAGESIZE - 1)) != 0) {
-		cmn_err(CE_WARN,
-		    "igfx: job submit invalid BO kvaddr=%p size=0x%llx",
-		    desc->gajd_bo_kvaddr,
-		    (u_longlong_t)desc->gajd_bo_size);
-		return (EINVAL);
-	}
-	if (desc->gajd_vm_id == 0) {
-		if (desc->gajd_vm_mapping_id != 0 ||
-		    desc->gajd_vm_va != 0 || desc->gajd_vm_length != 0 ||
-		    desc->gajd_vm_prot != 0) {
+	if (command) {
+		if (desc->gajd_vm_id == 0 || desc->gajd_cmd_bo_id == 0 ||
+		    desc->gajd_cmd_bo_size == 0 ||
+		    desc->gajd_cmd_bo_kvaddr == NULL ||
+		    ((uintptr_t)desc->gajd_cmd_bo_kvaddr &
+		    (PAGESIZE - 1)) != 0 ||
+		    desc->gajd_cmd_mapping_id == 0 ||
+		    desc->gajd_cmd_length == 0 ||
+		    desc->gajd_cmd_length > IGFX_COMMAND_MAX_BYTES ||
+		    (desc->gajd_cmd_length &
+		    (GDI_COMMAND_ALIGNMENT - 1)) != 0 ||
+		    (desc->gajd_cmd_va &
+		    (GDI_COMMAND_ALIGNMENT - 1)) != 0 ||
+		    desc->gajd_cmd_va >= IGFX_PPGTT_MAX_VA ||
+		    desc->gajd_cmd_length >
+		    IGFX_PPGTT_MAX_VA - desc->gajd_cmd_va ||
+		    desc->gajd_cmd_offset > desc->gajd_cmd_bo_size ||
+		    desc->gajd_cmd_length >
+		    desc->gajd_cmd_bo_size - desc->gajd_cmd_offset ||
+		    desc->gajd_cmd_prot == 0 ||
+		    (desc->gajd_cmd_prot & ~GDI_VM_PROT_MASK) != 0 ||
+		    (desc->gajd_cmd_prot & GDI_VM_PROT_READ) == 0 ||
+		    desc->gajd_cmd_flags != 0) {
 			cmn_err(CE_WARN,
-			    "igfx: job submit VM fields without VM");
+			    "igfx: job submit invalid command descriptor");
 			return (EINVAL);
 		}
-	} else if (desc->gajd_vm_mapping_id == 0 ||
-	    desc->gajd_vm_va >= IGFX_PPGTT_MAX_VA ||
-	    (desc->gajd_vm_va & (PAGESIZE - 1)) != 0 ||
-	    desc->gajd_vm_length == 0 ||
-	    (desc->gajd_vm_length & (PAGESIZE - 1)) != 0 ||
-	    desc->gajd_vm_length > desc->gajd_bo_size ||
-	    desc->gajd_vm_length > IGFX_PPGTT_MAX_VA - desc->gajd_vm_va ||
-	    desc->gajd_vm_prot == 0 ||
-	    (desc->gajd_vm_prot & ~GDI_VM_PROT_MASK) != 0 ||
-	    (desc->gajd_vm_prot & GDI_VM_PROT_WRITE) == 0) {
-		cmn_err(CE_WARN,
-		    "igfx: job submit invalid VM mapping va=0x%llx "
-		    "len=0x%llx prot=0x%x",
-		    (u_longlong_t)desc->gajd_vm_va,
-		    (u_longlong_t)desc->gajd_vm_length,
-		    desc->gajd_vm_prot);
-		return (EINVAL);
+		if (desc->gajd_bo_id == 0) {
+			if (desc->gajd_bo_size != 0 ||
+			    desc->gajd_bo_kvaddr != NULL ||
+			    desc->gajd_vm_mapping_id != 0 ||
+			    desc->gajd_vm_va != 0 ||
+			    desc->gajd_vm_length != 0 ||
+			    desc->gajd_vm_prot != 0) {
+				cmn_err(CE_WARN,
+				    "igfx: command job bad job BO fields");
+				return (EINVAL);
+			}
+		} else if (desc->gajd_bo_kvaddr == NULL ||
+		    desc->gajd_bo_size < 2 * sizeof (uint32_t) ||
+		    desc->gajd_bo_size >
+		    (uint64_t)IGFX_GGTT_JOB_MAX_PAGES * PAGESIZE ||
+		    (desc->gajd_bo_size & (PAGESIZE - 1)) != 0 ||
+		    ((uintptr_t)desc->gajd_bo_kvaddr &
+		    (PAGESIZE - 1)) != 0 ||
+		    desc->gajd_vm_mapping_id == 0 ||
+		    desc->gajd_vm_va >= IGFX_PPGTT_MAX_VA ||
+		    (desc->gajd_vm_va & (PAGESIZE - 1)) != 0 ||
+		    desc->gajd_vm_length == 0 ||
+		    (desc->gajd_vm_length & (PAGESIZE - 1)) != 0 ||
+		    desc->gajd_vm_length > desc->gajd_bo_size ||
+		    desc->gajd_vm_length >
+		    IGFX_PPGTT_MAX_VA - desc->gajd_vm_va ||
+		    desc->gajd_vm_prot == 0 ||
+		    (desc->gajd_vm_prot & ~GDI_VM_PROT_MASK) != 0 ||
+		    (desc->gajd_vm_prot & GDI_VM_PROT_WRITE) == 0) {
+			cmn_err(CE_WARN,
+			    "igfx: command job invalid job BO");
+			return (EINVAL);
+		}
+	} else {
+		if (desc->gajd_bo_id == 0 ||
+		    desc->gajd_bo_kvaddr == NULL ||
+		    desc->gajd_bo_size < 2 * sizeof (uint32_t) ||
+		    desc->gajd_bo_size >
+		    (uint64_t)IGFX_GGTT_JOB_MAX_PAGES * PAGESIZE ||
+		    (desc->gajd_bo_size & (PAGESIZE - 1)) != 0 ||
+		    ((uintptr_t)desc->gajd_bo_kvaddr &
+		    (PAGESIZE - 1)) != 0) {
+			cmn_err(CE_WARN,
+			    "igfx: job submit invalid BO kvaddr=%p size=0x%llx",
+			    desc->gajd_bo_kvaddr,
+			    (u_longlong_t)desc->gajd_bo_size);
+			return (EINVAL);
+		}
+		if (desc->gajd_vm_id == 0) {
+			if (desc->gajd_vm_mapping_id != 0 ||
+			    desc->gajd_vm_va != 0 ||
+			    desc->gajd_vm_length != 0 ||
+			    desc->gajd_vm_prot != 0) {
+				cmn_err(CE_WARN,
+				    "igfx: job submit VM fields without VM");
+				return (EINVAL);
+			}
+		} else if (desc->gajd_vm_mapping_id == 0 ||
+		    desc->gajd_vm_va >= IGFX_PPGTT_MAX_VA ||
+		    (desc->gajd_vm_va & (PAGESIZE - 1)) != 0 ||
+		    desc->gajd_vm_length == 0 ||
+		    (desc->gajd_vm_length & (PAGESIZE - 1)) != 0 ||
+		    desc->gajd_vm_length > desc->gajd_bo_size ||
+		    desc->gajd_vm_length >
+		    IGFX_PPGTT_MAX_VA - desc->gajd_vm_va ||
+		    desc->gajd_vm_prot == 0 ||
+		    (desc->gajd_vm_prot & ~GDI_VM_PROT_MASK) != 0 ||
+		    (desc->gajd_vm_prot & GDI_VM_PROT_WRITE) == 0) {
+			cmn_err(CE_WARN,
+			    "igfx: job submit invalid VM mapping va=0x%llx "
+			    "len=0x%llx prot=0x%x",
+			    (u_longlong_t)desc->gajd_vm_va,
+			    (u_longlong_t)desc->gajd_vm_length,
+			    desc->gajd_vm_prot);
+			return (EINVAL);
+		}
+		if (desc->gajd_cmd_bo_id != 0 ||
+		    desc->gajd_cmd_bo_size != 0 ||
+		    desc->gajd_cmd_bo_kvaddr != NULL ||
+		    desc->gajd_cmd_mapping_id != 0 ||
+		    desc->gajd_cmd_va != 0 ||
+		    desc->gajd_cmd_length != 0 ||
+		    desc->gajd_cmd_offset != 0 ||
+		    desc->gajd_cmd_prot != 0 ||
+		    desc->gajd_cmd_flags != 0) {
+			cmn_err(CE_WARN,
+			    "igfx: fixed job carries command fields");
+			return (EINVAL);
+		}
 	}
 	if ((desc->gajd_flags & GDI_JOB_FLAG_TEST_SUBMIT_FAIL) != 0)
 		return (EIO);
@@ -4850,6 +5139,13 @@ igfx_accel_submit_job(void *arg, const gdi_accel_job_desc_t *desc)
 	job->ij_bo_kvaddr = (caddr_t)desc->gajd_bo_kvaddr;
 	job->ij_engine = desc->gajd_engine;
 	job->ij_flags = desc->gajd_flags;
+	job->ij_cmd_bo_id = desc->gajd_cmd_bo_id;
+	job->ij_cmd_bo_size = desc->gajd_cmd_bo_size;
+	job->ij_cmd_mapping_id = desc->gajd_cmd_mapping_id;
+	job->ij_cmd_va = desc->gajd_cmd_va;
+	job->ij_cmd_length = desc->gajd_cmd_length;
+	job->ij_cmd_prot = desc->gajd_cmd_prot;
+	job->ij_cmd_flags = desc->gajd_cmd_flags;
 
 	if (desc->gajd_vm_id != 0) {
 		mutex_enter(&st->is_vm_lock);
@@ -4859,21 +5155,47 @@ igfx_accel_submit_job(void *arg, const gdi_accel_job_desc_t *desc)
 			kmem_free(job, sizeof (*job));
 			return (ENOENT);
 		}
-		mapping = igfx_vm_mapping_find_locked(vm,
-		    desc->gajd_vm_mapping_id);
-		if (mapping == NULL || mapping->ivm_bo_id != desc->gajd_bo_id ||
-		    mapping->ivm_va != desc->gajd_vm_va ||
-		    mapping->ivm_length != desc->gajd_vm_length ||
-		    mapping->ivm_prot != desc->gajd_vm_prot) {
-			mutex_exit(&st->is_vm_lock);
-			kmem_free(job, sizeof (*job));
-			return (ENOENT);
+		if (desc->gajd_bo_id != 0) {
+			mapping = igfx_vm_mapping_find_locked(vm,
+			    desc->gajd_vm_mapping_id);
+			if (mapping == NULL ||
+			    mapping->ivm_bo_id != desc->gajd_bo_id ||
+			    mapping->ivm_va != desc->gajd_vm_va ||
+			    mapping->ivm_length != desc->gajd_vm_length ||
+			    mapping->ivm_prot != desc->gajd_vm_prot) {
+				mutex_exit(&st->is_vm_lock);
+				kmem_free(job, sizeof (*job));
+				return (ENOENT);
+			}
+		}
+		if (command) {
+			cmd_mapping = igfx_vm_mapping_find_locked(vm,
+			    desc->gajd_cmd_mapping_id);
+			if (cmd_mapping == NULL ||
+			    cmd_mapping->ivm_bo_id != desc->gajd_cmd_bo_id ||
+			    cmd_mapping->ivm_prot != desc->gajd_cmd_prot ||
+			    desc->gajd_cmd_va < cmd_mapping->ivm_va ||
+			    desc->gajd_cmd_offset !=
+			    desc->gajd_cmd_va - cmd_mapping->ivm_va ||
+			    desc->gajd_cmd_offset > cmd_mapping->ivm_length ||
+			    desc->gajd_cmd_length >
+			    cmd_mapping->ivm_length - desc->gajd_cmd_offset ||
+			    (cmd_mapping->ivm_prot & GDI_VM_PROT_READ) == 0) {
+				mutex_exit(&st->is_vm_lock);
+				kmem_free(job, sizeof (*job));
+				return (ENOENT);
+			}
 		}
 		vm->iv_active_jobs++;
 		vm->iv_refcount++;
 		job->ij_vm = vm;
 		job->ij_mapping = mapping;
+		job->ij_cmd_mapping = cmd_mapping;
 		mutex_exit(&st->is_vm_lock);
+	}
+	if (command) {
+		job->ij_cmd_kvaddr = (caddr_t)desc->gajd_cmd_bo_kvaddr +
+		    desc->gajd_cmd_offset;
 	}
 
 	mutex_enter(&st->is_job_lock);
@@ -8807,7 +9129,8 @@ igfx_init_provider(igfx_state_t *st, int instance)
 		st->is_engines[e].ged_version = GDI_ENGINE_DESC_VERSION;
 		st->is_engines[e].ged_id = info->iei_id;
 		st->is_engines[e].ged_capabilities =
-		    GDI_ENGINE_CAP_SOFTWARE_SCHED;
+		    GDI_ENGINE_CAP_SOFTWARE_SCHED |
+		    GDI_ENGINE_CAP_USER_COMMAND;
 		st->is_engines[e].ged_priorities = 1;
 		st->is_engines[e].ged_max_queue_depth = 16;
 		st->is_engines[e].ged_max_active = 1;
@@ -8833,7 +9156,8 @@ igfx_init_provider(igfx_state_t *st, int instance)
 	st->is_accel_provider.gac_name = st->is_name;
 	st->is_accel_provider.gac_capabilities = GDI_CAP_RENDER;
 	st->is_accel_provider.gac_flags =
-	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT;
+	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT |
+	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_COMMAND;
 	st->is_accel_provider.gac_engine_count = IGFX_ENGINE_COUNT;
 	st->is_accel_provider.gac_engines = st->is_engines;
 	st->is_accel_provider.gac_ops = &st->is_accel_ops;
