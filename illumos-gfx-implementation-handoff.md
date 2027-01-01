@@ -587,7 +587,8 @@ first attempt exposed a test provider-name expectation bug fixed in
 (Samsung T24C550) confirmed preferred 1920x1080 solid-color scanout and
 console restoration after disable, reset and live unload, but exposed an
 alternate 1366x768 artifact (green/black stripes while the monitor OSD
-reported 1366x768@60). Pipe disable/enable sequencing and Linux-matching AVI
+reported 1366x768@60); current setup/cross-check handoff is recorded in
+`docs/gfx/igfx-visual-handoff.md`. Pipe disable/enable sequencing and Linux-matching AVI
 InfoFrame checksum/VIC/aspect/scan fields plus full 32-byte DIP payload
 programming were implemented; revalidation on the T24C550 still showed the 1366x768 stripe artifact; a
 cross-check against Linux or another source/sink is needed to distinguish sink
