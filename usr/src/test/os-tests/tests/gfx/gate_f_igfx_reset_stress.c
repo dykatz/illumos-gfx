@@ -89,7 +89,7 @@ fixture_init(rs_fixture_t *f, const char *path)
 	f->rf_fd = open_node(path);
 	if (f->rf_fd < 0)
 		return (-1);
-	if (expect_ok(gdi_bo_create(f->rf_fd, RS_BO_BYTES, NULL, 0,
+	if (expect_ok(gfx_bo_create(f->rf_fd, RS_BO_BYTES, NULL, 0,
 	    &f->rf_bo), "bo create") != 0)
 		return (-1);
 	f->rf_words = mmap(NULL, (size_t)f->rf_bo.gbc_alloc_size,
@@ -99,11 +99,11 @@ fixture_init(rs_fixture_t *f, const char *path)
 		f->rf_words = NULL;
 		return (-1);
 	}
-	if (expect_ok(gdi_vm_create(f->rf_fd, RS_VM_BYTES, &vmc),
+	if (expect_ok(gfx_vm_create(f->rf_fd, RS_VM_BYTES, &vmc),
 	    "vm create") != 0)
 		return (-1);
 	f->rf_vm = vmc.gvc_handle;
-	if (expect_ok(gdi_vm_bind(f->rf_fd, f->rf_vm, f->rf_bo.gbc_handle, 0,
+	if (expect_ok(gfx_vm_bind(f->rf_fd, f->rf_vm, f->rf_bo.gbc_handle, 0,
 	    RS_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0,
 	    &f->rf_map), "vm bind") != 0)
 		return (-1);
@@ -117,9 +117,9 @@ fixture_fini(rs_fixture_t *f)
 		(void) munmap((void *)f->rf_words,
 		    (size_t)f->rf_bo.gbc_alloc_size);
 	if (f->rf_vm != 0)
-		(void) gdi_vm_destroy(f->rf_fd, f->rf_vm);
+		(void) gfx_vm_destroy(f->rf_fd, f->rf_vm);
 	if (f->rf_bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(f->rf_fd, f->rf_bo.gbc_handle);
+		(void) gfx_bo_destroy(f->rf_fd, f->rf_bo.gbc_handle);
 	if (f->rf_fd >= 0)
 		(void) close(f->rf_fd);
 	(void) memset(f, 0, sizeof (*f));
@@ -136,16 +136,16 @@ submit_job(int fd, uint32_t vm, uint32_t bo, uint32_t flags, uint64_t token,
 	js->gjs_flags = flags;
 	js->gjs_token = token;
 	js->gjs_timeout_ns = timeout_ns;
-	return (expect_ok(gdi_job_submit(fd, js), "job submit"));
+	return (expect_ok(gfx_job_submit(fd, js), "job submit"));
 }
 
 static void
 finish_job(int fd, gdi_ioc_job_submit_t *js)
 {
 	if (js->gjs_job_handle != 0)
-		(void) gdi_job_destroy(fd, js->gjs_job_handle);
+		(void) gfx_job_destroy(fd, js->gjs_job_handle);
 	if (js->gjs_fence_handle != 0)
-		(void) gdi_sync_destroy(fd, js->gjs_fence_handle);
+		(void) gfx_sync_destroy(fd, js->gjs_fence_handle);
 	(void) memset(js, 0, sizeof (*js));
 }
 
@@ -164,15 +164,15 @@ run_job(rs_fixture_t *f, uint32_t flags, uint64_t token, uint64_t timeout_ns,
 	    timeout_ns, &js) != 0)
 		return (-1);
 	if (expect_error) {
-		if (expect_errno(gdi_sync_wait_one(f->rf_fd,
+		if (expect_errno(gfx_sync_wait_one(f->rf_fd,
 		    js.gjs_fence_handle, 0, RS_TIMEOUT_NS), EIO,
 		    "error job fence") != 0)
 			goto out;
-	} else if (expect_ok(gdi_sync_wait_one(f->rf_fd,
+	} else if (expect_ok(gfx_sync_wait_one(f->rf_fd,
 	    js.gjs_fence_handle, 0, RS_TIMEOUT_NS), "job fence") != 0) {
 		goto out;
 	}
-	if (expect_ok(gdi_job_query(f->rf_fd, js.gjs_job_handle, &jq),
+	if (expect_ok(gfx_job_query(f->rf_fd, js.gjs_job_handle, &jq),
 	    "job query") != 0)
 		goto out;
 	if (expect_error) {
@@ -208,9 +208,9 @@ child_worker(const char *path)
 		js.gjs_bo_handle = f.rf_bo.gbc_handle;
 		js.gjs_token = 0xbb00 + i;
 		js.gjs_timeout_ns = ms(200);
-		if (gdi_job_submit(f.rf_fd, &js) != 0)
+		if (gfx_job_submit(f.rf_fd, &js) != 0)
 			continue;
-		if (gdi_sync_wait_one(f.rf_fd, js.gjs_fence_handle, 0,
+		if (gfx_sync_wait_one(f.rf_fd, js.gjs_fence_handle, 0,
 		    RS_TIMEOUT_NS) == 0) {
 			if (f.rf_words[1] != 0xaa000000U + i) {
 				finish_job(f.rf_fd, &js);
@@ -239,7 +239,7 @@ test_reset_race(const char *path)
 	(void) memset(&dlg, 0, sizeof (dlg));
 	if (fixture_init(&f, path) != 0)
 		return (-1);
-	if (expect_ok(gdi_accel_delegation_create(f.rf_fd,
+	if (expect_ok(gfx_accel_delegation_create(f.rf_fd,
 	    GDI_DELEGATION_CAP_RESET, &dlg), "race delegation") != 0)
 		goto out;
 	pid = fork();
@@ -251,20 +251,20 @@ test_reset_race(const char *path)
 	}
 	for (i = 0; i < 5; i++) {
 		(void) usleep(5000);
-		(void) gdi_accel_reset(f.rf_fd, GDI_RESET_FLAG_NONE);
+		(void) gfx_accel_reset(f.rf_fd, GDI_RESET_FLAG_NONE);
 	}
 	if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) ||
 	    WEXITSTATUS(status) != 0) {
 		(void) fprintf(stderr, "reset race child failed\n");
 		goto out;
 	}
-	if (gdi_accel_reset(f.rf_fd, GDI_RESET_FLAG_NONE) != 0 ||
+	if (gfx_accel_reset(f.rf_fd, GDI_RESET_FLAG_NONE) != 0 ||
 	    run_job(&f, GDI_JOB_FLAG_NONE, 0xbeef, 0, 0x55667788U, 0) != 0)
 		goto out;
 	rc = 0;
 out:
 	if (dlg.gdlg_handle != 0 && f.rf_fd >= 0)
-		(void) gdi_accel_delegation_destroy(f.rf_fd,
+		(void) gfx_accel_delegation_destroy(f.rf_fd,
 		    dlg.gdlg_handle);
 	fixture_fini(&f);
 	return (rc);
@@ -297,24 +297,24 @@ test_close_active(const char *path)
 
 		if (fixture_init(&f2, path) != 0)
 			goto out;
-		if (expect_ok(gdi_accel_delegation_create(f2.rf_fd,
+		if (expect_ok(gfx_accel_delegation_create(f2.rf_fd,
 		    GDI_DELEGATION_CAP_RESET, &dlg),
 		    "close reset delegation") != 0) {
 			fixture_fini(&f2);
 			goto out;
 		}
-		if (expect_ok(gdi_accel_reset(f2.rf_fd, GDI_RESET_FLAG_NONE),
+		if (expect_ok(gfx_accel_reset(f2.rf_fd, GDI_RESET_FLAG_NONE),
 		    "reset after close") != 0 ||
 		    run_job(&f2, GDI_JOB_FLAG_NONE, 0xd00d, 0,
 		    0x99aabbccU, 0) != 0) {
 			if (dlg.gdlg_handle != 0)
-				(void) gdi_accel_delegation_destroy(f2.rf_fd,
+				(void) gfx_accel_delegation_destroy(f2.rf_fd,
 				    dlg.gdlg_handle);
 			fixture_fini(&f2);
 			goto out;
 		}
 		if (dlg.gdlg_handle != 0)
-			(void) gdi_accel_delegation_destroy(f2.rf_fd,
+			(void) gfx_accel_delegation_destroy(f2.rf_fd,
 			    dlg.gdlg_handle);
 		fixture_fini(&f2);
 	}
@@ -343,7 +343,7 @@ main(int argc, char *argv[])
 	(void) memset(&dlg, 0, sizeof (dlg));
 	if (fixture_init(&f, render_path) != 0)
 		return (EXIT_FAILURE);
-	if (expect_ok(gdi_accel_delegation_create(f.rf_fd,
+	if (expect_ok(gfx_accel_delegation_create(f.rf_fd,
 	    GDI_DELEGATION_CAP_RESET, &dlg), "reset delegation") != 0)
 		goto out;
 	for (i = 0; i < RS_CYCLES; i++) {
@@ -351,11 +351,11 @@ main(int argc, char *argv[])
 		    0x10000000U + i, 0) != 0 ||
 		    run_job(&f, GDI_JOB_FLAG_TEST_FAULT, 0x2000 + i, 0,
 		    0, 1) != 0 ||
-		    expect_ok(gdi_accel_reset(f.rf_fd,
+		    expect_ok(gfx_accel_reset(f.rf_fd,
 		    GDI_RESET_FLAG_NONE), "fault reset") != 0 ||
 		    run_job(&f, GDI_JOB_FLAG_TEST_STUCK, 0x3000 + i,
 		    ms(50), 0, 1) != 0 ||
-		    expect_ok(gdi_accel_reset(f.rf_fd,
+		    expect_ok(gfx_accel_reset(f.rf_fd,
 		    GDI_RESET_FLAG_NONE), "timeout reset") != 0 ||
 		    run_job(&f, GDI_JOB_FLAG_NONE, 0x4000 + i, 0,
 		    0x20000000U + i, 0) != 0) {
@@ -367,7 +367,7 @@ main(int argc, char *argv[])
 		timeouts++;
 	}
 	if (dlg.gdlg_handle != 0) {
-		(void) gdi_accel_delegation_destroy(f.rf_fd,
+		(void) gfx_accel_delegation_destroy(f.rf_fd,
 		    dlg.gdlg_handle);
 		dlg.gdlg_handle = 0;
 	}
@@ -381,7 +381,7 @@ main(int argc, char *argv[])
 	rc = EXIT_SUCCESS;
 out:
 	if (dlg.gdlg_handle != 0)
-		(void) gdi_accel_delegation_destroy(f.rf_fd,
+		(void) gfx_accel_delegation_destroy(f.rf_fd,
 		    dlg.gdlg_handle);
 	fixture_fini(&f);
 	return (rc);

@@ -77,29 +77,29 @@ test_sync_limit(int fd)
 	(void) memset(&sc, 0, sizeof (sc));
 	(void) memset(&sq, 0, sizeof (sq));
 	for (i = 0; i < GDI_SYNC_MAX_PER_CLIENT; i++) {
-		if (expect_ok(gdi_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0,
+		if (expect_ok(gfx_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0,
 		    0, &sc), "sync create") != 0) {
 			while (i > 0)
-				(void) gdi_sync_destroy(fd, handles[--i]);
+				(void) gfx_sync_destroy(fd, handles[--i]);
 			return (-1);
 		}
 		handles[i] = sc.gsc_handle;
 	}
-	if (expect_errno(gdi_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0, 0,
+	if (expect_errno(gfx_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &sc), ENOSPC, "sync limit") != 0)
 		goto out;
-	if (expect_ok(gdi_sync_destroy(fd, handles[0]),
+	if (expect_ok(gfx_sync_destroy(fd, handles[0]),
 	    "destroy sync") != 0 ||
-	    expect_errno(gdi_sync_query(fd, handles[0], &sq), EBADF,
+	    expect_errno(gfx_sync_query(fd, handles[0], &sq), EBADF,
 	    "stale sync handle") != 0 ||
-	    expect_ok(gdi_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0, 0,
+	    expect_ok(gfx_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &sc), "sync create after destroy") != 0)
 		goto out;
 	handles[0] = sc.gsc_handle;
 	rc = 0;
 out:
 	for (i = 0; i < GDI_SYNC_MAX_PER_CLIENT; i++)
-		(void) gdi_sync_destroy(fd, handles[i]);
+		(void) gfx_sync_destroy(fd, handles[i]);
 	return (rc);
 }
 
@@ -115,28 +115,28 @@ test_vm_limit(int fd)
 	(void) memset(&vmc, 0, sizeof (vmc));
 	(void) memset(&vmq, 0, sizeof (vmq));
 	for (i = 0; i < GDI_VM_MAX_PER_CLIENT; i++) {
-		if (expect_ok(gdi_vm_create(fd, (uint64_t)page_size * 16,
+		if (expect_ok(gfx_vm_create(fd, (uint64_t)page_size * 16,
 		    &vmc), "VM create") != 0) {
 			while (i > 0)
-				(void) gdi_vm_destroy(fd, vms[--i]);
+				(void) gfx_vm_destroy(fd, vms[--i]);
 			return (-1);
 		}
 		vms[i] = vmc.gvc_handle;
 	}
-	if (expect_errno(gdi_vm_create(fd, (uint64_t)page_size * 16, &vmc),
+	if (expect_errno(gfx_vm_create(fd, (uint64_t)page_size * 16, &vmc),
 	    ENOSPC, "VM limit") != 0)
 		goto out;
-	if (expect_ok(gdi_vm_destroy(fd, vms[0]), "VM destroy") != 0 ||
-	    expect_errno(gdi_vm_query(fd, vms[0], &vmq), EBADF,
+	if (expect_ok(gfx_vm_destroy(fd, vms[0]), "VM destroy") != 0 ||
+	    expect_errno(gfx_vm_query(fd, vms[0], &vmq), EBADF,
 	    "stale VM handle") != 0 ||
-	    expect_ok(gdi_vm_create(fd, (uint64_t)page_size * 16, &vmc),
+	    expect_ok(gfx_vm_create(fd, (uint64_t)page_size * 16, &vmc),
 	    "VM create after destroy") != 0)
 		goto out;
 	vms[0] = vmc.gvc_handle;
 	rc = 0;
 out:
 	for (i = 0; i < GDI_VM_MAX_PER_CLIENT; i++)
-		(void) gdi_vm_destroy(fd, vms[i]);
+		(void) gfx_vm_destroy(fd, vms[i]);
 	return (rc);
 }
 
@@ -152,28 +152,28 @@ test_queue_limit(int fd)
 	(void) memset(&qc, 0, sizeof (qc));
 	(void) memset(&qq, 0, sizeof (qq));
 	for (i = 0; i < GDI_QUEUE_MAX_PER_CLIENT; i++) {
-		if (expect_ok(gdi_queue_create(fd, 0, 0, 1, &qc),
+		if (expect_ok(gfx_queue_create(fd, 0, 0, 1, &qc),
 		    "queue create") != 0) {
 			while (i > 0)
-				(void) gdi_queue_destroy(fd, queues[--i]);
+				(void) gfx_queue_destroy(fd, queues[--i]);
 			return (-1);
 		}
 		queues[i] = qc.gqc_handle;
 	}
-	if (expect_errno(gdi_queue_create(fd, 0, 0, 1, &qc), ENOSPC,
+	if (expect_errno(gfx_queue_create(fd, 0, 0, 1, &qc), ENOSPC,
 	    "queue limit") != 0)
 		goto out;
-	if (expect_ok(gdi_queue_destroy(fd, queues[0]), "queue destroy") != 0 ||
-	    expect_errno(gdi_queue_query(fd, queues[0], &qq), EBADF,
+	if (expect_ok(gfx_queue_destroy(fd, queues[0]), "queue destroy") != 0 ||
+	    expect_errno(gfx_queue_query(fd, queues[0], &qq), EBADF,
 	    "stale queue handle") != 0 ||
-	    expect_ok(gdi_queue_create(fd, 0, 0, 1, &qc),
+	    expect_ok(gfx_queue_create(fd, 0, 0, 1, &qc),
 	    "queue create after destroy") != 0)
 		goto out;
 	queues[0] = qc.gqc_handle;
 	rc = 0;
 out:
 	for (i = 0; i < GDI_QUEUE_MAX_PER_CLIENT; i++)
-		(void) gdi_queue_destroy(fd, queues[i]);
+		(void) gfx_queue_destroy(fd, queues[i]);
 	return (rc);
 }
 
@@ -191,14 +191,14 @@ test_job_limit(int fd)
 		(void) memset(&js, 0, sizeof (js));
 		js.gjs_flags = GDI_JOB_FLAG_TEST_STUCK;
 		js.gjs_token = 0x1000 + i + 1;
-		if (expect_ok(gdi_job_submit(fd, &js),
+		if (expect_ok(gfx_job_submit(fd, &js),
 		    "stuck job submit") != 0 ||
 		    js.gjs_state != GDI_JOB_STATE_ACTIVE) {
 			while (i > 0) {
 				i--;
-				(void) gdi_job_destroy(fd,
+				(void) gfx_job_destroy(fd,
 				    jobs[i].gjs_job_handle);
-				(void) gdi_sync_destroy(fd,
+				(void) gfx_sync_destroy(fd,
 				    jobs[i].gjs_fence_handle);
 			}
 			return (-1);
@@ -208,17 +208,17 @@ test_job_limit(int fd)
 	(void) memset(&js, 0, sizeof (js));
 	js.gjs_flags = GDI_JOB_FLAG_TEST_STUCK;
 	js.gjs_token = 0x2000;
-	if (expect_errno(gdi_job_submit(fd, &js), ENOSPC, "job limit") != 0)
+	if (expect_errno(gfx_job_submit(fd, &js), ENOSPC, "job limit") != 0)
 		goto out;
-	if (expect_ok(gdi_job_cancel(fd, jobs[0].gjs_job_handle),
+	if (expect_ok(gfx_job_cancel(fd, jobs[0].gjs_job_handle),
 	    "cancel job at limit") != 0 ||
-	    expect_ok(gdi_job_destroy(fd, jobs[0].gjs_job_handle),
+	    expect_ok(gfx_job_destroy(fd, jobs[0].gjs_job_handle),
 	    "destroy job handle") != 0 ||
-	    expect_errno(gdi_job_query(fd, jobs[0].gjs_job_handle, &jq),
+	    expect_errno(gfx_job_query(fd, jobs[0].gjs_job_handle, &jq),
 	    EBADF, "stale job handle") != 0 ||
-	    expect_ok(gdi_sync_destroy(fd, jobs[0].gjs_fence_handle),
+	    expect_ok(gfx_sync_destroy(fd, jobs[0].gjs_fence_handle),
 	    "destroy job fence") != 0 ||
-	    expect_ok(gdi_job_submit(fd, &js),
+	    expect_ok(gfx_job_submit(fd, &js),
 	    "job submit after destroy") != 0 ||
 	    js.gjs_state != GDI_JOB_STATE_ACTIVE)
 		goto out;
@@ -227,11 +227,11 @@ test_job_limit(int fd)
 out:
 	for (i = 0; i < GDI_JOB_MAX_PER_CLIENT; i++) {
 		if (jobs[i].gjs_job_handle != 0) {
-			(void) gdi_job_cancel(fd, jobs[i].gjs_job_handle);
-			(void) gdi_job_destroy(fd, jobs[i].gjs_job_handle);
+			(void) gfx_job_cancel(fd, jobs[i].gjs_job_handle);
+			(void) gfx_job_destroy(fd, jobs[i].gjs_job_handle);
 		}
 		if (jobs[i].gjs_fence_handle != 0)
-			(void) gdi_sync_destroy(fd,
+			(void) gfx_sync_destroy(fd,
 			    jobs[i].gjs_fence_handle);
 	}
 	return (rc);
@@ -247,36 +247,36 @@ test_submit_failure(int fd)
 	(void) memset(&js, 0, sizeof (js));
 	js.gjs_flags = GDI_JOB_FLAG_TEST_SUBMIT_FAIL;
 	js.gjs_token = 0x3001;
-	if (expect_ok(gdi_job_submit(fd, &js), "submit-fail job") != 0)
+	if (expect_ok(gfx_job_submit(fd, &js), "submit-fail job") != 0)
 		return (-1);
 	if (js.gjs_state != GDI_JOB_STATE_ERROR ||
-	    expect_ok(gdi_job_query(fd, js.gjs_job_handle, &jq),
+	    expect_ok(gfx_job_query(fd, js.gjs_job_handle, &jq),
 	    "query submit-fail job") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_ERROR) {
 		(void) fprintf(stderr, "submit-fail state=%u\n",
 		    js.gjs_state);
 		goto out;
 	}
-	if (expect_errno(gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	if (expect_errno(gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
 	    ms(100)), EIO, "submit-fail fence") != 0)
 		goto out;
-	if (expect_ok(gdi_job_destroy(fd, js.gjs_job_handle),
+	if (expect_ok(gfx_job_destroy(fd, js.gjs_job_handle),
 	    "destroy submit-fail job") != 0 ||
-	    expect_ok(gdi_sync_destroy(fd, js.gjs_fence_handle),
+	    expect_ok(gfx_sync_destroy(fd, js.gjs_fence_handle),
 	    "destroy submit-fail fence") != 0)
 		goto out;
 	(void) memset(&js, 0, sizeof (js));
 	js.gjs_flags = GDI_JOB_FLAG_TEST_SUBMIT_FAIL | GDI_JOB_FLAG_TEST_FAULT;
 	js.gjs_token = 0x3002;
-	if (expect_errno(gdi_job_submit(fd, &js), EINVAL,
+	if (expect_errno(gfx_job_submit(fd, &js), EINVAL,
 	    "invalid submit-fail combo") != 0)
 		goto out;
 	rc = 0;
 out:
 	if (js.gjs_job_handle != 0)
-		(void) gdi_job_destroy(fd, js.gjs_job_handle);
+		(void) gfx_job_destroy(fd, js.gjs_job_handle);
 	if (js.gjs_fence_handle != 0)
-		(void) gdi_sync_destroy(fd, js.gjs_fence_handle);
+		(void) gfx_sync_destroy(fd, js.gjs_fence_handle);
 	return (rc);
 }
 int

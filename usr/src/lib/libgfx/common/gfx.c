@@ -19,7 +19,7 @@
 #include "libgfx.h"
 
 static int
-gdi_query_common(int fd, unsigned long request, gdi_device_info_t *info,
+gfx_query_common(int fd, unsigned long request, gfx_device_info_t *info,
     uint32_t expected_node_type)
 {
 	gdi_ioc_query_t query;
@@ -47,27 +47,27 @@ gdi_query_common(int fd, unsigned long request, gdi_device_info_t *info,
 }
 
 int
-gdi_device_query(int fd, gdi_device_info_t *info)
+gfx_device_query(int fd, gfx_device_info_t *info)
 {
-	return (gdi_query_common(fd, GDI_IOC_QUERY, info, GDI_NODE_NONE));
+	return (gfx_query_common(fd, GDI_IOC_QUERY, info, GDI_NODE_NONE));
 }
 
 int
-gdi_display_query(int fd, gdi_device_info_t *info)
+gfx_display_query(int fd, gfx_device_info_t *info)
 {
-	return (gdi_query_common(fd, GDI_IOC_DISPLAY_QUERY, info,
+	return (gfx_query_common(fd, GDI_IOC_DISPLAY_QUERY, info,
 	    GDI_NODE_DISPLAY));
 }
 
 int
-gdi_accel_query(int fd, gdi_device_info_t *info)
+gfx_accel_query(int fd, gfx_device_info_t *info)
 {
-	return (gdi_query_common(fd, GDI_IOC_ACCEL_QUERY, info,
+	return (gfx_query_common(fd, GDI_IOC_ACCEL_QUERY, info,
 	    GDI_NODE_RENDER));
 }
 
 int
-gdi_export_object(int fd, uint32_t type, uint32_t rights,
+gfx_export_object(int fd, uint32_t type, uint32_t rights,
     uint32_t *object_id, int *out_fd)
 {
 	gdi_ioc_export_t ent;
@@ -89,7 +89,7 @@ gdi_export_object(int fd, uint32_t type, uint32_t rights,
 }
 
 int
-gdi_import_object(int fd, uint32_t type, uint32_t rights, int in_fd,
+gfx_import_object(int fd, uint32_t type, uint32_t rights, int in_fd,
     uint32_t *object_id, uint32_t *out_rights)
 {
 	gdi_ioc_import_t ent;
@@ -113,7 +113,7 @@ gdi_import_object(int fd, uint32_t type, uint32_t rights, int in_fd,
 }
 
 int
-gdi_bo_create(int fd, uint64_t bytes, const char *domain, uint32_t rights,
+gfx_bo_create(int fd, uint64_t bytes, const char *domain, uint32_t rights,
     gdi_ioc_bo_create_t *out)
 {
 	gdi_ioc_bo_create_t ent;
@@ -136,7 +136,7 @@ gdi_bo_create(int fd, uint64_t bytes, const char *domain, uint32_t rights,
 }
 
 int
-gdi_bo_query(int fd, uint32_t handle, gdi_ioc_bo_query_t *out)
+gfx_bo_query(int fd, uint32_t handle, gdi_ioc_bo_query_t *out)
 {
 	gdi_ioc_bo_query_t ent;
 
@@ -155,7 +155,7 @@ gdi_bo_query(int fd, uint32_t handle, gdi_ioc_bo_query_t *out)
 }
 
 int
-gdi_bo_destroy(int fd, uint32_t handle)
+gfx_bo_destroy(int fd, uint32_t handle)
 {
 	gdi_ioc_bo_destroy_t ent;
 
@@ -167,7 +167,7 @@ gdi_bo_destroy(int fd, uint32_t handle)
 }
 
 int
-gdi_bo_attach_flags(int fd, uint32_t handle, const char *domain,
+gfx_bo_attach_flags(int fd, uint32_t handle, const char *domain,
     uint32_t flags, uint32_t *attachment_id, uint32_t *object_id)
 {
 	gdi_ioc_bo_attach_t ent;
@@ -191,15 +191,15 @@ gdi_bo_attach_flags(int fd, uint32_t handle, const char *domain,
 }
 
 int
-gdi_bo_attach(int fd, uint32_t handle, const char *domain,
+gfx_bo_attach(int fd, uint32_t handle, const char *domain,
     uint32_t *attachment_id, uint32_t *object_id)
 {
-	return (gdi_bo_attach_flags(fd, handle, domain, 0, attachment_id,
+	return (gfx_bo_attach_flags(fd, handle, domain, 0, attachment_id,
 	    object_id));
 }
 
 int
-gdi_bo_detach(int fd, uint32_t attachment_id)
+gfx_bo_detach(int fd, uint32_t attachment_id)
 {
 	gdi_ioc_bo_detach_t ent;
 
@@ -211,7 +211,7 @@ gdi_bo_detach(int fd, uint32_t attachment_id)
 }
 
 int
-gdi_bo_accounting(int fd, const char *domain,
+gfx_bo_accounting(int fd, const char *domain,
     gdi_ioc_bo_accounting_t *out)
 {
 	gdi_ioc_bo_accounting_t ent;
@@ -233,7 +233,7 @@ gdi_bo_accounting(int fd, const char *domain,
 }
 
 int
-gdi_bo_export(int fd, uint32_t handle, uint32_t rights,
+gfx_bo_export(int fd, uint32_t handle, uint32_t rights,
     uint32_t *object_id, int *out_fd)
 {
 	gdi_ioc_export_t ent;
@@ -256,7 +256,7 @@ gdi_bo_export(int fd, uint32_t handle, uint32_t rights,
 }
 
 int
-gdi_bo_import(int fd, uint32_t rights, int in_fd, uint32_t *object_id,
+gfx_bo_import(int fd, uint32_t rights, int in_fd, uint32_t *object_id,
     uint32_t *out_rights, uint32_t *out_handle)
 {
 	gdi_ioc_import_t ent;
@@ -280,7 +280,7 @@ gdi_bo_import(int fd, uint32_t rights, int in_fd, uint32_t *object_id,
 }
 
 int
-gdi_sync_create(int fd, uint32_t kind, uint32_t flags, uint32_t rights,
+gfx_sync_create(int fd, uint32_t kind, uint32_t flags, uint32_t rights,
     uint64_t delay_ns, gdi_ioc_sync_create_t *out)
 {
 	gdi_ioc_sync_create_t ent;
@@ -303,7 +303,7 @@ gdi_sync_create(int fd, uint32_t kind, uint32_t flags, uint32_t rights,
 }
 
 int
-gdi_sync_signal(int fd, uint32_t handle, uint64_t point)
+gfx_sync_signal(int fd, uint32_t handle, uint64_t point)
 {
 	gdi_ioc_sync_signal_t ent;
 
@@ -316,7 +316,7 @@ gdi_sync_signal(int fd, uint32_t handle, uint64_t point)
 }
 
 int
-gdi_sync_reset(int fd, uint32_t handle)
+gfx_sync_reset(int fd, uint32_t handle)
 {
 	gdi_ioc_sync_signal_t ent;
 
@@ -328,7 +328,7 @@ gdi_sync_reset(int fd, uint32_t handle)
 }
 
 int
-gdi_sync_error(int fd, uint32_t handle)
+gfx_sync_error(int fd, uint32_t handle)
 {
 	gdi_ioc_sync_signal_t ent;
 
@@ -340,7 +340,7 @@ gdi_sync_error(int fd, uint32_t handle)
 }
 
 int
-gdi_sync_query(int fd, uint32_t handle, gdi_ioc_sync_query_t *out)
+gfx_sync_query(int fd, uint32_t handle, gdi_ioc_sync_query_t *out)
 {
 	gdi_ioc_sync_query_t ent;
 
@@ -359,7 +359,7 @@ gdi_sync_query(int fd, uint32_t handle, gdi_ioc_sync_query_t *out)
 }
 
 int
-gdi_sync_wait(int fd, uint32_t flags, const gdi_ioc_sync_wait_ent_t *entries,
+gfx_sync_wait(int fd, uint32_t flags, const gdi_ioc_sync_wait_ent_t *entries,
     uint32_t count, uint64_t timeout_ns, uint32_t *out_index)
 {
 	gdi_ioc_sync_wait_t ent;
@@ -385,19 +385,19 @@ gdi_sync_wait(int fd, uint32_t flags, const gdi_ioc_sync_wait_ent_t *entries,
 }
 
 int
-gdi_sync_wait_one(int fd, uint32_t handle, uint64_t point, uint64_t timeout_ns)
+gfx_sync_wait_one(int fd, uint32_t handle, uint64_t point, uint64_t timeout_ns)
 {
 	gdi_ioc_sync_wait_ent_t entry;
 
 	(void) memset(&entry, 0, sizeof (entry));
 	entry.gswe_handle = handle;
 	entry.gswe_point = point;
-	return (gdi_sync_wait(fd, GDI_SYNC_WAIT_ANY, &entry, 1, timeout_ns,
+	return (gfx_sync_wait(fd, GDI_SYNC_WAIT_ANY, &entry, 1, timeout_ns,
 	    NULL));
 }
 
 int
-gdi_sync_destroy(int fd, uint32_t handle)
+gfx_sync_destroy(int fd, uint32_t handle)
 {
 	gdi_ioc_sync_destroy_t ent;
 
@@ -409,7 +409,7 @@ gdi_sync_destroy(int fd, uint32_t handle)
 }
 
 int
-gdi_sync_export(int fd, uint32_t handle, uint32_t rights,
+gfx_sync_export(int fd, uint32_t handle, uint32_t rights,
     uint32_t *object_id, int *out_fd)
 {
 	gdi_ioc_export_t ent;
@@ -432,7 +432,7 @@ gdi_sync_export(int fd, uint32_t handle, uint32_t rights,
 }
 
 int
-gdi_sync_import(int fd, uint32_t rights, int in_fd, uint32_t *object_id,
+gfx_sync_import(int fd, uint32_t rights, int in_fd, uint32_t *object_id,
     uint32_t *out_rights, uint32_t *out_handle)
 {
 	gdi_ioc_import_t ent;
@@ -456,7 +456,7 @@ gdi_sync_import(int fd, uint32_t rights, int in_fd, uint32_t *object_id,
 }
 
 int
-gdi_vm_create(int fd, uint64_t va_size, gdi_ioc_vm_create_t *out)
+gfx_vm_create(int fd, uint64_t va_size, gdi_ioc_vm_create_t *out)
 {
 	gdi_ioc_vm_create_t ent;
 
@@ -475,7 +475,7 @@ gdi_vm_create(int fd, uint64_t va_size, gdi_ioc_vm_create_t *out)
 }
 
 int
-gdi_vm_bind(int fd, uint32_t vm_handle, uint32_t bo_handle, uint64_t va,
+gfx_vm_bind(int fd, uint32_t vm_handle, uint32_t bo_handle, uint64_t va,
     uint64_t length, uint32_t prot, uint32_t flags, uint32_t *mapping_id)
 {
 	gdi_ioc_vm_bind_t ent;
@@ -500,7 +500,7 @@ gdi_vm_bind(int fd, uint32_t vm_handle, uint32_t bo_handle, uint64_t va,
 }
 
 int
-gdi_vm_unbind(int fd, uint32_t vm_handle, uint64_t va, uint64_t length)
+gfx_vm_unbind(int fd, uint32_t vm_handle, uint64_t va, uint64_t length)
 {
 	gdi_ioc_vm_unbind_t ent;
 
@@ -514,7 +514,7 @@ gdi_vm_unbind(int fd, uint32_t vm_handle, uint64_t va, uint64_t length)
 }
 
 int
-gdi_vm_query(int fd, uint32_t handle, gdi_ioc_vm_query_t *out)
+gfx_vm_query(int fd, uint32_t handle, gdi_ioc_vm_query_t *out)
 {
 	gdi_ioc_vm_query_t ent;
 
@@ -533,7 +533,7 @@ gdi_vm_query(int fd, uint32_t handle, gdi_ioc_vm_query_t *out)
 }
 
 int
-gdi_vm_destroy(int fd, uint32_t handle)
+gfx_vm_destroy(int fd, uint32_t handle)
 {
 	gdi_ioc_vm_destroy_t ent;
 
@@ -545,7 +545,7 @@ gdi_vm_destroy(int fd, uint32_t handle)
 }
 
 int
-gdi_job_submit(int fd, gdi_ioc_job_submit_t *ent)
+gfx_job_submit(int fd, gdi_ioc_job_submit_t *ent)
 {
 	if (ent == NULL) {
 		errno = EINVAL;
@@ -557,7 +557,7 @@ gdi_job_submit(int fd, gdi_ioc_job_submit_t *ent)
 }
 
 int
-gdi_job_query(int fd, uint32_t handle, gdi_ioc_job_query_t *out)
+gfx_job_query(int fd, uint32_t handle, gdi_ioc_job_query_t *out)
 {
 	gdi_ioc_job_query_t ent;
 
@@ -576,7 +576,7 @@ gdi_job_query(int fd, uint32_t handle, gdi_ioc_job_query_t *out)
 }
 
 int
-gdi_job_destroy(int fd, uint32_t handle)
+gfx_job_destroy(int fd, uint32_t handle)
 {
 	gdi_ioc_job_destroy_t ent;
 
@@ -588,7 +588,7 @@ gdi_job_destroy(int fd, uint32_t handle)
 }
 
 int
-gdi_job_cancel(int fd, uint32_t handle)
+gfx_job_cancel(int fd, uint32_t handle)
 {
 	gdi_ioc_job_cancel_t ent;
 
@@ -600,7 +600,7 @@ gdi_job_cancel(int fd, uint32_t handle)
 }
 
 int
-gdi_accel_reset(int fd, uint32_t flags)
+gfx_accel_reset(int fd, uint32_t flags)
 {
 	gdi_ioc_accel_reset_t ent;
 
@@ -612,7 +612,7 @@ gdi_accel_reset(int fd, uint32_t flags)
 }
 
 int
-gdi_engine_query(int fd, gdi_ioc_engine_query_t *out)
+gfx_engine_query(int fd, gdi_ioc_engine_query_t *out)
 {
 	gdi_ioc_engine_query_t ent;
 
@@ -630,7 +630,7 @@ gdi_engine_query(int fd, gdi_ioc_engine_query_t *out)
 }
 
 int
-gdi_queue_create(int fd, uint32_t engine, uint32_t priority, uint32_t depth,
+gfx_queue_create(int fd, uint32_t engine, uint32_t priority, uint32_t depth,
     gdi_ioc_queue_create_t *out)
 {
 	gdi_ioc_queue_create_t ent;
@@ -652,7 +652,7 @@ gdi_queue_create(int fd, uint32_t engine, uint32_t priority, uint32_t depth,
 }
 
 int
-gdi_queue_query(int fd, uint32_t handle, gdi_ioc_queue_query_t *out)
+gfx_queue_query(int fd, uint32_t handle, gdi_ioc_queue_query_t *out)
 {
 	gdi_ioc_queue_query_t ent;
 
@@ -671,7 +671,7 @@ gdi_queue_query(int fd, uint32_t handle, gdi_ioc_queue_query_t *out)
 }
 
 int
-gdi_queue_destroy(int fd, uint32_t handle)
+gfx_queue_destroy(int fd, uint32_t handle)
 {
 	gdi_ioc_queue_destroy_t ent;
 
@@ -683,7 +683,7 @@ gdi_queue_destroy(int fd, uint32_t handle)
 }
 
 int
-gdi_display_topology(int fd, gdi_ioc_display_topology_t *out)
+gfx_display_topology(int fd, gdi_ioc_display_topology_t *out)
 {
 	gdi_ioc_display_topology_t ent;
 
@@ -701,7 +701,7 @@ gdi_display_topology(int fd, gdi_ioc_display_topology_t *out)
 }
 
 int
-gdi_display_modes(int fd, uint32_t connector_id,
+gfx_display_modes(int fd, uint32_t connector_id,
     gdi_ioc_display_modes_t *out)
 {
 	gdi_ioc_display_modes_t ent;
@@ -721,7 +721,7 @@ gdi_display_modes(int fd, uint32_t connector_id,
 }
 
 int
-gdi_display_commit(int fd, gdi_ioc_display_commit_t *ent)
+gfx_display_commit(int fd, gdi_ioc_display_commit_t *ent)
 {
 	if (ent == NULL) {
 		errno = EINVAL;
@@ -733,7 +733,7 @@ gdi_display_commit(int fd, gdi_ioc_display_commit_t *ent)
 }
 
 int
-gdi_display_commit_query(int fd, uint32_t handle,
+gfx_display_commit_query(int fd, uint32_t handle,
     gdi_ioc_display_commit_query_t *out)
 {
 	gdi_ioc_display_commit_query_t ent;
@@ -753,7 +753,7 @@ gdi_display_commit_query(int fd, uint32_t handle,
 }
 
 int
-gdi_display_audio(int fd, uint32_t connector_id,
+gfx_display_audio(int fd, uint32_t connector_id,
     gdi_ioc_display_audio_t *out)
 {
 	gdi_ioc_display_audio_t ent;
@@ -773,7 +773,7 @@ gdi_display_audio(int fd, uint32_t connector_id,
 }
 
 int
-gdi_display_stats(int fd, gdi_ioc_display_stats_t *out)
+gfx_display_stats(int fd, gdi_ioc_display_stats_t *out)
 {
 	gdi_ioc_display_stats_t ent;
 
@@ -791,7 +791,7 @@ gdi_display_stats(int fd, gdi_ioc_display_stats_t *out)
 }
 
 int
-gdi_display_owner_acquire(int fd, uint32_t flags,
+gfx_display_owner_acquire(int fd, uint32_t flags,
     gdi_ioc_display_owner_t *out)
 {
 	gdi_ioc_display_owner_t ent;
@@ -811,7 +811,7 @@ gdi_display_owner_acquire(int fd, uint32_t flags,
 }
 
 int
-gdi_display_owner_release(int fd, gdi_ioc_display_owner_t *out)
+gfx_display_owner_release(int fd, gdi_ioc_display_owner_t *out)
 {
 	gdi_ioc_display_owner_t ent;
 
@@ -829,7 +829,7 @@ gdi_display_owner_release(int fd, gdi_ioc_display_owner_t *out)
 }
 
 int
-gdi_display_owner_query(int fd, gdi_ioc_display_owner_t *out)
+gfx_display_owner_query(int fd, gdi_ioc_display_owner_t *out)
 {
 	gdi_ioc_display_owner_t ent;
 
@@ -847,7 +847,7 @@ gdi_display_owner_query(int fd, gdi_ioc_display_owner_t *out)
 }
 
 int
-gdi_display_commit_destroy(int fd, uint32_t handle)
+gfx_display_commit_destroy(int fd, uint32_t handle)
 {
 	gdi_ioc_display_commit_destroy_t ent;
 
@@ -859,7 +859,7 @@ gdi_display_commit_destroy(int fd, uint32_t handle)
 }
 
 int
-gdi_display_set_power(int fd, uint32_t on)
+gfx_display_set_power(int fd, uint32_t on)
 {
 	gdi_ioc_display_power_t ent;
 
@@ -871,7 +871,7 @@ gdi_display_set_power(int fd, uint32_t on)
 }
 
 int
-gdi_display_reset(int fd, uint32_t flags)
+gfx_display_reset(int fd, uint32_t flags)
 {
 	gdi_ioc_display_reset_t ent;
 
@@ -883,7 +883,7 @@ gdi_display_reset(int fd, uint32_t flags)
 }
 
 int
-gdi_display_disable(int fd)
+gfx_display_disable(int fd)
 {
 	gdi_ioc_display_disable_t ent;
 
@@ -894,7 +894,7 @@ gdi_display_disable(int fd)
 }
 
 int
-gdi_display_event_read(int fd, gdi_ioc_display_event_read_t *out)
+gfx_display_event_read(int fd, gdi_ioc_display_event_read_t *out)
 {
 	gdi_ioc_display_event_read_t ent;
 
@@ -913,7 +913,7 @@ gdi_display_event_read(int fd, gdi_ioc_display_event_read_t *out)
 }
 
 int
-gdi_display_owner_acquire_lease(int fd, uint32_t flags, uint32_t lease_handle,
+gfx_display_owner_acquire_lease(int fd, uint32_t flags, uint32_t lease_handle,
     gdi_ioc_display_owner_t *out)
 {
 	gdi_ioc_display_owner_t ent;
@@ -934,7 +934,7 @@ gdi_display_owner_acquire_lease(int fd, uint32_t flags, uint32_t lease_handle,
 }
 
 int
-gdi_display_lease_create(int fd, uint32_t flags,
+gfx_display_lease_create(int fd, uint32_t flags,
     gdi_ioc_display_lease_t *out)
 {
 	gdi_ioc_display_lease_t ent;
@@ -954,7 +954,7 @@ gdi_display_lease_create(int fd, uint32_t flags,
 }
 
 int
-gdi_display_lease_query(int fd, uint32_t handle,
+gfx_display_lease_query(int fd, uint32_t handle,
     gdi_ioc_display_lease_t *out)
 {
 	gdi_ioc_display_lease_t ent;
@@ -974,7 +974,7 @@ gdi_display_lease_query(int fd, uint32_t handle,
 }
 
 int
-gdi_display_lease_revoke(int fd, uint32_t handle,
+gfx_display_lease_revoke(int fd, uint32_t handle,
     gdi_ioc_display_lease_t *out)
 {
 	gdi_ioc_display_lease_t ent;
@@ -994,7 +994,7 @@ gdi_display_lease_revoke(int fd, uint32_t handle,
 }
 
 int
-gdi_display_lease_destroy(int fd, uint32_t handle)
+gfx_display_lease_destroy(int fd, uint32_t handle)
 {
 	gdi_ioc_display_lease_t ent;
 
@@ -1006,7 +1006,7 @@ gdi_display_lease_destroy(int fd, uint32_t handle)
 }
 
 int
-gdi_display_lease_export(int fd, uint32_t handle, uint32_t rights,
+gfx_display_lease_export(int fd, uint32_t handle, uint32_t rights,
     uint32_t *object_id, int *out_fd)
 {
 	gdi_ioc_export_t ent;
@@ -1029,7 +1029,7 @@ gdi_display_lease_export(int fd, uint32_t handle, uint32_t rights,
 }
 
 int
-gdi_display_lease_import(int fd, uint32_t rights, int in_fd,
+gfx_display_lease_import(int fd, uint32_t rights, int in_fd,
     uint32_t *object_id, uint32_t *out_rights, uint32_t *out_handle)
 {
 	gdi_ioc_import_t ent;
@@ -1053,7 +1053,7 @@ gdi_display_lease_import(int fd, uint32_t rights, int in_fd,
 }
 
 int
-gdi_accel_delegation_create(int fd, uint32_t caps,
+gfx_accel_delegation_create(int fd, uint32_t caps,
     gdi_ioc_delegation_t *out)
 {
 	gdi_ioc_delegation_t ent;
@@ -1073,7 +1073,7 @@ gdi_accel_delegation_create(int fd, uint32_t caps,
 }
 
 int
-gdi_accel_delegation_query(int fd, uint32_t handle,
+gfx_accel_delegation_query(int fd, uint32_t handle,
     gdi_ioc_delegation_t *out)
 {
 	gdi_ioc_delegation_t ent;
@@ -1093,7 +1093,7 @@ gdi_accel_delegation_query(int fd, uint32_t handle,
 }
 
 int
-gdi_accel_delegation_revoke(int fd, uint32_t handle,
+gfx_accel_delegation_revoke(int fd, uint32_t handle,
     gdi_ioc_delegation_t *out)
 {
 	gdi_ioc_delegation_t ent;
@@ -1113,7 +1113,7 @@ gdi_accel_delegation_revoke(int fd, uint32_t handle,
 }
 
 int
-gdi_accel_delegation_destroy(int fd, uint32_t handle)
+gfx_accel_delegation_destroy(int fd, uint32_t handle)
 {
 	gdi_ioc_delegation_t ent;
 
@@ -1125,7 +1125,7 @@ gdi_accel_delegation_destroy(int fd, uint32_t handle)
 }
 
 int
-gdi_accel_delegation_export(int fd, uint32_t handle, uint32_t rights,
+gfx_accel_delegation_export(int fd, uint32_t handle, uint32_t rights,
     uint32_t *object_id, int *out_fd)
 {
 	gdi_ioc_export_t ent;
@@ -1148,7 +1148,7 @@ gdi_accel_delegation_export(int fd, uint32_t handle, uint32_t rights,
 }
 
 int
-gdi_accel_delegation_import(int fd, uint32_t rights, int in_fd,
+gfx_accel_delegation_import(int fd, uint32_t rights, int in_fd,
     uint32_t *object_id, uint32_t *out_rights, uint32_t *out_handle)
 {
 	gdi_ioc_import_t ent;

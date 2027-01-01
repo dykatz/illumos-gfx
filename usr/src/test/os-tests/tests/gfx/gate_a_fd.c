@@ -40,7 +40,7 @@ static int
 gdi_gate_a_export(int node, uint32_t type, uint32_t rights, int *fdp,
     uint32_t *idp)
 {
-	if (gdi_export_object(node, type, rights, idp, fdp) != 0) {
+	if (gfx_export_object(node, type, rights, idp, fdp) != 0) {
 		(void) fprintf(stderr, "export type %u: %s\n", type,
 		    strerror(errno));
 		return (-1);
@@ -54,11 +54,11 @@ gdi_gate_a_bo_import(int node, int fd, uint32_t *idp)
 	uint32_t rights;
 	uint32_t handle;
 
-	if (gdi_bo_import(node, 0, fd, idp, &rights, &handle) != 0) {
+	if (gfx_bo_import(node, 0, fd, idp, &rights, &handle) != 0) {
 		(void) fprintf(stderr, "import BO: %s\n", strerror(errno));
 		return (-1);
 	}
-	if (gdi_bo_destroy(node, handle) != 0) {
+	if (gfx_bo_destroy(node, handle) != 0) {
 		(void) fprintf(stderr, "destroy imported BO: %s\n",
 		    strerror(errno));
 		return (-1);
@@ -105,12 +105,12 @@ main(int argc, char *argv[])
 	if (display < 0 || render < 0)
 		goto out;
 
-	if (gdi_bo_create(display, 4096, "vgfx-core0", GDI_EXPORT_BO_RIGHTS,
+	if (gfx_bo_create(display, 4096, "vgfx-core0", GDI_EXPORT_BO_RIGHTS,
 	    &bo) != 0) {
 		(void) fprintf(stderr, "create BO: %s\n", strerror(errno));
 		goto out;
 	}
-	if (gdi_bo_export(display, bo.gbc_handle, GDI_EXPORT_BO_RIGHTS,
+	if (gfx_bo_export(display, bo.gbc_handle, GDI_EXPORT_BO_RIGHTS,
 	    &bo_id, &bo_fd) != 0 || gdi_gate_a_cloexec(bo_fd) != 0)
 		goto out;
 
@@ -173,7 +173,7 @@ out:
 	if (bo_fd >= 0)
 		(void) close(bo_fd);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(display, bo.gbc_handle);
+		(void) gfx_bo_destroy(display, bo.gbc_handle);
 	if (render >= 0)
 		(void) close(render);
 	if (display >= 0)

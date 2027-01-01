@@ -204,7 +204,7 @@ test_fd_exhaustion(const char *display_path)
 
 		if (display < 0)
 			_exit(EXIT_FAILURE);
-		if (gdi_bo_create(display, (uint64_t)page_size, "vgfx-core0",
+		if (gfx_bo_create(display, (uint64_t)page_size, "vgfx-core0",
 		    GDI_EXPORT_BO_RIGHTS, &bo) != 0)
 			_exit(EXIT_FAILURE);
 		if (getrlimit(RLIMIT_NOFILE, &rl) != 0)
@@ -214,10 +214,10 @@ test_fd_exhaustion(const char *display_path)
 			rl.rlim_cur = rl.rlim_max;
 		if (setrlimit(RLIMIT_NOFILE, &rl) != 0)
 			_exit(EXIT_FAILURE);
-		if (gdi_bo_export(display, bo.gbc_handle, GDI_EXPORT_BO_RIGHTS,
+		if (gfx_bo_export(display, bo.gbc_handle, GDI_EXPORT_BO_RIGHTS,
 		    &id, &fd) == 0 || errno != EMFILE)
 			_exit(EXIT_FAILURE);
-		(void) gdi_bo_destroy(display, bo.gbc_handle);
+		(void) gfx_bo_destroy(display, bo.gbc_handle);
 		(void) close(display);
 		_exit(EXIT_SUCCESS);
 	}
@@ -252,7 +252,7 @@ test_exporter_exit(const char *display_path, const char *render_path,
 		display = open_node(display_path);
 		if (display < 0)
 			_exit(EXIT_FAILURE);
-		if (gdi_bo_create(display, (uint64_t)page_size, "vgfx-core0",
+		if (gfx_bo_create(display, (uint64_t)page_size, "vgfx-core0",
 		    GDI_EXPORT_BO_RIGHTS, &create) != 0)
 			_exit(EXIT_FAILURE);
 		map = map_bo(display, create.gbc_mmap_offset,
@@ -260,14 +260,14 @@ test_exporter_exit(const char *display_path, const char *render_path,
 		if (map == MAP_FAILED)
 			_exit(EXIT_FAILURE);
 		map[17] = 0x5a;
-		if (gdi_bo_export(display, create.gbc_handle,
+		if (gfx_bo_export(display, create.gbc_handle,
 		    GDI_EXPORT_BO_RIGHTS, &object_id, &export_fd) != 0)
 			_exit(EXIT_FAILURE);
 		if (send_fd(sv[1], export_fd, object_id) != 0)
 			_exit(EXIT_FAILURE);
 		(void) munmap(map, (size_t)page_size);
 		(void) close(export_fd);
-		(void) gdi_bo_destroy(display, create.gbc_handle);
+		(void) gfx_bo_destroy(display, create.gbc_handle);
 		(void) close(display);
 		(void) close(sv[1]);
 		_exit(EXIT_SUCCESS);
@@ -282,13 +282,13 @@ test_exporter_exit(const char *display_path, const char *render_path,
 	if (wait_child(pid, "exporter-exit") != 0)
 		goto out;
 	pid = -1;
-	if (gdi_bo_import(render, 0, passed_fd, &object_id, &rights,
+	if (gfx_bo_import(render, 0, passed_fd, &object_id, &rights,
 	    &handle) != 0) {
 		(void) fprintf(stderr, "import after exporter exit: %s\n",
 		    strerror(errno));
 		goto out;
 	}
-	if (gdi_bo_query(render, handle, &query) != 0)
+	if (gfx_bo_query(render, handle, &query) != 0)
 		goto out;
 	map = map_bo(render, query.gbq_mmap_offset, (size_t)page_size);
 	if (map == MAP_FAILED)
@@ -301,7 +301,7 @@ test_exporter_exit(const char *display_path, const char *render_path,
 	(void) munmap(map, (size_t)page_size);
 	rc = 0;
 out_destroy:
-	(void) gdi_bo_destroy(render, handle);
+	(void) gfx_bo_destroy(render, handle);
 	goto out;
 out_wait:
 	(void) wait_child(pid, "exporter-exit");
@@ -368,7 +368,7 @@ main(int argc, char *argv[])
 	if (display < 0 || render < 0)
 		goto out;
 
-	if (gdi_bo_create(display, (uint64_t)page_size * 2, "vgfx-core0",
+	if (gfx_bo_create(display, (uint64_t)page_size * 2, "vgfx-core0",
 	    GDI_EXPORT_BO_RIGHTS, &bo) != 0) {
 		(void) fprintf(stderr, "BO create: %s\n", strerror(errno));
 		goto out;
@@ -379,26 +379,26 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "invalid BO create response\n");
 		goto out;
 	}
-	if (gdi_bo_query(display, bo.gbc_handle, &query) != 0 ||
+	if (gfx_bo_query(display, bo.gbc_handle, &query) != 0 ||
 	    query.gbq_object_id != bo.gbc_object_id ||
 	    strcmp(query.gbq_domain, "vgfx-core0") != 0) {
 		(void) fprintf(stderr, "BO query failed\n");
 		goto out;
 	}
-	if (gdi_bo_create(display, (uint64_t)page_size, NULL,
+	if (gfx_bo_create(display, (uint64_t)page_size, NULL,
 	    GDI_EXPORT_BO_RIGHTS, &def_disp) != 0 ||
-	    gdi_bo_query(display, def_disp.gbc_handle, &query) != 0 ||
+	    gfx_bo_query(display, def_disp.gbc_handle, &query) != 0 ||
 	    strcmp(query.gbq_domain, "vgfx-display0") != 0 ||
-	    gdi_bo_create(render, (uint64_t)page_size, NULL,
+	    gfx_bo_create(render, (uint64_t)page_size, NULL,
 	    GDI_EXPORT_BO_RIGHTS, &def_accel) != 0 ||
-	    gdi_bo_query(render, def_accel.gbc_handle, &query) != 0 ||
+	    gfx_bo_query(render, def_accel.gbc_handle, &query) != 0 ||
 	    strcmp(query.gbq_domain, "vgfx-accel0") != 0) {
 		(void) fprintf(stderr, "default memory domain mismatch\n");
 		goto out;
 	}
-	(void) gdi_bo_destroy(display, def_disp.gbc_handle);
+	(void) gfx_bo_destroy(display, def_disp.gbc_handle);
 	def_disp.gbc_handle = 0;
-	(void) gdi_bo_destroy(render, def_accel.gbc_handle);
+	(void) gfx_bo_destroy(render, def_accel.gbc_handle);
 	def_accel.gbc_handle = 0;
 
 	map = map_bo(display, bo.gbc_mmap_offset, (size_t)page_size * 2);
@@ -437,17 +437,17 @@ main(int argc, char *argv[])
 	(void) munmap(map, (size_t)page_size);
 	map = MAP_FAILED;
 
-	if (gdi_bo_export(display, bo.gbc_handle, GDI_EXPORT_BO_RIGHTS,
+	if (gfx_bo_export(display, bo.gbc_handle, GDI_EXPORT_BO_RIGHTS,
 	    &object_id, &export_fd) != 0 || object_id != bo.gbc_object_id) {
 		(void) fprintf(stderr, "BO export: %s\n", strerror(errno));
 		goto out;
 	}
-	if (gdi_bo_import(render, 0, export_fd, &object_id, &rights,
+	if (gfx_bo_import(render, 0, export_fd, &object_id, &rights,
 	    &import_handle) != 0 || object_id != bo.gbc_object_id) {
 		(void) fprintf(stderr, "BO import: %s\n", strerror(errno));
 		goto out;
 	}
-	if (gdi_bo_query(render, import_handle, &query) != 0)
+	if (gfx_bo_query(render, import_handle, &query) != 0)
 		goto out;
 	import_map = map_bo(render, query.gbq_mmap_offset, (size_t)page_size);
 	if (import_map == MAP_FAILED)
@@ -458,47 +458,47 @@ main(int argc, char *argv[])
 	}
 	(void) munmap(import_map, (size_t)page_size);
 	import_map = MAP_FAILED;
-	if (gdi_bo_attach(render, import_handle, "vgfx-accel0", &attachment,
+	if (gfx_bo_attach(render, import_handle, "vgfx-accel0", &attachment,
 	    &object_id) != 0 || object_id != bo.gbc_object_id) {
 		(void) fprintf(stderr, "core BO accel attach: %s\n",
 		    strerror(errno));
 		goto out;
 	}
-	if (gdi_bo_query(render, import_handle, &query) != 0 ||
+	if (gfx_bo_query(render, import_handle, &query) != 0 ||
 	    query.gbq_attachments != 1) {
 		(void) fprintf(stderr, "attachment count mismatch\n");
 		goto out;
 	}
-	if (gdi_bo_detach(render, attachment) != 0)
+	if (gfx_bo_detach(render, attachment) != 0)
 		goto out;
 	attachment = 0;
 
-	if (gdi_bo_export(display, bo.gbc_handle, GDI_EXPORT_BO_RIGHTS,
+	if (gfx_bo_export(display, bo.gbc_handle, GDI_EXPORT_BO_RIGHTS,
 	    &object_id, &alias_fd) != 0 ||
-	    gdi_bo_import(render, 0, alias_fd, &object_id, &rights,
+	    gfx_bo_import(render, 0, alias_fd, &object_id, &rights,
 	    &alias_handle) != 0 || object_id != bo.gbc_object_id) {
 		(void) fprintf(stderr, "BO alias import failed\n");
 		goto out;
 	}
-	(void) gdi_bo_destroy(render, alias_handle);
+	(void) gfx_bo_destroy(render, alias_handle);
 	alias_handle = 0;
 	(void) close(alias_fd);
 	alias_fd = -1;
 
-	if (gdi_bo_export(display, bo.gbc_handle,
+	if (gfx_bo_export(display, bo.gbc_handle,
 	    GDI_EXPORT_BO_RIGHTS & ~GDI_EXPORT_RIGHT_IMPORT, &object_id,
 	    &noimport_fd) != 0) {
 		(void) fprintf(stderr, "non-importable BO export failed\n");
 		goto out;
 	}
-	if (gdi_bo_import(render, 0, noimport_fd, &object_id, &rights,
+	if (gfx_bo_import(render, 0, noimport_fd, &object_id, &rights,
 	    &alias_handle) == 0 || errno != EACCES) {
 		(void) fprintf(stderr, "non-importable BO was importable\n");
 		goto out;
 	}
 	(void) close(noimport_fd);
 	noimport_fd = -1;
-	if (gdi_bo_destroy(display, 0x7ffffffeU) == 0 || errno != EBADF) {
+	if (gfx_bo_destroy(display, 0x7ffffffeU) == 0 || errno != EBADF) {
 		(void) fprintf(stderr, "invalid BO destroy was not EBADF\n");
 		goto out;
 	}
@@ -513,36 +513,36 @@ main(int argc, char *argv[])
 	    test_exporter_exit(display_path, render_path, render) != 0)
 		goto out;
 
-	if (gdi_bo_create(display, (uint64_t)page_size, "vgfx-display0",
+	if (gfx_bo_create(display, (uint64_t)page_size, "vgfx-display0",
 	    GDI_EXPORT_BO_RIGHTS, &local) != 0 ||
-	    gdi_bo_attach(display, local.gbc_handle, "vgfx-display0",
+	    gfx_bo_attach(display, local.gbc_handle, "vgfx-display0",
 	    &local_attachment, &object_id) != 0 ||
-	    gdi_bo_export(display, local.gbc_handle, GDI_EXPORT_BO_RIGHTS,
+	    gfx_bo_export(display, local.gbc_handle, GDI_EXPORT_BO_RIGHTS,
 	    &object_id, &local_fd) != 0 ||
-	    gdi_bo_import(render, 0, local_fd, &object_id, &rights,
+	    gfx_bo_import(render, 0, local_fd, &object_id, &rights,
 	    &local_import) != 0) {
 		(void) fprintf(stderr, "display-local sharing setup: %s\n",
 		    strerror(errno));
 		goto out;
 	}
-	if (gdi_bo_attach(render, local_import, "vgfx-accel0", &attachment,
+	if (gfx_bo_attach(render, local_import, "vgfx-accel0", &attachment,
 	    &object_id) == 0 || errno != ENOTSUP) {
 		(void) fprintf(stderr, "incompatible display->accel attach "
 		    "was not rejected\n");
 		goto out;
 	}
 
-	if (gdi_bo_create(render, (uint64_t)page_size, "vgfx-accel0",
+	if (gfx_bo_create(render, (uint64_t)page_size, "vgfx-accel0",
 	    GDI_EXPORT_BO_RIGHTS, &accel) != 0 ||
-	    gdi_bo_export(render, accel.gbc_handle, GDI_EXPORT_BO_RIGHTS,
+	    gfx_bo_export(render, accel.gbc_handle, GDI_EXPORT_BO_RIGHTS,
 	    &object_id, &accel_fd) != 0 ||
-	    gdi_bo_import(display, 0, accel_fd, &object_id, &rights,
+	    gfx_bo_import(display, 0, accel_fd, &object_id, &rights,
 	    &accel_import) != 0) {
 		(void) fprintf(stderr, "accel-local sharing setup: %s\n",
 		    strerror(errno));
 		goto out;
 	}
-	if (gdi_bo_attach(display, accel_import, "vgfx-display0",
+	if (gfx_bo_attach(display, accel_import, "vgfx-display0",
 	    &accel_attachment, &object_id) == 0 || errno != ENOTSUP) {
 		(void) fprintf(stderr, "incompatible accel->display attach "
 		    "was not rejected\n");
@@ -551,7 +551,7 @@ main(int argc, char *argv[])
 
 	limit_node = open_node(display_path);
 	if (limit_node < 0 ||
-	    gdi_bo_create(limit_node, GDI_BO_CLIENT_MAX_BYTES,
+	    gfx_bo_create(limit_node, GDI_BO_CLIENT_MAX_BYTES,
 	    "vgfx-core0", GDI_EXPORT_BO_RIGHTS, &limit) != 0) {
 		(void) fprintf(stderr, "allocation-limit setup: %s\n",
 		    strerror(errno));
@@ -559,7 +559,7 @@ main(int argc, char *argv[])
 	}
 	{
 		gdi_ioc_bo_create_t extra;
-		if (gdi_bo_create(limit_node, (uint64_t)page_size,
+		if (gfx_bo_create(limit_node, (uint64_t)page_size,
 		    "vgfx-core0", GDI_EXPORT_BO_RIGHTS, &extra) == 0 ||
 		    errno != ENOSPC) {
 			(void) fprintf(stderr, "client allocation limit not "
@@ -567,7 +567,7 @@ main(int argc, char *argv[])
 			goto out;
 		}
 	}
-	(void) gdi_bo_destroy(limit_node, limit.gbc_handle);
+	(void) gfx_bo_destroy(limit_node, limit.gbc_handle);
 	limit.gbc_handle = 0;
 	(void) close(limit_node);
 	limit_node = -1;
@@ -577,35 +577,35 @@ main(int argc, char *argv[])
 
 out:
 	if (accel_attachment != 0)
-		(void) gdi_bo_detach(display, accel_attachment);
+		(void) gfx_bo_detach(display, accel_attachment);
 	if (local_attachment != 0)
-		(void) gdi_bo_detach(display, local_attachment);
+		(void) gfx_bo_detach(display, local_attachment);
 	if (attachment != 0)
-		(void) gdi_bo_detach(render, attachment);
+		(void) gfx_bo_detach(render, attachment);
 	if (accel_import != 0)
-		(void) gdi_bo_destroy(display, accel_import);
+		(void) gfx_bo_destroy(display, accel_import);
 	if (local_import != 0)
-		(void) gdi_bo_destroy(render, local_import);
+		(void) gfx_bo_destroy(render, local_import);
 	if (import_handle != 0)
-		(void) gdi_bo_destroy(render, import_handle);
+		(void) gfx_bo_destroy(render, import_handle);
 	if (alias_handle != 0)
-		(void) gdi_bo_destroy(render, alias_handle);
+		(void) gfx_bo_destroy(render, alias_handle);
 	if (accel.gbc_handle != 0)
-		(void) gdi_bo_destroy(render, accel.gbc_handle);
+		(void) gfx_bo_destroy(render, accel.gbc_handle);
 	if (local.gbc_handle != 0)
-		(void) gdi_bo_destroy(display, local.gbc_handle);
+		(void) gfx_bo_destroy(display, local.gbc_handle);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(display, bo.gbc_handle);
+		(void) gfx_bo_destroy(display, bo.gbc_handle);
 	if (def_accel.gbc_handle != 0)
-		(void) gdi_bo_destroy(render, def_accel.gbc_handle);
+		(void) gfx_bo_destroy(render, def_accel.gbc_handle);
 	if (def_disp.gbc_handle != 0)
-		(void) gdi_bo_destroy(display, def_disp.gbc_handle);
+		(void) gfx_bo_destroy(display, def_disp.gbc_handle);
 	if (import_map != MAP_FAILED)
 		(void) munmap(import_map, (size_t)page_size);
 	if (map != MAP_FAILED)
 		(void) munmap(map, (size_t)page_size * 2);
 	if (limit.gbc_handle != 0 && limit_node >= 0)
-		(void) gdi_bo_destroy(limit_node, limit.gbc_handle);
+		(void) gfx_bo_destroy(limit_node, limit.gbc_handle);
 	if (limit_node >= 0)
 		(void) close(limit_node);
 	if (accel_fd >= 0)

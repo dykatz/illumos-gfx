@@ -70,7 +70,7 @@ accounting(int fd, uint64_t *client, uint64_t *global)
 {
 	gdi_ioc_bo_accounting_t acct;
 
-	if (gdi_bo_accounting(fd, "vgfx-core0", &acct) != 0)
+	if (gfx_bo_accounting(fd, "vgfx-core0", &acct) != 0)
 		return (-1);
 	if (client != NULL)
 		*client = acct.gbz_client_bytes;
@@ -88,7 +88,7 @@ submit_stuck(int fd, uint32_t vm, uint32_t bo, uint64_t token,
 	js->gjs_vm_handle = vm;
 	js->gjs_bo_handle = bo;
 	js->gjs_token = token;
-	if (expect_ok(gdi_job_submit(fd, js), "stuck job") != 0)
+	if (expect_ok(gfx_job_submit(fd, js), "stuck job") != 0)
 		return (-1);
 	if (js->gjs_state != GDI_JOB_STATE_ACTIVE) {
 		(void) fprintf(stderr, "stuck job state=%u\n",
@@ -116,13 +116,13 @@ child_lifecycle(const char *path)
 	if (fd < 0)
 		return (-1);
 	for (i = 0; i < 8; i++) {
-		if (expect_ok(gdi_bo_create(fd, (uint64_t)page_size * 2,
+		if (expect_ok(gfx_bo_create(fd, (uint64_t)page_size * 2,
 		    NULL, 0, &bo), "child BO") != 0 ||
-		    expect_ok(gdi_vm_create(fd, (uint64_t)page_size * 64,
+		    expect_ok(gfx_vm_create(fd, (uint64_t)page_size * 64,
 		    &vmc), "child VM") != 0)
 			goto out;
 		vm = vmc.gvc_handle;
-		if (expect_ok(gdi_vm_bind(fd, vm, bo.gbc_handle,
+		if (expect_ok(gfx_vm_bind(fd, vm, bo.gbc_handle,
 		    (uint64_t)page_size * 4, (uint64_t)page_size * 2,
 		    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
 		    "child bind") != 0 ||
@@ -130,18 +130,18 @@ child_lifecycle(const char *path)
 		    0x5000 + (uint64_t)i + 1, &js) != 0)
 			goto out;
 		if (i & 1) {
-			if (expect_ok(gdi_job_cancel(fd, js.gjs_job_handle),
+			if (expect_ok(gfx_job_cancel(fd, js.gjs_job_handle),
 			    "child cancel") != 0)
 				goto out;
 		}
-		if (expect_ok(gdi_vm_destroy(fd, vm),
+		if (expect_ok(gfx_vm_destroy(fd, vm),
 		    "child VM destroy") != 0 ||
-		    expect_ok(gdi_bo_destroy(fd, bo.gbc_handle),
+		    expect_ok(gfx_bo_destroy(fd, bo.gbc_handle),
 		    "child BO destroy") != 0)
 			goto out;
 		if (i & 1) {
-			(void) gdi_job_destroy(fd, js.gjs_job_handle);
-			(void) gdi_sync_destroy(fd, js.gjs_fence_handle);
+			(void) gfx_job_destroy(fd, js.gjs_job_handle);
+			(void) gfx_sync_destroy(fd, js.gjs_fence_handle);
 		}
 	}
 	rc = 0;
@@ -197,17 +197,17 @@ main(int argc, char *argv[])
 		goto out;
 
 	/* 1. Close with active jobs, then reset the orphaned provider work. */
-	if (expect_ok(gdi_accel_delegation_create(render,
+	if (expect_ok(gfx_accel_delegation_create(render,
 	    GDI_DELEGATION_CAP_RESET, &dlg), "delegation") != 0 ||
-	    expect_ok(gdi_bo_create(render, (uint64_t)page_size * 2,
+	    expect_ok(gfx_bo_create(render, (uint64_t)page_size * 2,
 	    NULL, 0, &bo), "BO create") != 0 ||
-	    expect_ok(gdi_vm_create(render, (uint64_t)page_size * 64,
+	    expect_ok(gfx_vm_create(render, (uint64_t)page_size * 64,
 	    &vmc), "VM create") != 0 ||
-	    expect_ok(gdi_vm_bind(render, vmc.gvc_handle, bo.gbc_handle,
+	    expect_ok(gfx_vm_bind(render, vmc.gvc_handle, bo.gbc_handle,
 	    (uint64_t)page_size * 4, (uint64_t)page_size * 2,
 	    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
 	    "VM bind") != 0 ||
-	    expect_ok(gdi_queue_create(render, 0, 0, 4, &qc),
+	    expect_ok(gfx_queue_create(render, 0, 0, 4, &qc),
 	    "queue create") != 0)
 		goto out;
 	bo_handle = bo.gbc_handle;
@@ -220,7 +220,7 @@ main(int argc, char *argv[])
 		js[i].gjs_bo_handle = bo_handle;
 		js[i].gjs_queue_handle = queue;
 		js[i].gjs_token = 0x4000 + (uint64_t)i + 1;
-		if (expect_ok(gdi_job_submit(render, &js[i]),
+		if (expect_ok(gfx_job_submit(render, &js[i]),
 		    "close-active job") != 0)
 			goto out;
 	}
@@ -229,9 +229,9 @@ main(int argc, char *argv[])
 	render2 = open_node(render_path);
 	if (render2 < 0)
 		goto out;
-	if (expect_ok(gdi_accel_delegation_create(render2,
+	if (expect_ok(gfx_accel_delegation_create(render2,
 	    GDI_DELEGATION_CAP_RESET, &dlg), "reopen delegation") != 0 ||
-	    expect_ok(gdi_accel_reset(render2, GDI_RESET_FLAG_NONE),
+	    expect_ok(gfx_accel_reset(render2, GDI_RESET_FLAG_NONE),
 	    "reset orphaned jobs") != 0)
 		goto out;
 	(void) close(render2);
@@ -241,33 +241,33 @@ main(int argc, char *argv[])
 	render = open_node(render_path);
 	if (render < 0)
 		goto out;
-	if (expect_ok(gdi_bo_create(render, (uint64_t)page_size * 2,
+	if (expect_ok(gfx_bo_create(render, (uint64_t)page_size * 2,
 	    NULL, 0, &bo), "post-close BO") != 0 ||
-	    expect_ok(gdi_vm_create(render, (uint64_t)page_size * 64,
+	    expect_ok(gfx_vm_create(render, (uint64_t)page_size * 64,
 	    &vmc), "post-close VM") != 0)
 		goto out;
 	(void) memset(&normal, 0, sizeof (normal));
 	normal.gjs_flags = GDI_JOB_FLAG_TEST_DELAYED;
 	normal.gjs_signal_delay_ns = ms(1);
 	normal.gjs_token = 0x4100;
-	if (expect_ok(gdi_job_submit(render, &normal), "normal job") != 0 ||
-	    expect_ok(gdi_sync_wait_one(render, normal.gjs_fence_handle, 0,
+	if (expect_ok(gfx_job_submit(render, &normal), "normal job") != 0 ||
+	    expect_ok(gfx_sync_wait_one(render, normal.gjs_fence_handle, 0,
 	    ms(1000)), "normal fence") != 0 ||
-	    expect_ok(gdi_job_destroy(render, normal.gjs_job_handle),
+	    expect_ok(gfx_job_destroy(render, normal.gjs_job_handle),
 	    "normal job destroy") != 0 ||
-	    expect_ok(gdi_sync_destroy(render, normal.gjs_fence_handle),
+	    expect_ok(gfx_sync_destroy(render, normal.gjs_fence_handle),
 	    "normal fence destroy") != 0)
 		goto out;
 	bo_handle = bo.gbc_handle;
 	vm = vmc.gvc_handle;
-	if (expect_ok(gdi_vm_bind(render, vm, bo_handle,
+	if (expect_ok(gfx_vm_bind(render, vm, bo_handle,
 	    (uint64_t)page_size * 4, (uint64_t)page_size * 2,
 	    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
 	    "pending bind") != 0)
 		goto out;
 
 	/* 3. Destroy handles while a dependent job remains pending. */
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &sc), "dep create") != 0)
 		goto out;
 	dep = sc.gsc_handle;
@@ -277,21 +277,21 @@ main(int argc, char *argv[])
 	normal.gjs_dep_count = 1;
 	normal.gjs_dep_handles[0] = dep;
 	normal.gjs_token = 0x4200;
-	if (expect_ok(gdi_job_submit(render, &normal), "pending job") != 0 ||
+	if (expect_ok(gfx_job_submit(render, &normal), "pending job") != 0 ||
 	    normal.gjs_state != GDI_JOB_STATE_PENDING ||
-	    expect_ok(gdi_vm_destroy(render, vm), "destroy VM") != 0 ||
-	    expect_ok(gdi_bo_destroy(render, bo_handle), "destroy BO") != 0 ||
-	    expect_ok(gdi_sync_destroy(render, dep), "destroy dep") != 0 ||
-	    expect_ok(gdi_job_query(render, normal.gjs_job_handle, &jq),
+	    expect_ok(gfx_vm_destroy(render, vm), "destroy VM") != 0 ||
+	    expect_ok(gfx_bo_destroy(render, bo_handle), "destroy BO") != 0 ||
+	    expect_ok(gfx_sync_destroy(render, dep), "destroy dep") != 0 ||
+	    expect_ok(gfx_job_query(render, normal.gjs_job_handle, &jq),
 	    "query pending job") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_PENDING ||
-	    expect_ok(gdi_job_cancel(render, normal.gjs_job_handle),
+	    expect_ok(gfx_job_cancel(render, normal.gjs_job_handle),
 	    "cancel pending job") != 0 ||
-	    expect_errno(gdi_sync_wait_one(render, normal.gjs_fence_handle,
+	    expect_errno(gfx_sync_wait_one(render, normal.gjs_fence_handle,
 	    0, ms(100)), EIO, "pending cancel fence") != 0 ||
-	    expect_ok(gdi_job_destroy(render, normal.gjs_job_handle),
+	    expect_ok(gfx_job_destroy(render, normal.gjs_job_handle),
 	    "destroy pending job") != 0 ||
-	    expect_ok(gdi_sync_destroy(render, normal.gjs_fence_handle),
+	    expect_ok(gfx_sync_destroy(render, normal.gjs_fence_handle),
 	    "destroy pending fence") != 0)
 		goto out;
 
@@ -312,9 +312,9 @@ main(int argc, char *argv[])
 	render = -1;
 	render2 = open_node(render_path);
 	if (render2 < 0 ||
-	    expect_ok(gdi_accel_delegation_create(render2,
+	    expect_ok(gfx_accel_delegation_create(render2,
 	    GDI_DELEGATION_CAP_RESET, &dlg), "post-child delegation") != 0 ||
-	    expect_ok(gdi_accel_reset(render2, GDI_RESET_FLAG_NONE),
+	    expect_ok(gfx_accel_reset(render2, GDI_RESET_FLAG_NONE),
 	    "post-child reset") != 0)
 		goto out;
 	(void) close(render2);

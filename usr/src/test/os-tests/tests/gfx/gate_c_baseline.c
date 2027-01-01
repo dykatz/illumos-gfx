@@ -44,7 +44,7 @@ open_node(const char *path)
 static int
 get_accounting(int fd, const char *domain, gdi_ioc_bo_accounting_t *out)
 {
-	if (gdi_bo_accounting(fd, domain, out) != 0) {
+	if (gfx_bo_accounting(fd, domain, out) != 0) {
 		(void) fprintf(stderr, "BO accounting %s: %s\n", domain,
 		    strerror(errno));
 		return (-1);
@@ -127,7 +127,7 @@ main(int argc, char *argv[])
 	if (get_accounting(display, "vgfx-core0", &base) != 0)
 		goto out;
 
-	if (gdi_bo_create(display, (uint64_t)page_size, "vgfx-core0",
+	if (gfx_bo_create(display, (uint64_t)page_size, "vgfx-core0",
 	    GDI_EXPORT_BO_RIGHTS, &bo) != 0) {
 		(void) fprintf(stderr, "baseline BO create: %s\n",
 		    strerror(errno));
@@ -154,7 +154,7 @@ main(int argc, char *argv[])
 	if (expect_accounting(display, &want, "BO map") != 0)
 		goto out;
 
-	if (gdi_bo_attach(display, bo.gbc_handle, "vgfx-core0", &attachment,
+	if (gfx_bo_attach(display, bo.gbc_handle, "vgfx-core0", &attachment,
 	    &object_id) != 0) {
 		(void) fprintf(stderr, "baseline BO attach: %s\n",
 		    strerror(errno));
@@ -165,7 +165,7 @@ main(int argc, char *argv[])
 	if (expect_accounting(display, &want, "BO attach") != 0)
 		goto out;
 
-	if (gdi_bo_export(display, bo.gbc_handle, GDI_EXPORT_BO_RIGHTS,
+	if (gfx_bo_export(display, bo.gbc_handle, GDI_EXPORT_BO_RIGHTS,
 	    &object_id, &export_fd) != 0) {
 		(void) fprintf(stderr, "baseline BO export: %s\n",
 		    strerror(errno));
@@ -176,13 +176,13 @@ main(int argc, char *argv[])
 	 * Dropping the creating handle does not release the charge while the
 	 * exported FD, attachment and mapping still reference the BO.
 	 */
-	(void) gdi_bo_destroy(display, bo.gbc_handle);
+	(void) gfx_bo_destroy(display, bo.gbc_handle);
 	bo.gbc_handle = 0;
 	want.gbz_client_handles--;
 	if (expect_accounting(display, &want, "handle release") != 0)
 		goto out;
 
-	if (gdi_bo_detach(display, attachment) != 0) {
+	if (gfx_bo_detach(display, attachment) != 0) {
 		(void) fprintf(stderr, "baseline BO detach: %s\n",
 		    strerror(errno));
 		goto out;
@@ -207,7 +207,7 @@ main(int argc, char *argv[])
 	 * The baseline is now proven.  A second full client-limit allocation
 	 * must also succeed without hitting per-client or global limits.
 	 */
-	if (gdi_bo_create(display, GDI_BO_CLIENT_MAX_BYTES, "vgfx-core0",
+	if (gfx_bo_create(display, GDI_BO_CLIENT_MAX_BYTES, "vgfx-core0",
 	    GDI_EXPORT_BO_RIGHTS, &limit) != 0) {
 		(void) fprintf(stderr, "full-limit BO create: %s\n",
 		    strerror(errno));
@@ -226,7 +226,7 @@ main(int argc, char *argv[])
 	want.gbz_global_bos++;
 	if (expect_accounting(display, &want, "full-limit BO create") != 0)
 		goto out;
-	(void) gdi_bo_destroy(display, limit.gbc_handle);
+	(void) gfx_bo_destroy(display, limit.gbc_handle);
 	limit.gbc_handle = 0;
 	if (expect_accounting(display, &base, "full-limit release") != 0)
 		goto out;
@@ -238,13 +238,13 @@ out:
 	if (map != MAP_FAILED)
 		(void) munmap(map, (size_t)page_size);
 	if (attachment != 0)
-		(void) gdi_bo_detach(display, attachment);
+		(void) gfx_bo_detach(display, attachment);
 	if (export_fd >= 0)
 		(void) close(export_fd);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(display, bo.gbc_handle);
+		(void) gfx_bo_destroy(display, bo.gbc_handle);
 	if (limit.gbc_handle != 0)
-		(void) gdi_bo_destroy(display, limit.gbc_handle);
+		(void) gfx_bo_destroy(display, limit.gbc_handle);
 	if (display >= 0)
 		(void) close(display);
 	return (rc);

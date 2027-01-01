@@ -147,7 +147,7 @@ main(int argc, char *argv[])
 	display = open_node(display_path);
 	if (display < 0)
 		goto out;
-	if (expect_ok(gdi_display_topology(display, &topo),
+	if (expect_ok(gfx_display_topology(display, &topo),
 	    "display topology") != 0 || topo.gdt_connector_count == 0)
 		goto out;
 
@@ -157,7 +157,7 @@ main(int argc, char *argv[])
 		uint32_t connector_id = c->gdcd_id;
 
 		(void) memset(&audio, 0, sizeof (audio));
-		if (expect_ok(gdi_display_audio(display, connector_id,
+		if (expect_ok(gfx_display_audio(display, connector_id,
 		    &audio), "display audio") != 0 ||
 		    validate_audio(&audio, connector_id) != 0)
 			goto out;
@@ -190,7 +190,7 @@ main(int argc, char *argv[])
 		goto out;
 	}
 
-	if (expect_errno(gdi_display_audio(display,
+	if (expect_errno(gfx_display_audio(display,
 	    topo.gdt_connector_count + 100, &audio), ENOENT,
 	    "invalid connector audio") != 0)
 		goto out;

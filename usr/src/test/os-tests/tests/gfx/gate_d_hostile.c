@@ -287,44 +287,44 @@ wrong_node_tests(int render, int display)
 	gdi_ioc_delegation_t dlg;
 
 	(void) memset(&topo, 0, sizeof (topo));
-	if (expect_errno(gdi_display_topology(render, &topo), ENOTTY,
+	if (expect_errno(gfx_display_topology(render, &topo), ENOTTY,
 	    "render topology") != 0)
 		return (-1);
 	(void) memset(&stats, 0, sizeof (stats));
-	if (expect_errno(gdi_display_stats(render, &stats), ENOTTY,
+	if (expect_errno(gfx_display_stats(render, &stats), ENOTTY,
 	    "render stats") != 0)
 		return (-1);
 	(void) memset(&owner, 0, sizeof (owner));
-	if (expect_errno(gdi_display_owner_acquire(render, 0, &owner),
+	if (expect_errno(gfx_display_owner_acquire(render, 0, &owner),
 	    ENOTTY, "render owner acquire") != 0)
 		return (-1);
 	(void) memset(&lease, 0, sizeof (lease));
-	if (expect_errno(gdi_display_lease_create(render, 0, &lease),
+	if (expect_errno(gfx_display_lease_create(render, 0, &lease),
 	    ENOTTY, "render lease create") != 0)
 		return (-1);
 
 	(void) memset(&eq, 0, sizeof (eq));
-	if (expect_errno(gdi_engine_query(display, &eq), ENOTTY,
+	if (expect_errno(gfx_engine_query(display, &eq), ENOTTY,
 	    "display engine query") != 0)
 		return (-1);
 	(void) memset(&vmc, 0, sizeof (vmc));
-	if (expect_errno(gdi_vm_create(display, HOSTILE_VM_BYTES, &vmc),
+	if (expect_errno(gfx_vm_create(display, HOSTILE_VM_BYTES, &vmc),
 	    ENOTTY, "display vm create") != 0)
 		return (-1);
 	(void) memset(&qc, 0, sizeof (qc));
-	if (expect_errno(gdi_queue_create(display, 0, 0, 1, &qc), ENOTTY,
+	if (expect_errno(gfx_queue_create(display, 0, 0, 1, &qc), ENOTTY,
 	    "display queue create") != 0)
 		return (-1);
 	(void) memset(&js, 0, sizeof (js));
 	js.gjs_token = 1;
-	if (expect_errno(gdi_job_submit(display, &js), ENOTTY,
+	if (expect_errno(gfx_job_submit(display, &js), ENOTTY,
 	    "display job submit") != 0)
 		return (-1);
-	if (expect_errno(gdi_accel_reset(display, GDI_RESET_FLAG_NONE),
+	if (expect_errno(gfx_accel_reset(display, GDI_RESET_FLAG_NONE),
 	    ENOTTY, "display accel reset") != 0)
 		return (-1);
 	(void) memset(&dlg, 0, sizeof (dlg));
-	if (expect_errno(gdi_accel_delegation_create(display,
+	if (expect_errno(gfx_accel_delegation_create(display,
 	    GDI_DELEGATION_CAP_ALL, &dlg), ENOTTY,
 	    "display delegation create") != 0)
 		return (-1);
@@ -377,31 +377,31 @@ child_main(const char *display_path, const char *render_path,
 		goto out;
 
 	/* Base unprivileged render operations remain usable. */
-	if (expect_ok(gdi_bo_create(render, HOSTILE_BO_BYTES, NULL, 0, &bo),
+	if (expect_ok(gfx_bo_create(render, HOSTILE_BO_BYTES, NULL, 0, &bo),
 	    "unpriv BO create") != 0 ||
-	    expect_ok(gdi_vm_create(render, HOSTILE_VM_BYTES, &vmc),
+	    expect_ok(gfx_vm_create(render, HOSTILE_VM_BYTES, &vmc),
 	    "unpriv VM create") != 0)
 		goto out;
 	vm = vmc.gvc_handle;
-	if (expect_ok(gdi_vm_bind(render, vm, bo.gbc_handle, HOSTILE_VA,
+	if (expect_ok(gfx_vm_bind(render, vm, bo.gbc_handle, HOSTILE_VA,
 	    HOSTILE_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0,
 	    &map), "unpriv bind") != 0)
 		goto out;
 	js.gjs_vm_handle = vm;
 	js.gjs_bo_handle = bo.gbc_handle;
 	js.gjs_token = 1;
-	if (expect_ok(gdi_job_submit(render, &js), "unpriv job submit") != 0 ||
-	    expect_ok(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	if (expect_ok(gfx_job_submit(render, &js), "unpriv job submit") != 0 ||
+	    expect_ok(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    HOSTILE_TIMEOUT_NS), "unpriv job fence") != 0 ||
-	    expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
+	    expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
 	    "unpriv job query") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_COMPLETED)
 		goto out;
-	(void) gdi_job_destroy(render, js.gjs_job_handle);
-	(void) gdi_sync_destroy(render, js.gjs_fence_handle);
+	(void) gfx_job_destroy(render, js.gjs_job_handle);
+	(void) gfx_sync_destroy(render, js.gjs_fence_handle);
 	js.gjs_job_handle = 0;
 	js.gjs_fence_handle = 0;
-	if (expect_ok(gdi_queue_create(render, 0, 0, 1, &qc),
+	if (expect_ok(gfx_queue_create(render, 0, 0, 1, &qc),
 	    "unpriv base queue") != 0)
 		goto out;
 	queue = qc.gqc_handle;
@@ -411,45 +411,45 @@ child_main(const char *display_path, const char *render_path,
 	if (render2 < 0)
 		goto out;
 	(void) memset(&vmq, 0, sizeof (vmq));
-	if (expect_errno(gdi_vm_query(render2, vm, &vmq), EBADF,
+	if (expect_errno(gfx_vm_query(render2, vm, &vmq), EBADF,
 	    "cross-open VM query") != 0 ||
-	    expect_errno(gdi_vm_bind(render2, vm, bo.gbc_handle, HOSTILE_VA,
+	    expect_errno(gfx_vm_bind(render2, vm, bo.gbc_handle, HOSTILE_VA,
 	    HOSTILE_BO_BYTES, GDI_VM_PROT_READ, 0, &map2), EBADF,
 	    "cross-open VM bind") != 0 ||
-	    expect_errno(gdi_bo_query(render2, bo.gbc_handle, &bq), EBADF,
+	    expect_errno(gfx_bo_query(render2, bo.gbc_handle, &bq), EBADF,
 	    "cross-open BO query") != 0 ||
-	    expect_errno(gdi_queue_query(render2, queue, &qq), EBADF,
+	    expect_errno(gfx_queue_query(render2, queue, &qq), EBADF,
 	    "cross-open queue query") != 0 ||
-	    expect_errno(gdi_job_query(render2, js.gjs_job_handle, &jq),
+	    expect_errno(gfx_job_query(render2, js.gjs_job_handle, &jq),
 	    EBADF, "cross-open job query") != 0 ||
-	    expect_errno(gdi_job_cancel(render2, 0x7fffffffU), EBADF,
+	    expect_errno(gfx_job_cancel(render2, 0x7fffffffU), EBADF,
 	    "foreign job handle") != 0 ||
-	    expect_errno(gdi_vm_query(render2, HOSTILE_BAD_HANDLE, &vmq),
+	    expect_errno(gfx_vm_query(render2, HOSTILE_BAD_HANDLE, &vmq),
 	    EBADF, "foreign VM handle") != 0 ||
-	    expect_errno(gdi_bo_query(render2, HOSTILE_BAD_HANDLE, &bq),
+	    expect_errno(gfx_bo_query(render2, HOSTILE_BAD_HANDLE, &bq),
 	    EBADF, "foreign BO handle") != 0 ||
-	    expect_errno(gdi_sync_query(render2, HOSTILE_BAD_HANDLE, &sq),
+	    expect_errno(gfx_sync_query(render2, HOSTILE_BAD_HANDLE, &sq),
 	    EBADF, "foreign sync handle") != 0)
 		goto out;
 
 	/* Exported BO rights are enforced on import and handle re-export. */
-	if (expect_errno(gdi_bo_import(render,
+	if (expect_errno(gfx_bo_import(render,
 	    GDI_EXPORT_RIGHT_READ | GDI_EXPORT_RIGHT_WRITE, bo_fd, &oid,
 	    &rights, &imported_bo), EACCES, "overbroad BO import") != 0 ||
-	    expect_ok(gdi_bo_import(render, GDI_EXPORT_RIGHT_READ, bo_fd,
+	    expect_ok(gfx_bo_import(render, GDI_EXPORT_RIGHT_READ, bo_fd,
 	    &oid, &rights, &imported_bo), "restricted BO import") != 0 ||
-	    expect_errno(gdi_vm_bind(render, vm, imported_bo, HOSTILE_VA2,
+	    expect_errno(gfx_vm_bind(render, vm, imported_bo, HOSTILE_VA2,
 	    HOSTILE_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0,
 	    &map2), EACCES, "write bind of read-only BO") != 0 ||
-	    expect_ok(gdi_vm_bind(render, vm, imported_bo, HOSTILE_VA2,
+	    expect_ok(gfx_vm_bind(render, vm, imported_bo, HOSTILE_VA2,
 	    HOSTILE_BO_BYTES, GDI_VM_PROT_READ, 0, &map2),
 	    "read bind of read-only BO") != 0 ||
-	    expect_errno(gdi_bo_export(render, imported_bo,
+	    expect_errno(gfx_bo_export(render, imported_bo,
 	    GDI_EXPORT_BO_RIGHTS, &objid, &reexport_fd), EACCES,
 	    "re-export without export right") != 0 ||
-	    expect_ok(gdi_vm_unbind(render, vm, HOSTILE_VA2,
+	    expect_ok(gfx_vm_unbind(render, vm, HOSTILE_VA2,
 	    HOSTILE_BO_BYTES), "read bind unbind") != 0 ||
-	    expect_ok(gdi_bo_destroy(render, imported_bo),
+	    expect_ok(gfx_bo_destroy(render, imported_bo),
 	    "destroy imported BO") != 0)
 		goto out;
 	imported_bo = 0;
@@ -459,21 +459,21 @@ child_main(const char *display_path, const char *render_path,
 	 * re-exported without the export right and cannot be revoked by a
 	 * non-creator.  The creator revokes it after the ready handshake.
 	 */
-	if (expect_ok(gdi_accel_delegation_import(render,
+	if (expect_ok(gfx_accel_delegation_import(render,
 	    GDI_EXPORT_RIGHT_DELEGATE | GDI_EXPORT_RIGHT_IMPORT,
 	    delegation_fd, &oid, &rights, &imported_del),
 	    "delegation import") != 0 ||
-	    expect_errno(gdi_accel_delegation_revoke(render, imported_del,
+	    expect_errno(gfx_accel_delegation_revoke(render, imported_del,
 	    &dq), EACCES, "non-creator delegation revoke") != 0 ||
-	    expect_errno(gdi_accel_delegation_export(render, imported_del,
+	    expect_errno(gfx_accel_delegation_export(render, imported_del,
 	    GDI_EXPORT_DELEGATION_RIGHTS, &objid, &reexport_fd), EACCES,
 	    "delegation re-export without export right") != 0 ||
-	    expect_ok(gdi_queue_create(render, 0, 1, 2, &qc),
+	    expect_ok(gfx_queue_create(render, 0, 1, 2, &qc),
 	    "delegated high priority queue") != 0)
 		goto out;
-	(void) gdi_queue_destroy(render, qc.gqc_handle);
+	(void) gfx_queue_destroy(render, qc.gqc_handle);
 	qc.gqc_handle = 0;
-	if (expect_errno(gdi_accel_reset(render, GDI_RESET_FLAG_TEST_FAIL),
+	if (expect_errno(gfx_accel_reset(render, GDI_RESET_FLAG_TEST_FAIL),
 	    EIO, "delegated reset capability") != 0)
 		goto out;
 
@@ -483,26 +483,26 @@ child_main(const char *display_path, const char *render_path,
 	if (read(go_fd, &byte, 1) != 1)
 		goto out;
 
-	if (expect_errno(gdi_queue_create(render, 0, 1, 2, &qc), EACCES,
+	if (expect_errno(gfx_queue_create(render, 0, 1, 2, &qc), EACCES,
 	    "revoked high priority queue") != 0 ||
-	    expect_errno(gdi_accel_reset(render, GDI_RESET_FLAG_NONE),
+	    expect_errno(gfx_accel_reset(render, GDI_RESET_FLAG_NONE),
 	    EACCES, "revoked reset") != 0 ||
-	    expect_ok(gdi_accel_delegation_destroy(render, imported_del),
+	    expect_ok(gfx_accel_delegation_destroy(render, imported_del),
 	    "destroy imported delegation") != 0)
 		goto out;
 	imported_del = 0;
 	rc = EXIT_SUCCESS;
 out:
 	if (imported_del != 0 && render >= 0)
-		(void) gdi_accel_delegation_destroy(render, imported_del);
+		(void) gfx_accel_delegation_destroy(render, imported_del);
 	if (imported_bo != 0 && render >= 0)
-		(void) gdi_bo_destroy(render, imported_bo);
+		(void) gfx_bo_destroy(render, imported_bo);
 	if (queue != 0 && render >= 0)
-		(void) gdi_queue_destroy(render, queue);
+		(void) gfx_queue_destroy(render, queue);
 	if (vm != 0 && render >= 0)
-		(void) gdi_vm_destroy(render, vm);
+		(void) gfx_vm_destroy(render, vm);
 	if (bo.gbc_handle != 0 && render >= 0)
-		(void) gdi_bo_destroy(render, bo.gbc_handle);
+		(void) gfx_bo_destroy(render, bo.gbc_handle);
 	if (render2 >= 0)
 		(void) close(render2);
 	if (render >= 0)
@@ -541,15 +541,15 @@ main(int argc, char *argv[])
 	if (display < 0 || render < 0)
 		goto out;
 
-	if (expect_ok(gdi_bo_create(render, HOSTILE_BO_BYTES, NULL, 0, &bo),
+	if (expect_ok(gfx_bo_create(render, HOSTILE_BO_BYTES, NULL, 0, &bo),
 	    "parent BO create") != 0 ||
-	    expect_ok(gdi_bo_export(render, bo.gbc_handle,
+	    expect_ok(gfx_bo_export(render, bo.gbc_handle,
 	    GDI_EXPORT_RIGHT_READ | GDI_EXPORT_RIGHT_IMPORT, &oid,
 	    &bo_fd), "parent restricted BO export") != 0 ||
-	    expect_ok(gdi_accel_delegation_create(render,
+	    expect_ok(gfx_accel_delegation_create(render,
 	    GDI_DELEGATION_CAP_RESET | GDI_DELEGATION_CAP_HIGH_PRIORITY,
 	    &dlg), "parent delegation create") != 0 ||
-	    expect_ok(gdi_accel_delegation_export(render, dlg.gdlg_handle,
+	    expect_ok(gfx_accel_delegation_export(render, dlg.gdlg_handle,
 	    GDI_EXPORT_RIGHT_DELEGATE | GDI_EXPORT_RIGHT_IMPORT, &objid,
 	    &delegation_fd), "parent restricted delegation export") != 0)
 		goto out;
@@ -584,7 +584,7 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "hostile child readiness failed\n");
 		goto wait_child;
 	}
-	if (expect_ok(gdi_accel_delegation_revoke(render, dlg.gdlg_handle,
+	if (expect_ok(gfx_accel_delegation_revoke(render, dlg.gdlg_handle,
 	    &dq), "parent delegation revoke") != 0)
 		goto wait_child;
 	byte = 'G';
@@ -613,9 +613,9 @@ out:
 	if (delegation_fd >= 0)
 		(void) close(delegation_fd);
 	if (dlg.gdlg_handle != 0 && render >= 0)
-		(void) gdi_accel_delegation_destroy(render, dlg.gdlg_handle);
+		(void) gfx_accel_delegation_destroy(render, dlg.gdlg_handle);
 	if (bo.gbc_handle != 0 && render >= 0)
-		(void) gdi_bo_destroy(render, bo.gbc_handle);
+		(void) gfx_bo_destroy(render, bo.gbc_handle);
 	if (render >= 0)
 		(void) close(render);
 	if (display >= 0)

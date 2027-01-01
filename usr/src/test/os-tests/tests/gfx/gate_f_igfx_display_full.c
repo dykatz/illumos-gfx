@@ -102,7 +102,7 @@ query_fence(int fd, uint32_t fence, uint32_t expect, const char *what)
 	gdi_ioc_sync_query_t sq;
 
 	(void) memset(&sq, 0, sizeof (sq));
-	if (expect_ok(gdi_sync_query(fd, fence, &sq), what) != 0)
+	if (expect_ok(gfx_sync_query(fd, fence, &sq), what) != 0)
 		return (-1);
 	if (sq.gsq_status != expect) {
 		(void) fprintf(stderr, "%s: status %u expected %u\n", what,
@@ -143,7 +143,7 @@ main(int argc, char *argv[])
 		    strerror(errno));
 		goto out;
 	}
-	if (expect_ok(gdi_display_topology(d, &topo),
+	if (expect_ok(gfx_display_topology(d, &topo),
 	    "igfx topology v2") != 0)
 		goto out;
 	if (topo.gdt_connector_count == 0 ||
@@ -172,7 +172,7 @@ main(int argc, char *argv[])
 		if (cd->gdcd_status == GDI_DISPLAY_CONNECTOR_CONNECTED &&
 		    cd->gdcd_type == GDI_DISPLAY_CONNECTOR_HDMI) {
 			(void) memset(&modes, 0, sizeof (modes));
-			if (expect_ok(gdi_display_modes(d, i,
+			if (expect_ok(gfx_display_modes(d, i,
 			    &modes), "igfx modes") != 0 ||
 			    modes.gdm_count == 0) {
 				(void) fprintf(stderr,
@@ -191,9 +191,9 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "no connected HDMI connector\n");
 		goto out;
 	}
-	if (expect_ok(gdi_display_owner_acquire(d,
+	if (expect_ok(gfx_display_owner_acquire(d,
 	    GDI_DISPLAY_OWNER_FLAG_NONE, &owner), "igfx owner") != 0 ||
-	    expect_ok(gdi_bo_create(d, IGFX_FULL_BO_BYTES, "",
+	    expect_ok(gfx_bo_create(d, IGFX_FULL_BO_BYTES, "",
 	    GDI_EXPORT_BO_RIGHTS, &bo), "igfx BO") != 0)
 		goto out;
 
@@ -201,14 +201,14 @@ main(int argc, char *argv[])
 	set_primary(&c, connector, selected.gdmd_id, bo.gbc_handle,
 	    &selected);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_ok(gdi_display_commit(d, &c),
+	if (expect_ok(gfx_display_commit(d, &c),
 	    "igfx v2 validate") != 0)
 		goto out;
 	init_commit(&c);
 	set_primary(&c, connector, selected.gdmd_id + 1000, bo.gbc_handle,
 	    &selected);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit(d, &c), ENOSPC,
+	if (expect_errno(gfx_display_commit(d, &c), ENOSPC,
 	    "igfx v2 invalid mode") != 0)
 		goto out;
 	init_commit(&c);
@@ -216,7 +216,7 @@ main(int argc, char *argv[])
 	    &selected);
 	c.gdc_planes[0].gdps_format = GDI_FORMAT_XRGB16161616;
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit(d, &c), ENOTSUP,
+	if (expect_errno(gfx_display_commit(d, &c), ENOTSUP,
 	    "igfx v2 unsupported format") != 0)
 		goto out;
 	init_commit(&c);
@@ -224,29 +224,29 @@ main(int argc, char *argv[])
 	    &selected);
 	c.gdc_planes[0].gdps_width = selected.gdmd_width - 1;
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit(d, &c), ENOSPC,
+	if (expect_errno(gfx_display_commit(d, &c), ENOSPC,
 	    "igfx v2 scaling/mode mismatch") != 0)
 		goto out;
 
 	init_commit(&c);
 	set_primary(&c, connector, selected.gdmd_id, bo.gbc_handle,
 	    &selected);
-	if (expect_ok(gdi_display_commit(d, &c), "igfx v2 commit") != 0)
+	if (expect_ok(gfx_display_commit(d, &c), "igfx v2 commit") != 0)
 		goto out;
 	commit = c.gdc_handle;
 	cfence = c.gdc_completion_fence_handle;
 	rfence = c.gdc_release_fence_handle;
-	if (expect_ok(gdi_sync_wait_one(d, cfence, 0, IGFX_FULL_TIMEOUT_NS),
+	if (expect_ok(gfx_sync_wait_one(d, cfence, 0, IGFX_FULL_TIMEOUT_NS),
 	    "igfx v2 completion") != 0 ||
-	    expect_ok(gdi_display_commit_query(d, commit, &q),
+	    expect_ok(gfx_display_commit_query(d, commit, &q),
 	    "igfx v2 query") != 0 ||
 	    q.gdcq_state != GDI_DISPLAY_STATE_COMPLETED ||
 	    q.gdcq_plane_count != 1 || q.gdcq_head_count != 1 ||
-	    expect_ok(gdi_display_owner_query(d, &owner),
+	    expect_ok(gfx_display_owner_query(d, &owner),
 	    "igfx v2 owner") != 0 || owner.gdo_active_scanouts != 1 ||
 	    query_fence(d, rfence, GDI_SYNC_STATUS_UNSIGNALED,
 	    "igfx v2 release") != 0 ||
-	    expect_ok(gdi_display_disable(d), "igfx v2 disable") != 0 ||
+	    expect_ok(gfx_display_disable(d), "igfx v2 disable") != 0 ||
 	    query_fence(d, rfence, GDI_SYNC_STATUS_SIGNALED,
 	    "igfx v2 disabled release") != 0)
 		goto out;
@@ -259,18 +259,18 @@ main(int argc, char *argv[])
 
 out:
 	if (d >= 0) {
-		(void) gdi_display_disable(d);
+		(void) gfx_display_disable(d);
 		if (owner.gdo_caller_owner)
-			(void) gdi_display_owner_release(d, &owner);
+			(void) gfx_display_owner_release(d, &owner);
 	}
 	if (commit != 0)
-		(void) gdi_display_commit_destroy(d, commit);
+		(void) gfx_display_commit_destroy(d, commit);
 	if (cfence != 0)
-		(void) gdi_sync_destroy(d, cfence);
+		(void) gfx_sync_destroy(d, cfence);
 	if (rfence != 0)
-		(void) gdi_sync_destroy(d, rfence);
+		(void) gfx_sync_destroy(d, rfence);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(d, bo.gbc_handle);
+		(void) gfx_bo_destroy(d, bo.gbc_handle);
 	if (d >= 0)
 		(void) close(d);
 	return (rc);

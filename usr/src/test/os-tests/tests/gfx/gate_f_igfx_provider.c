@@ -55,7 +55,7 @@ int
 main(int argc, char *argv[])
 {
 	const char *render_path = argc > 1 ? argv[1] : "/dev/gfx/render0";
-	gdi_device_info_t info;
+	gfx_device_info_t info;
 	gdi_ioc_engine_query_t eq;
 	gdi_ioc_bo_create_t bo;
 	gdi_ioc_bo_query_t bq;
@@ -78,7 +78,7 @@ main(int argc, char *argv[])
 	if (render < 0)
 		goto out;
 
-	if (gdi_accel_query(render, &info) != 0) {
+	if (gfx_accel_query(render, &info) != 0) {
 		(void) fprintf(stderr, "accel query: %s\n", strerror(errno));
 		goto out;
 	}
@@ -92,7 +92,7 @@ main(int argc, char *argv[])
 		goto out;
 	}
 
-	if (gdi_engine_query(render, &eq) != 0) {
+	if (gfx_engine_query(render, &eq) != 0) {
 		(void) fprintf(stderr, "engine query: %s\n", strerror(errno));
 		goto out;
 	}
@@ -109,10 +109,10 @@ main(int argc, char *argv[])
 		goto out;
 	}
 
-	if (expect_ok(gdi_bo_create(render, 4096, NULL, 0, &bo),
+	if (expect_ok(gfx_bo_create(render, 4096, NULL, 0, &bo),
 	    "bo create") != 0)
 		goto out;
-	if (expect_ok(gdi_bo_query(render, bo.gbc_handle, &bq),
+	if (expect_ok(gfx_bo_query(render, bo.gbc_handle, &bq),
 	    "bo query") != 0)
 		goto out;
 	if (bq.gbq_bytes != 4096) {
@@ -124,18 +124,18 @@ main(int argc, char *argv[])
 		    bq.gbq_domain);
 		goto out;
 	}
-	if (expect_ok(gdi_bo_accounting(render, bq.gbq_domain, &acct),
+	if (expect_ok(gfx_bo_accounting(render, bq.gbq_domain, &acct),
 	    "bo accounting") != 0)
 		goto out;
 	if (acct.gbz_client_bytes < 4096) {
 		(void) fprintf(stderr, "bo bytes not accounted\n");
 		goto out;
 	}
-	if (expect_ok(gdi_bo_destroy(render, bo.gbc_handle),
+	if (expect_ok(gfx_bo_destroy(render, bo.gbc_handle),
 	    "bo destroy") != 0)
 		goto out;
 	bo.gbc_handle = 0;
-	if (expect_ok(gdi_bo_accounting(render, bq.gbq_domain, &acct),
+	if (expect_ok(gfx_bo_accounting(render, bq.gbq_domain, &acct),
 	    "bo accounting") != 0)
 		goto out;
 	if (acct.gbz_client_bytes != 0) {
@@ -144,25 +144,25 @@ main(int argc, char *argv[])
 	}
 
 	/* Queue lifecycle works, but core job execution must fail closed. */
-	if (expect_ok(gdi_queue_create(render, 0, 0, 2, &qc),
+	if (expect_ok(gfx_queue_create(render, 0, 0, 2, &qc),
 	    "queue create") != 0)
 		goto out;
-	if (expect_ok(gdi_queue_query(render, qc.gqc_handle, &qq),
+	if (expect_ok(gfx_queue_query(render, qc.gqc_handle, &qq),
 	    "queue query") != 0)
 		goto out;
 	if (qq.gqq_engine != 0 || qq.gqq_depth != 2) {
 		(void) fprintf(stderr, "unexpected queue descriptor\n");
 		goto out;
 	}
-	if (expect_ok(gdi_queue_destroy(render, qc.gqc_handle),
+	if (expect_ok(gfx_queue_destroy(render, qc.gqc_handle),
 	    "queue destroy") != 0)
 		goto out;
 	qc.gqc_handle = 0;
 
 	js.gjs_token = 1;
-	if (expect_ok(gdi_job_submit(render, &js), "job submit") != 0)
+	if (expect_ok(gfx_job_submit(render, &js), "job submit") != 0)
 		goto out;
-	if (expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
+	if (expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
 	    "job query") != 0)
 		goto out;
 	if (jq.gjq_state != GDI_JOB_STATE_ERROR) {
@@ -171,14 +171,14 @@ main(int argc, char *argv[])
 		    jq.gjq_state);
 		goto out;
 	}
-	if (expect_ok(gdi_job_destroy(render, js.gjs_job_handle),
+	if (expect_ok(gfx_job_destroy(render, js.gjs_job_handle),
 	    "job destroy") != 0)
 		goto out;
-	if (expect_ok(gdi_sync_destroy(render, js.gjs_fence_handle),
+	if (expect_ok(gfx_sync_destroy(render, js.gjs_fence_handle),
 	    "fence destroy") != 0)
 		goto out;
 
-	(void) gdi_bo_destroy(render, bo.gbc_handle);
+	(void) gfx_bo_destroy(render, bo.gbc_handle);
 	rc = EXIT_SUCCESS;
 out:
 	if (render >= 0)

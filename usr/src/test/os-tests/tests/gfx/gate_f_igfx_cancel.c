@@ -79,7 +79,7 @@ submit_job(int fd, uint32_t vm, uint32_t bo, uint32_t flags, uint64_t token,
 	js->gjs_flags = flags;
 	js->gjs_token = token;
 	js->gjs_timeout_ns = timeout_ns;
-	if (gdi_job_submit(fd, js) != 0) {
+	if (gfx_job_submit(fd, js) != 0) {
 		(void) fprintf(stderr, "job submit token %llu: %s\n",
 		    (unsigned long long)token, strerror(errno));
 		return (-1);
@@ -92,7 +92,7 @@ job_state(int fd, uint32_t handle, uint32_t *state)
 {
 	gdi_ioc_job_query_t jq;
 
-	if (gdi_job_query(fd, handle, &jq) != 0) {
+	if (gfx_job_query(fd, handle, &jq) != 0) {
 		(void) fprintf(stderr, "job query: %s\n", strerror(errno));
 		return (-1);
 	}
@@ -104,9 +104,9 @@ static void
 finish_job(int fd, gdi_ioc_job_submit_t *js)
 {
 	if (js->gjs_job_handle != 0)
-		(void) gdi_job_destroy(fd, js->gjs_job_handle);
+		(void) gfx_job_destroy(fd, js->gjs_job_handle);
 	if (js->gjs_fence_handle != 0)
-		(void) gdi_sync_destroy(fd, js->gjs_fence_handle);
+		(void) gfx_sync_destroy(fd, js->gjs_fence_handle);
 	(void) memset(js, 0, sizeof (*js));
 }
 
@@ -122,7 +122,7 @@ run_normal_job(int fd, uint32_t vm, uint32_t bo, uint64_t token,
 	__sync_synchronize();
 	if (submit_job(fd, vm, bo, GDI_JOB_FLAG_NONE, token, 0, &js) != 0)
 		return (-1);
-	if (expect_ok(gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	if (expect_ok(gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
 	    IGFX_CANCEL_TIMEOUT_NS), "normal job fence") != 0 ||
 	    words[1] != pattern) {
 		(void) fprintf(stderr,
@@ -148,17 +148,17 @@ test_cancel_active(int fd, uint32_t vm, uint32_t bo)
 		(void) fprintf(stderr, "stuck job setup failed\n");
 		goto out;
 	}
-	if (expect_ok(gdi_job_cancel(fd, js.gjs_job_handle),
+	if (expect_ok(gfx_job_cancel(fd, js.gjs_job_handle),
 	    "cancel stuck job") != 0 ||
 	    expect_ok(job_state(fd, js.gjs_job_handle, &state),
 	    "query canceled job") != 0 ||
 	    state != GDI_JOB_STATE_CANCELED ||
-	    expect_errno(gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	    expect_errno(gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
 	    ms(100)), EIO, "canceled fence") != 0) {
 		(void) fprintf(stderr, "cancel state=%u\n", state);
 		goto out;
 	}
-	if (expect_ok(gdi_job_cancel(fd, js.gjs_job_handle),
+	if (expect_ok(gfx_job_cancel(fd, js.gjs_job_handle),
 	    "double cancel") != 0)
 		goto out;
 	rc = 0;
@@ -179,7 +179,7 @@ test_timeout_active(int fd, uint32_t vm, uint32_t bo)
 		(void) fprintf(stderr, "timeout job setup failed\n");
 		goto out;
 	}
-	if (expect_errno(gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	if (expect_errno(gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
 	    IGFX_CANCEL_TIMEOUT_NS), EIO, "timeout fence") != 0 ||
 	    expect_ok(job_state(fd, js.gjs_job_handle, &state),
 	    "query timed out job") != 0 ||
@@ -205,7 +205,7 @@ test_wedged_reset(int fd, uint32_t vm, uint32_t bo, volatile uint32_t *words)
 	(void) memset(&dlg, 0, sizeof (dlg));
 	(void) memset(&stuck, 0, sizeof (stuck));
 	(void) memset(&rejected, 0, sizeof (rejected));
-	if (expect_ok(gdi_accel_delegation_create(fd,
+	if (expect_ok(gfx_accel_delegation_create(fd,
 	    GDI_DELEGATION_CAP_RESET, &dlg), "reset delegation") != 0)
 		return (-1);
 	if (submit_job(fd, vm, bo, GDI_JOB_FLAG_TEST_STUCK, 0x203, 0,
@@ -213,7 +213,7 @@ test_wedged_reset(int fd, uint32_t vm, uint32_t bo, volatile uint32_t *words)
 		(void) fprintf(stderr, "wedged test stuck setup failed\n");
 		goto out;
 	}
-	if (expect_errno(gdi_accel_reset(fd, GDI_RESET_FLAG_TEST_FAIL), EIO,
+	if (expect_errno(gfx_accel_reset(fd, GDI_RESET_FLAG_TEST_FAIL), EIO,
 	    "failed reset") != 0 ||
 	    expect_ok(job_state(fd, stuck.gjs_job_handle, &state),
 	    "query after failed reset") != 0 ||
@@ -223,19 +223,19 @@ test_wedged_reset(int fd, uint32_t vm, uint32_t bo, volatile uint32_t *words)
 	}
 	if (submit_job(fd, vm, bo, GDI_JOB_FLAG_NONE, 0x204, 0,
 	    &rejected) != 0 || rejected.gjs_state != GDI_JOB_STATE_ERROR ||
-	    expect_errno(gdi_sync_wait_one(fd, rejected.gjs_fence_handle, 0,
+	    expect_errno(gfx_sync_wait_one(fd, rejected.gjs_fence_handle, 0,
 	    ms(100)), EIO, "wedged rejected fence") != 0) {
 		(void) fprintf(stderr, "wedged rejection state=%u\n",
 		    rejected.gjs_state);
 		goto out_rejected;
 	}
 	finish_job(fd, &rejected);
-	if (expect_ok(gdi_accel_reset(fd, GDI_RESET_FLAG_NONE),
+	if (expect_ok(gfx_accel_reset(fd, GDI_RESET_FLAG_NONE),
 	    "reset recovery") != 0 ||
 	    expect_ok(job_state(fd, stuck.gjs_job_handle, &state),
 	    "query after reset") != 0 ||
 	    state != GDI_JOB_STATE_ERROR ||
-	    expect_errno(gdi_sync_wait_one(fd, stuck.gjs_fence_handle, 0,
+	    expect_errno(gfx_sync_wait_one(fd, stuck.gjs_fence_handle, 0,
 	    ms(100)), EIO, "reset terminalized fence") != 0) {
 		(void) fprintf(stderr, "reset recovery state=%u\n", state);
 		goto out_stuck;
@@ -251,7 +251,7 @@ out_stuck:
 	finish_job(fd, &stuck);
 out:
 	if (dlg.gdlg_handle != 0)
-		(void) gdi_accel_delegation_destroy(fd, dlg.gdlg_handle);
+		(void) gfx_accel_delegation_destroy(fd, dlg.gdlg_handle);
 	return (rc);
 }
 
@@ -272,7 +272,7 @@ main(int argc, char *argv[])
 	render = open_node(render_path);
 	if (render < 0)
 		goto out;
-	if (expect_ok(gdi_bo_create(render, IGFX_CANCEL_BO_BYTES, NULL, 0,
+	if (expect_ok(gfx_bo_create(render, IGFX_CANCEL_BO_BYTES, NULL, 0,
 	    &bo), "bo create") != 0)
 		goto out;
 	words = mmap(NULL, (size_t)bo.gbc_alloc_size,
@@ -283,11 +283,11 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "mmap: %s\n", strerror(errno));
 		goto out;
 	}
-	if (expect_ok(gdi_vm_create(render, IGFX_CANCEL_VM_BYTES, &vmc),
+	if (expect_ok(gfx_vm_create(render, IGFX_CANCEL_VM_BYTES, &vmc),
 	    "vm create") != 0)
 		goto out;
 	vm = vmc.gvc_handle;
-	if (expect_ok(gdi_vm_bind(render, vm, bo.gbc_handle, 0,
+	if (expect_ok(gfx_vm_bind(render, vm, bo.gbc_handle, 0,
 	    IGFX_CANCEL_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0,
 	    &map), "vm bind") != 0)
 		goto out;
@@ -309,9 +309,9 @@ out:
 	if (words != NULL)
 		(void) munmap((void *)words, (size_t)bo.gbc_alloc_size);
 	if (vm != 0)
-		(void) gdi_vm_destroy(render, vm);
+		(void) gfx_vm_destroy(render, vm);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(render, bo.gbc_handle);
+		(void) gfx_bo_destroy(render, bo.gbc_handle);
 	if (render >= 0)
 		(void) close(render);
 	return (rc);

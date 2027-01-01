@@ -74,7 +74,7 @@ submit_q(int fd, uint32_t flags, uint32_t queue, uint64_t token,
 	js.gjs_queue_handle = queue;
 	js.gjs_token = token;
 	js.gjs_signal_delay_ns = delay_ns;
-	if (gdi_job_submit(fd, &js) != 0)
+	if (gfx_job_submit(fd, &js) != 0)
 		return (-1);
 	*out = js;
 	return (0);
@@ -83,8 +83,8 @@ submit_q(int fd, uint32_t flags, uint32_t queue, uint64_t token,
 static void
 drop_job(int fd, const gdi_ioc_job_submit_t *js)
 {
-	(void) gdi_job_destroy(fd, js->gjs_job_handle);
-	(void) gdi_sync_destroy(fd, js->gjs_fence_handle);
+	(void) gfx_job_destroy(fd, js->gjs_job_handle);
+	(void) gfx_sync_destroy(fd, js->gjs_fence_handle);
 }
 
 int
@@ -138,12 +138,12 @@ main(int argc, char *argv[])
 	render = open_node(render_path);
 	if (display < 0 || render < 0)
 		goto out;
-	if (expect_ok(gdi_accel_delegation_create(render,
+	if (expect_ok(gfx_accel_delegation_create(render,
 	    GDI_DELEGATION_CAP_ALL, &del), "delegation") != 0)
 		goto out;
 
 	/* 1. Engine capability discovery and role gating. */
-	if (expect_ok(gdi_engine_query(render, &eq), "engine query") != 0)
+	if (expect_ok(gfx_engine_query(render, &eq), "engine query") != 0)
 		goto out;
 	if (eq.geq_count == 0 || eq.geq_count > GDI_ACCEL_MAX_ENGINES ||
 	    (eq.geq_engines[0].gei_capabilities &
@@ -155,9 +155,9 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "engine capability mismatch\n");
 		goto out;
 	}
-	if (expect_errno(gdi_engine_query(display, &eq), ENOTTY,
+	if (expect_errno(gfx_engine_query(display, &eq), ENOTTY,
 	    "display engine query") != 0 ||
-	    expect_errno(gdi_queue_create(display, 0, 0, 2, &qc), ENOTTY,
+	    expect_errno(gfx_queue_create(display, 0, 0, 2, &qc), ENOTTY,
 	    "display queue create") != 0)
 		goto out;
 	{
@@ -178,35 +178,35 @@ main(int argc, char *argv[])
 	}
 
 	/* 2. Queue create validation and lifecycle. */
-	if (expect_errno(gdi_queue_create(render, 99, 0, 2, &qc), ENOENT,
+	if (expect_errno(gfx_queue_create(render, 99, 0, 2, &qc), ENOENT,
 	    "unknown engine") != 0 ||
-	    expect_errno(gdi_queue_create(render, 0,
+	    expect_errno(gfx_queue_create(render, 0,
 	    eq.geq_engines[0].gei_priorities, 2, &qc), EINVAL,
 	    "priority out of range") != 0 ||
-	    expect_errno(gdi_queue_create(render, 0, 0,
+	    expect_errno(gfx_queue_create(render, 0, 0,
 	    eq.geq_engines[0].gei_max_queue_depth + 1, &qc), EINVAL,
 	    "depth out of range") != 0 ||
-	    expect_ok(gdi_queue_create(render, 0, 0, 4, &qc),
+	    expect_ok(gfx_queue_create(render, 0, 0, 4, &qc),
 	    "create queue") != 0)
 		goto out;
 	if (qc.gqc_handle == 0 || qc.gqc_object_id == 0 ||
-	    expect_ok(gdi_queue_query(render, qc.gqc_handle, &qq),
+	    expect_ok(gfx_queue_query(render, qc.gqc_handle, &qq),
 	    "query queue") != 0 ||
 	    qq.gqq_engine != 0 || qq.gqq_priority != 0 ||
 	    qq.gqq_depth != 4 || qq.gqq_pending != 0) {
 		(void) fprintf(stderr, "queue query mismatch\n");
 		goto out;
 	}
-	if (expect_ok(gdi_queue_destroy(render, qc.gqc_handle),
+	if (expect_ok(gfx_queue_destroy(render, qc.gqc_handle),
 	    "destroy queue") != 0 ||
-	    expect_errno(gdi_queue_query(render, qc.gqc_handle, &qq),
+	    expect_errno(gfx_queue_query(render, qc.gqc_handle, &qq),
 	    EBADF, "query destroyed queue") != 0 ||
-	    expect_errno(gdi_queue_destroy(render, qc.gqc_handle), EBADF,
+	    expect_errno(gfx_queue_destroy(render, qc.gqc_handle), EBADF,
 	    "destroy destroyed queue") != 0)
 		goto out;
 
 	/* 3. In-order queue dispatch. */
-	if (expect_ok(gdi_queue_create(render, 0, 0, 4, &qc),
+	if (expect_ok(gfx_queue_create(render, 0, 0, 4, &qc),
 	    "create queue") != 0)
 		goto out;
 	qd = qc.gqc_handle;
@@ -217,7 +217,7 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "in-order queue setup failed\n");
 		goto out;
 	}
-	if (expect_ok(gdi_job_query(render, j2.gjs_job_handle, &jq),
+	if (expect_ok(gfx_job_query(render, j2.gjs_job_handle, &jq),
 	    "query queued job") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_PENDING) {
 		(void) fprintf(stderr, "second queue job not pending\n");
@@ -226,30 +226,30 @@ main(int argc, char *argv[])
 	(void) memset(ents, 0, sizeof (ents));
 	ents[0].gswe_handle = j2.gjs_fence_handle;
 	ents[1].gswe_handle = j1.gjs_fence_handle;
-	if (expect_ok(gdi_sync_wait(render, GDI_SYNC_WAIT_ANY, ents, 2,
+	if (expect_ok(gfx_sync_wait(render, GDI_SYNC_WAIT_ANY, ents, 2,
 	    ms(3000), &index), "wait in-order queue") != 0 || index != 1) {
 		(void) fprintf(stderr, "queue executed out of order\n");
 		goto out;
 	}
-	if (expect_ok(gdi_sync_wait_one(render, j2.gjs_fence_handle, 0,
+	if (expect_ok(gfx_sync_wait_one(render, j2.gjs_fence_handle, 0,
 	    ms(3000)), "wait second queue job") != 0)
 		goto out;
 	drop_job(render, &j1);
 	drop_job(render, &j2);
-	if (expect_ok(gdi_queue_destroy(render, qd), "destroy queue") != 0)
+	if (expect_ok(gfx_queue_destroy(render, qd), "destroy queue") != 0)
 		goto out;
 	qd = 0;
 
 	/* 4. Priority selection among runnable queues. */
-	if (expect_ok(gdi_queue_create(render, 0, 0, 2, &qc),
+	if (expect_ok(gfx_queue_create(render, 0, 0, 2, &qc),
 	    "create long queue") != 0)
 		goto out;
 	qlong = qc.gqc_handle;
-	if (expect_ok(gdi_queue_create(render, 0, 0, 2, &qc),
+	if (expect_ok(gfx_queue_create(render, 0, 0, 2, &qc),
 	    "create low queue") != 0)
 		goto out;
 	qlow = qc.gqc_handle;
-	if (expect_ok(gdi_queue_create(render, 0,
+	if (expect_ok(gfx_queue_create(render, 0,
 	    eq.geq_engines[0].gei_priorities - 1, 2, &qc),
 	    "create high queue") != 0)
 		goto out;
@@ -266,33 +266,33 @@ main(int argc, char *argv[])
 	(void) memset(ents, 0, sizeof (ents));
 	ents[0].gswe_handle = low.gjs_fence_handle;
 	ents[1].gswe_handle = high.gjs_fence_handle;
-	if (expect_ok(gdi_sync_wait(render, GDI_SYNC_WAIT_ANY, ents, 2,
+	if (expect_ok(gfx_sync_wait(render, GDI_SYNC_WAIT_ANY, ents, 2,
 	    ms(3000), &index), "wait priority jobs") != 0 || index != 1) {
 		(void) fprintf(stderr,
 		    "high priority queue did not run first\n");
 		goto out;
 	}
-	if (expect_ok(gdi_sync_wait_one(render, low.gjs_fence_handle, 0,
+	if (expect_ok(gfx_sync_wait_one(render, low.gjs_fence_handle, 0,
 	    ms(3000)), "wait low priority job") != 0)
 		goto out;
 	drop_job(render, &slow);
 	drop_job(render, &low);
 	drop_job(render, &high);
-	if (expect_ok(gdi_queue_destroy(render, qlong), "destroy") != 0 ||
-	    expect_ok(gdi_queue_destroy(render, qlow), "destroy") != 0 ||
-	    expect_ok(gdi_queue_destroy(render, qhigh), "destroy") != 0)
+	if (expect_ok(gfx_queue_destroy(render, qlong), "destroy") != 0 ||
+	    expect_ok(gfx_queue_destroy(render, qlow), "destroy") != 0 ||
+	    expect_ok(gfx_queue_destroy(render, qhigh), "destroy") != 0)
 		goto out;
 	qlong = 0;
 	qlow = 0;
 	qhigh = 0;
 
 	/* 5. Bounded starvation: aging lets a low-priority queue run. */
-	if (expect_ok(gdi_queue_create(render, 0,
+	if (expect_ok(gfx_queue_create(render, 0,
 	    eq.geq_engines[0].gei_priorities - 1, 16, &qc),
 	    "create H queue") != 0)
 		goto out;
 	qh = qc.gqc_handle;
-	if (expect_ok(gdi_queue_create(render, 0, 0, 4, &qc),
+	if (expect_ok(gfx_queue_create(render, 0, 0, 4, &qc),
 	    "create L queue") != 0)
 		goto out;
 	ql = qc.gqc_handle;
@@ -307,12 +307,12 @@ main(int argc, char *argv[])
 	if (submit_q(render, GDI_JOB_FLAG_TEST_DELAYED, ql, 19, ms(40),
 	    &lj) != 0)
 		goto out;
-	if (expect_ok(gdi_sync_wait_one(render, lj.gjs_fence_handle, 0,
+	if (expect_ok(gfx_sync_wait_one(render, lj.gjs_fence_handle, 0,
 	    ms(5000)), "wait starved job") != 0)
 		goto out;
 	completed = 0;
 	for (i = 0; i < 8; i++) {
-		if (expect_ok(gdi_job_query(render, hj[i].gjs_job_handle, &jq),
+		if (expect_ok(gfx_job_query(render, hj[i].gjs_job_handle, &jq),
 		    "query H job") != 0)
 			goto out;
 		if (jq.gjq_state == GDI_JOB_STATE_COMPLETED)
@@ -325,21 +325,21 @@ main(int argc, char *argv[])
 		goto out;
 	}
 	for (i = 0; i < 8; i++) {
-		if (expect_ok(gdi_sync_wait_one(render, hj[i].gjs_fence_handle,
+		if (expect_ok(gfx_sync_wait_one(render, hj[i].gjs_fence_handle,
 		    0, ms(5000)), "wait H job") != 0)
 			goto out;
 		drop_job(render, &hj[i]);
 	}
 	drop_job(render, &blocker);
 	drop_job(render, &lj);
-	if (expect_ok(gdi_queue_destroy(render, qh), "destroy") != 0 ||
-	    expect_ok(gdi_queue_destroy(render, ql), "destroy") != 0)
+	if (expect_ok(gfx_queue_destroy(render, qh), "destroy") != 0 ||
+	    expect_ok(gfx_queue_destroy(render, ql), "destroy") != 0)
 		goto out;
 	qh = 0;
 	ql = 0;
 
 	/* 6. Queue depth admission limit. */
-	if (expect_ok(gdi_queue_create(render, 0, 0, 2, &qc),
+	if (expect_ok(gfx_queue_create(render, 0, 0, 2, &qc),
 	    "create depth queue") != 0)
 		goto out;
 	qd = qc.gqc_handle;
@@ -352,24 +352,24 @@ main(int argc, char *argv[])
 	s3.gjs_flags = GDI_JOB_FLAG_TEST_STUCK;
 	s3.gjs_queue_handle = qd;
 	s3.gjs_token = 22;
-	if (expect_errno(gdi_job_submit(render, &s3), ENOSPC,
+	if (expect_errno(gfx_job_submit(render, &s3), ENOSPC,
 	    "queue depth limit") != 0 ||
-	    expect_ok(gdi_queue_query(render, qd, &qq), "query queue") != 0 ||
+	    expect_ok(gfx_queue_query(render, qd, &qq), "query queue") != 0 ||
 	    qq.gqq_pending != 2) {
 		(void) fprintf(stderr, "queue depth accounting mismatch\n");
 		goto out;
 	}
-	if (expect_ok(gdi_accel_reset(render, GDI_RESET_FLAG_NONE),
+	if (expect_ok(gfx_accel_reset(render, GDI_RESET_FLAG_NONE),
 	    "reset depth jobs") != 0)
 		goto out;
 	drop_job(render, &s1);
 	drop_job(render, &s2);
-	if (expect_ok(gdi_queue_destroy(render, qd), "destroy queue") != 0)
+	if (expect_ok(gfx_queue_destroy(render, qd), "destroy queue") != 0)
 		goto out;
 	qd = 0;
 
 	/* 7. Queue destroy with live jobs and cross-open ownership. */
-	if (expect_ok(gdi_queue_create(render, 0, 0, 2, &qc),
+	if (expect_ok(gfx_queue_create(render, 0, 0, 2, &qc),
 	    "create destroy queue") != 0)
 		goto out;
 	qx = qc.gqc_handle;
@@ -387,17 +387,17 @@ main(int argc, char *argv[])
 		cross.gjs_signal_delay_ns = ms(10);
 		cross.gjs_queue_handle = qx;
 		cross.gjs_token = 24;
-		if (expect_errno(gdi_job_submit(render2, &cross), EBADF,
+		if (expect_errno(gfx_job_submit(render2, &cross), EBADF,
 		    "cross-open queue handle") != 0)
 			goto out;
 	}
 	(void) close(render2);
 	render2 = -1;
-	if (expect_ok(gdi_queue_destroy(render, qx), "destroy live queue") !=
+	if (expect_ok(gfx_queue_destroy(render, qx), "destroy live queue") !=
 	    0)
 		goto out;
 	qx = 0;
-	if (expect_ok(gdi_job_query(render, stuck.gjs_job_handle, &jq),
+	if (expect_ok(gfx_job_query(render, stuck.gjs_job_handle, &jq),
 	    "query job after queue destroy") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_ACTIVE) {
 		(void) fprintf(stderr, "live job lost after queue destroy\n");
@@ -411,27 +411,27 @@ main(int argc, char *argv[])
 		gone.gjs_signal_delay_ns = ms(10);
 		gone.gjs_queue_handle = qc.gqc_handle;
 		gone.gjs_token = 25;
-		if (expect_errno(gdi_job_submit(render, &gone), EBADF,
+		if (expect_errno(gfx_job_submit(render, &gone), EBADF,
 		    "submit to destroyed queue") != 0)
 			goto out;
 	}
-	if (expect_ok(gdi_accel_reset(render, GDI_RESET_FLAG_NONE),
+	if (expect_ok(gfx_accel_reset(render, GDI_RESET_FLAG_NONE),
 	    "reset live queue job") != 0)
 		goto out;
 	drop_job(render, &stuck);
 
 	/* 8. Per-client queue limit. */
 	for (i = 0; i < GDI_QUEUE_MAX_PER_CLIENT; i++) {
-		if (expect_ok(gdi_queue_create(render, 0, 0, 1, &qc),
+		if (expect_ok(gfx_queue_create(render, 0, 0, 1, &qc),
 		    "create limit queue") != 0)
 			goto out;
 		qlist[i] = qc.gqc_handle;
 	}
-	if (expect_errno(gdi_queue_create(render, 0, 0, 1, &qc), ENOSPC,
+	if (expect_errno(gfx_queue_create(render, 0, 0, 1, &qc), ENOSPC,
 	    "queue limit") != 0)
 		goto out;
 	for (i = 0; i < GDI_QUEUE_MAX_PER_CLIENT; i++) {
-		if (expect_ok(gdi_queue_destroy(render, qlist[i]),
+		if (expect_ok(gfx_queue_destroy(render, qlist[i]),
 		    "destroy limit queue") != 0)
 			goto out;
 	}
@@ -443,21 +443,21 @@ out:
 	if (render2 >= 0)
 		(void) close(render2);
 	if (qlong != 0)
-		(void) gdi_queue_destroy(render, qlong);
+		(void) gfx_queue_destroy(render, qlong);
 	if (qlow != 0)
-		(void) gdi_queue_destroy(render, qlow);
+		(void) gfx_queue_destroy(render, qlow);
 	if (qhigh != 0)
-		(void) gdi_queue_destroy(render, qhigh);
+		(void) gfx_queue_destroy(render, qhigh);
 	if (qh != 0)
-		(void) gdi_queue_destroy(render, qh);
+		(void) gfx_queue_destroy(render, qh);
 	if (ql != 0)
-		(void) gdi_queue_destroy(render, ql);
+		(void) gfx_queue_destroy(render, ql);
 	if (qd != 0)
-		(void) gdi_queue_destroy(render, qd);
+		(void) gfx_queue_destroy(render, qd);
 	if (qx != 0)
-		(void) gdi_queue_destroy(render, qx);
+		(void) gfx_queue_destroy(render, qx);
 	if (qy != 0)
-		(void) gdi_queue_destroy(render, qy);
+		(void) gfx_queue_destroy(render, qy);
 	if (render >= 0)
 		(void) close(render);
 	if (display >= 0)

@@ -86,7 +86,7 @@ find_selected(int fd, gdi_ioc_display_topology_t *topo,
 {
 	uint32_t i;
 
-	if (expect_ok(gdi_display_topology(fd, topo),
+	if (expect_ok(gfx_display_topology(fd, topo),
 	    "display topology") != 0)
 		return (-1);
 	for (i = 0; i < topo->gdt_connector_count; i++) {
@@ -139,7 +139,7 @@ commit_start(int fd, uint32_t selected, uint32_t bo,
 	c.gdc_heads[0].gdhs_bpc = 8;
 	c.gdc_heads[0].gdhs_color_space = GDI_COLOR_SPACE_RGB;
 	c.gdc_heads[0].gdhs_colorimetry = GDI_COLORIMETRY_BT709;
-	if (expect_ok(gdi_display_commit(fd, &c), "display commit") != 0)
+	if (expect_ok(gfx_display_commit(fd, &c), "display commit") != 0)
 		return (-1);
 	out->fc_commit = c.gdc_handle;
 	out->fc_cfence = c.gdc_completion_fence_handle;
@@ -152,11 +152,11 @@ wait_commit(int fd, const fs_commit_t *c, const char *what)
 {
 	gdi_ioc_display_owner_t owner;
 
-	if (expect_ok(gdi_sync_wait_one(fd, c->fc_cfence, 0,
+	if (expect_ok(gfx_sync_wait_one(fd, c->fc_cfence, 0,
 	    FS_TIMEOUT_NS), what) != 0)
 		return (-1);
 	(void) memset(&owner, 0, sizeof (owner));
-	if (expect_ok(gdi_display_owner_query(fd, &owner),
+	if (expect_ok(gfx_display_owner_query(fd, &owner),
 	    "owner query") != 0 || owner.gdo_active_scanouts != 1) {
 		(void) fprintf(stderr, "active scanout count mismatch\n");
 		return (-1);
@@ -170,7 +170,7 @@ query_fence(int fd, uint32_t fence, uint32_t expect, const char *what)
 	gdi_ioc_sync_query_t sq;
 
 	(void) memset(&sq, 0, sizeof (sq));
-	if (expect_ok(gdi_sync_query(fd, fence, &sq), what) != 0)
+	if (expect_ok(gfx_sync_query(fd, fence, &sq), what) != 0)
 		return (-1);
 	if (sq.gsq_status != expect) {
 		(void) fprintf(stderr, "%s: status %u expected %u\n",
@@ -186,7 +186,7 @@ job_state(int fd, uint32_t job, uint32_t expect, const char *what)
 	gdi_ioc_job_query_t jq;
 
 	(void) memset(&jq, 0, sizeof (jq));
-	if (expect_ok(gdi_job_query(fd, job, &jq), what) != 0)
+	if (expect_ok(gfx_job_query(fd, job, &jq), what) != 0)
 		return (-1);
 	if (jq.gjq_state != expect) {
 		(void) fprintf(stderr, "%s: state %u expected %u\n",
@@ -200,9 +200,9 @@ static void
 finish_job(int fd, gdi_ioc_job_submit_t *js)
 {
 	if (js->gjs_job_handle != 0)
-		(void) gdi_job_destroy(fd, js->gjs_job_handle);
+		(void) gfx_job_destroy(fd, js->gjs_job_handle);
 	if (js->gjs_fence_handle != 0)
-		(void) gdi_sync_destroy(fd, js->gjs_fence_handle);
+		(void) gfx_sync_destroy(fd, js->gjs_fence_handle);
 	(void) memset(js, 0, sizeof (*js));
 }
 
@@ -215,7 +215,7 @@ submit_job(int fd, uint32_t bo, uint32_t flags, uint64_t token,
 	js->gjs_flags = flags;
 	js->gjs_token = token;
 	js->gjs_timeout_ns = timeout_ns;
-	return (expect_ok(gdi_job_submit(fd, js), "job submit"));
+	return (expect_ok(gfx_job_submit(fd, js), "job submit"));
 }
 
 static int
@@ -230,7 +230,7 @@ run_normal(int fd, uint32_t bo, uint64_t token, volatile uint32_t *words,
 	__sync_synchronize();
 	if (submit_job(fd, bo, GDI_JOB_FLAG_NONE, token, 0, &js) != 0)
 		return (-1);
-	if (expect_ok(gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	if (expect_ok(gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
 	    FS_TIMEOUT_NS), "normal job fence") != 0 ||
 	    words[1] != pattern) {
 		(void) fprintf(stderr, "normal readback 0x%x expected 0x%x\n",
@@ -285,7 +285,7 @@ main(int argc, char *argv[])
 	if (display < 0 || render < 0)
 		goto out;
 	if (find_selected(display, &topo, &selected) != 0 ||
-	    expect_ok(gdi_display_modes(display, selected, &modes),
+	    expect_ok(gfx_display_modes(display, selected, &modes),
 	    "display modes") != 0 || modes.gdm_count == 0)
 		goto out;
 	mode = *preferred_mode(&modes);
@@ -297,11 +297,11 @@ main(int argc, char *argv[])
 			max_bytes = bytes;
 	}
 	max_bytes = ((max_bytes + 4095ULL) & ~4095ULL) + 4096ULL;
-	if (expect_ok(gdi_display_owner_acquire(display,
+	if (expect_ok(gfx_display_owner_acquire(display,
 	    GDI_DISPLAY_OWNER_FLAG_NONE, &owner), "owner acquire") != 0)
 		goto out;
 	have_owner = 1;
-	if (expect_ok(gdi_bo_create(render, max_bytes, NULL,
+	if (expect_ok(gfx_bo_create(render, max_bytes, NULL,
 	    GDI_EXPORT_BO_RIGHTS, &fb_bo), "fb bo") != 0)
 		goto out;
 	{
@@ -309,10 +309,10 @@ main(int argc, char *argv[])
 		uint32_t rights;
 		int fd;
 
-		if (expect_ok(gdi_bo_export(render, fb_bo.gbc_handle,
+		if (expect_ok(gfx_bo_export(render, fb_bo.gbc_handle,
 		    GDI_EXPORT_BO_RIGHTS, &oid, &fd), "fb export") != 0)
 			goto out;
-		if (gdi_bo_import(display, 0, fd, &oid, &rights,
+		if (gfx_bo_import(display, 0, fd, &oid, &rights,
 		    &fb_disp) != 0) {
 			(void) close(fd);
 			(void) fprintf(stderr, "fb import: %s\n",
@@ -331,7 +331,7 @@ main(int argc, char *argv[])
 	fb_len = fb_bo.gbc_alloc_size;
 	for (i = 0; i < fb_len / sizeof (uint32_t); i++)
 		fb_map[i] = 0x00112233U;
-	if (expect_ok(gdi_bo_create(render, FS_JOB_BYTES, NULL, 0,
+	if (expect_ok(gfx_bo_create(render, FS_JOB_BYTES, NULL, 0,
 	    &job_bo), "job bo") != 0)
 		goto out;
 	job_map = mmap(NULL, (size_t)job_bo.gbc_alloc_size,
@@ -352,7 +352,7 @@ main(int argc, char *argv[])
 	/* Injected engine fault while scanout active. */
 	if (submit_job(render, job_bo.gbc_handle, GDI_JOB_FLAG_TEST_FAULT,
 	    0x902, 0, &js) != 0 ||
-	    expect_errno(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	    expect_errno(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    FS_TIMEOUT_NS), EIO, "fault job fence") != 0 ||
 	    job_state(render, js.gjs_job_handle, GDI_JOB_STATE_ERROR,
 	    "fault job state") != 0 ||
@@ -363,7 +363,7 @@ main(int argc, char *argv[])
 	/* Job timeout while scanout active. */
 	if (submit_job(render, job_bo.gbc_handle, GDI_JOB_FLAG_TEST_STUCK,
 	    0x903, ms(100), &js) != 0 ||
-	    expect_errno(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	    expect_errno(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    FS_TIMEOUT_NS), EIO, "timeout job fence") != 0 ||
 	    job_state(render, js.gjs_job_handle, GDI_JOB_STATE_ERROR,
 	    "timeout job state") != 0 ||
@@ -372,14 +372,14 @@ main(int argc, char *argv[])
 		goto out;
 	finish_job(render, &js);
 	/* Failed reset wedges accelerator; scanout must remain active. */
-	if (expect_ok(gdi_accel_delegation_create(render,
+	if (expect_ok(gfx_accel_delegation_create(render,
 	    GDI_DELEGATION_CAP_RESET, &dlg), "reset delegation") != 0 ||
 	    submit_job(render, job_bo.gbc_handle, GDI_JOB_FLAG_TEST_STUCK,
 	    0x904, 0, &stuck) != 0 ||
 	    stuck.gjs_state != GDI_JOB_STATE_ACTIVE ||
-	    expect_errno(gdi_accel_reset(render, GDI_RESET_FLAG_TEST_FAIL),
+	    expect_errno(gfx_accel_reset(render, GDI_RESET_FLAG_TEST_FAIL),
 	    EIO, "failed reset") != 0 ||
-	    expect_ok(gdi_display_owner_query(display, &owner),
+	    expect_ok(gfx_display_owner_query(display, &owner),
 	    "owner after failed reset") != 0 ||
 	    owner.gdo_active_scanouts != 1 ||
 	    query_fence(display, c1.fc_rfence,
@@ -387,11 +387,11 @@ main(int argc, char *argv[])
 	    submit_job(render, job_bo.gbc_handle, GDI_JOB_FLAG_NONE,
 	    0x905, 0, &js) != 0 ||
 	    js.gjs_state != GDI_JOB_STATE_ERROR ||
-	    expect_errno(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	    expect_errno(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(100)), EIO, "wedged rejection fence") != 0)
 		goto out;
 	finish_job(render, &js);
-	if (expect_ok(gdi_accel_reset(render, GDI_RESET_FLAG_NONE),
+	if (expect_ok(gfx_accel_reset(render, GDI_RESET_FLAG_NONE),
 	    "reset recovery") != 0 ||
 	    job_state(render, stuck.gjs_job_handle, GDI_JOB_STATE_ERROR,
 	    "stuck after reset") != 0 ||
@@ -405,11 +405,11 @@ main(int argc, char *argv[])
 	    wait_commit(display, &c2, "post-fault scanout") != 0 ||
 	    query_fence(display, c1.fc_rfence,
 	    GDI_SYNC_STATUS_SIGNALED, "replaced scanout release") != 0 ||
-	    expect_ok(gdi_display_disable(display),
+	    expect_ok(gfx_display_disable(display),
 	    "disable scanout") != 0 ||
 	    query_fence(display, c2.fc_rfence,
 	    GDI_SYNC_STATUS_SIGNALED, "disabled scanout release") != 0 ||
-	    expect_ok(gdi_display_owner_query(display, &owner),
+	    expect_ok(gfx_display_owner_query(display, &owner),
 	    "final owner query") != 0 || owner.gdo_active_scanouts != 0)
 		goto out;
 	(void) printf("gate-f-igfx-fault-scanout: ok fault timeout wedged "
@@ -419,31 +419,31 @@ out:
 	finish_job(render, &js);
 	finish_job(render, &stuck);
 	if (dlg.gdlg_handle != 0)
-		(void) gdi_accel_delegation_destroy(render, dlg.gdlg_handle);
+		(void) gfx_accel_delegation_destroy(render, dlg.gdlg_handle);
 	if (c1.fc_commit != 0)
-		(void) gdi_display_commit_destroy(display, c1.fc_commit);
+		(void) gfx_display_commit_destroy(display, c1.fc_commit);
 	if (c2.fc_commit != 0)
-		(void) gdi_display_commit_destroy(display, c2.fc_commit);
+		(void) gfx_display_commit_destroy(display, c2.fc_commit);
 	if (c1.fc_cfence != 0)
-		(void) gdi_sync_destroy(display, c1.fc_cfence);
+		(void) gfx_sync_destroy(display, c1.fc_cfence);
 	if (c1.fc_rfence != 0)
-		(void) gdi_sync_destroy(display, c1.fc_rfence);
+		(void) gfx_sync_destroy(display, c1.fc_rfence);
 	if (c2.fc_cfence != 0)
-		(void) gdi_sync_destroy(display, c2.fc_cfence);
+		(void) gfx_sync_destroy(display, c2.fc_cfence);
 	if (c2.fc_rfence != 0)
-		(void) gdi_sync_destroy(display, c2.fc_rfence);
+		(void) gfx_sync_destroy(display, c2.fc_rfence);
 	if (fb_map != NULL)
 		(void) munmap((void *)fb_map, (size_t)fb_len);
 	if (job_map != NULL)
 		(void) munmap((void *)job_map, (size_t)job_len);
 	if (fb_disp != 0)
-		(void) gdi_bo_destroy(display, fb_disp);
+		(void) gfx_bo_destroy(display, fb_disp);
 	if (fb_bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(render, fb_bo.gbc_handle);
+		(void) gfx_bo_destroy(render, fb_bo.gbc_handle);
 	if (job_bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(render, job_bo.gbc_handle);
+		(void) gfx_bo_destroy(render, job_bo.gbc_handle);
 	if (have_owner)
-		(void) gdi_display_owner_release(display, &owner);
+		(void) gfx_display_owner_release(display, &owner);
 	if (display >= 0)
 		(void) close(display);
 	if (render >= 0)

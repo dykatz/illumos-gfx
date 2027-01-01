@@ -499,14 +499,14 @@ static uint64_t gdi_bo_bytes;
 static uint32_t gdi_open_count;
 static vnodeops_t *gdi_export_vnodeops;
 
-int gdi_core_open(dev_t *, int, int, cred_t *);
-int gdi_core_close(dev_t, int, int, cred_t *);
-int gdi_core_ioctl(dev_t, int, intptr_t, int, cred_t *, int *);
-int gdi_core_devmap(dev_t, devmap_cookie_t, offset_t, size_t, size_t *,
+int gdi_gfx_open(dev_t *, int, int, cred_t *);
+int gdi_gfx_close(dev_t, int, int, cred_t *);
+int gdi_gfx_ioctl(dev_t, int, intptr_t, int, cred_t *, int *);
+int gdi_gfx_devmap(dev_t, devmap_cookie_t, offset_t, size_t, size_t *,
     uint_t);
-int gdi_core_attach(dev_info_t *);
-int gdi_core_detach(void);
-int gdi_core_getinfo(ddi_info_cmd_t, void *, void **);
+int gdi_gfx_attach(dev_info_t *);
+int gdi_gfx_detach(void);
+int gdi_gfx_getinfo(ddi_info_cmd_t, void *, void **);
 static int gdi_provider_register_common(gdi_provider_role_t, const void *,
     uint32_t, uint32_t, uint32_t, uint32_t, const char *, uint32_t,
     uint32_t, const gdi_engine_desc_t *, uint32_t,
@@ -8650,7 +8650,7 @@ gdi_ioc_display_event_read(dev_t dev, intptr_t arg, int mode)
 }
 
 int
-gdi_core_poll(dev_t dev, short events, int anyyet, short *reventsp,
+gdi_gfx_poll(dev_t dev, short events, int anyyet, short *reventsp,
     struct pollhead **phpp)
 {
 	gdi_open_t *op;
@@ -8847,7 +8847,7 @@ static struct devmap_callback_ctl gdi_bo_devmap_ops = {
 };
 
 int
-gdi_core_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
+gdi_gfx_devmap(dev_t dev, devmap_cookie_t dhp, offset_t off, size_t len,
     size_t *maplen, uint_t model)
 {
 	gdi_open_t *op;
@@ -9326,7 +9326,7 @@ gdi_alloc_clone_id_locked(void)
 }
 
 int
-gdi_core_attach(dev_info_t *dip)
+gdi_gfx_attach(dev_info_t *dip)
 {
 	mutex_enter(&gdi_lock);
 	if (gdi_dip != NULL) {
@@ -9339,7 +9339,7 @@ gdi_core_attach(dev_info_t *dip)
 }
 
 int
-gdi_core_detach(void)
+gdi_gfx_detach(void)
 {
 	mutex_enter(&gdi_lock);
 	if (!list_is_empty(&gdi_opens) ||
@@ -9366,7 +9366,7 @@ gdi_core_detach(void)
 }
 
 int
-gdi_core_getinfo(ddi_info_cmd_t cmd, void *arg, void **result)
+gdi_gfx_getinfo(ddi_info_cmd_t cmd, void *arg, void **result)
 {
 	if (cmd == DDI_INFO_DEVT2DEVINFO) {
 		*result = gdi_dip;
@@ -9380,7 +9380,7 @@ gdi_core_getinfo(ddi_info_cmd_t cmd, void *arg, void **result)
 }
 
 int
-gdi_core_open(dev_t *devp, int flag, int otyp, cred_t *credp)
+gdi_gfx_open(dev_t *devp, int flag, int otyp, cred_t *credp)
 {
 	gdi_provider_inst_t *p;
 	gdi_open_t *op;
@@ -9465,7 +9465,7 @@ fail:
 }
 
 int
-gdi_core_close(dev_t dev, int flag, int otyp, cred_t *credp)
+gdi_gfx_close(dev_t dev, int flag, int otyp, cred_t *credp)
 {
 	gdi_open_t *op;
 
@@ -9683,7 +9683,7 @@ gdi_ioc_import_common(dev_t dev, intptr_t arg, int mode)
 }
 
 int
-gdi_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
+gdi_gfx_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
     int *rvalp)
 {
 	gdi_ioc_query_t query;

@@ -45,7 +45,7 @@ create_bo(int fd, uint64_t bytes, const char *domain,
     gdi_ioc_bo_create_t *bo)
 {
 	(void) memset(bo, 0, sizeof (*bo));
-	if (gdi_bo_create(fd, bytes, domain, GDI_EXPORT_BO_RIGHTS, bo) != 0)
+	if (gfx_bo_create(fd, bytes, domain, GDI_EXPORT_BO_RIGHTS, bo) != 0)
 		return (-1);
 	return (0);
 }
@@ -122,7 +122,7 @@ main(int argc, char *argv[])
 	}
 	(void) munmap(map, (size_t)page_size);
 	map = MAP_FAILED;
-	(void) gdi_bo_destroy(display, local.gbc_handle);
+	(void) gfx_bo_destroy(display, local.gbc_handle);
 	local.gbc_handle = 0;
 
 	/*
@@ -131,24 +131,24 @@ main(int argc, char *argv[])
 	 */
 	if (create_bo(display, (uint64_t)page_size, "vgfx-display0",
 	    &local) != 0 ||
-	    gdi_bo_export(display, local.gbc_handle, GDI_EXPORT_BO_RIGHTS,
+	    gfx_bo_export(display, local.gbc_handle, GDI_EXPORT_BO_RIGHTS,
 	    &object_id, &export_fd) != 0 ||
-	    gdi_bo_import(render, 0, export_fd, &object_id, &rights,
+	    gfx_bo_import(render, 0, export_fd, &object_id, &rights,
 	    &imported) != 0) {
 		(void) fprintf(stderr, "IOMMU test setup: %s\n",
 		    strerror(errno));
 		goto out;
 	}
-	if (gdi_bo_attach(render, imported, "vgfx-iommu0", &attachment,
+	if (gfx_bo_attach(render, imported, "vgfx-iommu0", &attachment,
 	    &object_id) == 0 || errno != ENOTSUP) {
 		(void) fprintf(stderr, "IOMMU constraint was not enforced\n");
 		goto out;
 	}
-	(void) gdi_bo_destroy(render, imported);
+	(void) gfx_bo_destroy(render, imported);
 	imported = 0;
 	(void) close(export_fd);
 	export_fd = -1;
-	(void) gdi_bo_destroy(display, local.gbc_handle);
+	(void) gfx_bo_destroy(display, local.gbc_handle);
 	local.gbc_handle = 0;
 
 	/*
@@ -165,7 +165,7 @@ main(int argc, char *argv[])
 		    strerror(errno));
 		goto out;
 	}
-	(void) gdi_bo_destroy(display, bo.gbc_handle);
+	(void) gfx_bo_destroy(display, bo.gbc_handle);
 	bo.gbc_handle = 0;
 
 	/*
@@ -177,26 +177,26 @@ main(int argc, char *argv[])
 		    strerror(errno));
 		goto out;
 	}
-	if (gdi_bo_attach(display, fail_attach_bo.gbc_handle,
+	if (gfx_bo_attach(display, fail_attach_bo.gbc_handle,
 	    "vgfx-fail-attach0", &attachment, &object_id) == 0 ||
 	    errno != ENOMEM) {
 		(void) fprintf(stderr, "injected attach failure missing\n");
 		goto out;
 	}
-	if (gdi_bo_query(display, fail_attach_bo.gbc_handle, &query) != 0 ||
+	if (gfx_bo_query(display, fail_attach_bo.gbc_handle, &query) != 0 ||
 	    query.gbq_attachments != 0) {
 		(void) fprintf(stderr, "attach failure left state behind\n");
 		goto out;
 	}
-	if (gdi_bo_attach(display, fail_attach_bo.gbc_handle,
+	if (gfx_bo_attach(display, fail_attach_bo.gbc_handle,
 	    "vgfx-display0", &attachment, &object_id) != 0 ||
-	    gdi_bo_detach(display, attachment) != 0) {
+	    gfx_bo_detach(display, attachment) != 0) {
 		(void) fprintf(stderr, "attach after injection failed: %s\n",
 		    strerror(errno));
 		goto out;
 	}
 	attachment = 0;
-	(void) gdi_bo_destroy(display, fail_attach_bo.gbc_handle);
+	(void) gfx_bo_destroy(display, fail_attach_bo.gbc_handle);
 	fail_attach_bo.gbc_handle = 0;
 
 	/*
@@ -216,13 +216,13 @@ main(int argc, char *argv[])
 		    map, errno, strerror(errno));
 		goto out;
 	}
-	if (gdi_bo_query(display, fail_map_bo.gbc_handle, &query) != 0 ||
+	if (gfx_bo_query(display, fail_map_bo.gbc_handle, &query) != 0 ||
 	    query.gbq_mappings != 0) {
 		(void) fprintf(stderr,
 		    "map failure left mapping state behind\n");
 		goto out;
 	}
-	(void) gdi_bo_destroy(display, fail_map_bo.gbc_handle);
+	(void) gfx_bo_destroy(display, fail_map_bo.gbc_handle);
 	fail_map_bo.gbc_handle = 0;
 
 	(void) printf("gate-c-fault: ok\n");
@@ -232,19 +232,19 @@ out:
 	if (map != MAP_FAILED)
 		(void) munmap(map, (size_t)page_size * 2);
 	if (attachment != 0)
-		(void) gdi_bo_detach(display, attachment);
+		(void) gfx_bo_detach(display, attachment);
 	if (imported != 0)
-		(void) gdi_bo_destroy(render, imported);
+		(void) gfx_bo_destroy(render, imported);
 	if (export_fd >= 0)
 		(void) close(export_fd);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(display, bo.gbc_handle);
+		(void) gfx_bo_destroy(display, bo.gbc_handle);
 	if (local.gbc_handle != 0)
-		(void) gdi_bo_destroy(display, local.gbc_handle);
+		(void) gfx_bo_destroy(display, local.gbc_handle);
 	if (fail_attach_bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(display, fail_attach_bo.gbc_handle);
+		(void) gfx_bo_destroy(display, fail_attach_bo.gbc_handle);
 	if (fail_map_bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(display, fail_map_bo.gbc_handle);
+		(void) gfx_bo_destroy(display, fail_map_bo.gbc_handle);
 	if (render >= 0)
 		(void) close(render);
 	if (display >= 0)

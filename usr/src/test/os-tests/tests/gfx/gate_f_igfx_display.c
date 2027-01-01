@@ -63,7 +63,7 @@ int
 main(int argc, char *argv[])
 {
 	const char *display_path = argc > 1 ? argv[1] : "/dev/gfx/display0";
-	gdi_device_info_t info;
+	gfx_device_info_t info;
 	gdi_ioc_display_topology_t topo;
 	gdi_ioc_display_owner_t owner;
 	uint32_t i;
@@ -79,7 +79,7 @@ main(int argc, char *argv[])
 	if (display < 0)
 		goto out;
 
-	if (expect_ok(gdi_display_query(display, &info),
+	if (expect_ok(gfx_display_query(display, &info),
 	    "display query") != 0)
 		goto out;
 	if (info.gdi_capabilities != GDI_CAP_DISPLAY ||
@@ -91,11 +91,11 @@ main(int argc, char *argv[])
 		    info.gdi_node_type, info.gdi_provider);
 		goto out;
 	}
-	if (expect_errno(gdi_accel_query(display, &info), ENOTTY,
+	if (expect_errno(gfx_accel_query(display, &info), ENOTTY,
 	    "accel query on display node") != 0)
 		goto out;
 
-	if (expect_ok(gdi_display_topology(display, &topo),
+	if (expect_ok(gfx_display_topology(display, &topo),
 	    "display topology") != 0)
 		goto out;
 	if (topo.gdt_connector_count == 0 ||
@@ -168,30 +168,30 @@ main(int argc, char *argv[])
 		}
 	}
 
-	if (expect_ok(gdi_display_owner_acquire(display,
+	if (expect_ok(gfx_display_owner_acquire(display,
 	    GDI_DISPLAY_OWNER_FLAG_NONE, &owner), "owner acquire") != 0)
 		goto out;
 	if (owner.gdo_caller_owner != 1) {
 		(void) fprintf(stderr, "caller not recorded as owner\n");
 		goto out;
 	}
-	if (expect_ok(gdi_display_set_power(display,
+	if (expect_ok(gfx_display_set_power(display,
 	    GDI_DISPLAY_POWER_OFF), "power off") != 0)
 		goto out;
-	if (expect_ok(gdi_display_set_power(display,
+	if (expect_ok(gfx_display_set_power(display,
 	    GDI_DISPLAY_POWER_ON), "power on") != 0)
 		goto out;
-	if (expect_ok(gdi_display_disable(display), "display disable") != 0)
+	if (expect_ok(gfx_display_disable(display), "display disable") != 0)
 		goto out;
-	if (expect_ok(gdi_display_reset(display,
+	if (expect_ok(gfx_display_reset(display,
 	    GDI_DISPLAY_RESET_FLAG_NONE), "display reset") != 0)
 		goto out;
-	if (gdi_display_owner_query(display, &owner) != 0 ||
+	if (gfx_display_owner_query(display, &owner) != 0 ||
 	    owner.gdo_reset_count != 1) {
 		(void) fprintf(stderr, "display reset count mismatch\n");
 		goto out;
 	}
-	if (expect_ok(gdi_display_owner_release(display, &owner),
+	if (expect_ok(gfx_display_owner_release(display, &owner),
 	    "owner release") != 0)
 		goto out;
 

@@ -70,7 +70,7 @@ accounting(int fd, uint64_t *global)
 {
 	gdi_ioc_bo_accounting_t acct;
 
-	if (gdi_bo_accounting(fd, "vgfx-core0", &acct) != 0)
+	if (gfx_bo_accounting(fd, "vgfx-core0", &acct) != 0)
 		return (-1);
 	*global = acct.gbz_global_bytes;
 	return (0);
@@ -107,10 +107,10 @@ import_bo(int dst, int src, uint32_t src_handle, uint32_t *dst_handle)
 	uint32_t oid, rights;
 	int fd;
 
-	if (gdi_bo_export(src, src_handle, GDI_EXPORT_BO_RIGHTS, &oid,
+	if (gfx_bo_export(src, src_handle, GDI_EXPORT_BO_RIGHTS, &oid,
 	    &fd) != 0)
 		return (-1);
-	if (gdi_bo_import(dst, 0, fd, &oid, &rights, dst_handle) != 0) {
+	if (gfx_bo_import(dst, 0, fd, &oid, &rights, dst_handle) != 0) {
 		(void) close(fd);
 		return (-1);
 	}
@@ -124,10 +124,10 @@ import_fence(int dst, int src, uint32_t src_handle, uint32_t *dst_handle)
 	uint32_t oid, rights;
 	int fd;
 
-	if (gdi_sync_export(src, src_handle, GDI_EXPORT_FENCE_RIGHTS, &oid,
+	if (gfx_sync_export(src, src_handle, GDI_EXPORT_FENCE_RIGHTS, &oid,
 	    &fd) != 0)
 		return (-1);
-	if (gdi_sync_import(dst, 0, fd, &oid, &rights, dst_handle) != 0) {
+	if (gfx_sync_import(dst, 0, fd, &oid, &rights, dst_handle) != 0) {
 		(void) close(fd);
 		return (-1);
 	}
@@ -145,7 +145,7 @@ event_read_all(int fd, uint32_t *total, uint32_t *dropped, uint64_t *last_seq)
 	*dropped = 0;
 	*last_seq = 0;
 	for (;;) {
-		if (gdi_display_event_read(fd, &er) != 0)
+		if (gfx_display_event_read(fd, &er) != 0)
 			return (-1);
 		if (er.ger_count == 0) {
 			*dropped += er.ger_dropped;
@@ -177,12 +177,12 @@ wait_commit(int fd, uint32_t fence_handle, int expect_error,
     const char *what)
 {
 	if (expect_error) {
-		if (expect_errno(gdi_sync_wait_one(fd, fence_handle, 0,
+		if (expect_errno(gfx_sync_wait_one(fd, fence_handle, 0,
 		    ms(2000)), EIO, what) != 0)
 			return (-1);
 		return (0);
 	}
-	if (expect_ok(gdi_sync_wait_one(fd, fence_handle, 0, ms(2000)),
+	if (expect_ok(gfx_sync_wait_one(fd, fence_handle, 0, ms(2000)),
 	    what) != 0)
 		return (-1);
 	return (0);
@@ -234,24 +234,24 @@ main(int argc, char *argv[])
 		goto out;
 
 	/* Wrong-node rejection for display ioctls. */
-	if (expect_errno(gdi_display_topology(r, &topo), ENOTTY,
+	if (expect_errno(gfx_display_topology(r, &topo), ENOTTY,
 	    "render topology") != 0 ||
-	    expect_errno(gdi_display_owner_query(r, &owner), ENOTTY,
+	    expect_errno(gfx_display_owner_query(r, &owner), ENOTTY,
 	    "render owner query") != 0 ||
-	    expect_errno(gdi_display_event_read(r, &er), ENOTTY,
+	    expect_errno(gfx_display_event_read(r, &er), ENOTTY,
 	    "render event read") != 0 ||
-	    expect_errno(gdi_display_stats(r, &st), ENOTTY,
+	    expect_errno(gfx_display_stats(r, &st), ENOTTY,
 	    "render stats") != 0)
 		goto out;
 	set_plane(&c, 0);
-	if (expect_errno(gdi_display_commit(r, &c), ENOTTY,
+	if (expect_errno(gfx_display_commit(r, &c), ENOTTY,
 	    "render commit") != 0)
 		goto out;
 	{
 		gdi_ioc_display_modes_t dm;
 
 		(void) memset(&dm, 0, sizeof (dm));
-		if (expect_errno(gdi_display_modes(r, 0, &dm), ENOTTY,
+		if (expect_errno(gfx_display_modes(r, 0, &dm), ENOTTY,
 		    "render modes") != 0)
 			goto out;
 		dm.gdm_size = sizeof (dm);
@@ -271,7 +271,7 @@ main(int argc, char *argv[])
 		if (expect_errno(ioctl(d, GDI_IOC_DISPLAY_MODES, &dm),
 		    EINVAL, "modes size") != 0)
 			goto out;
-		if (expect_errno(gdi_display_modes(d, 1000, &dm), ENOENT,
+		if (expect_errno(gfx_display_modes(d, 1000, &dm), ENOENT,
 		    "modes invalid connector") != 0)
 			goto out;
 	}
@@ -280,10 +280,10 @@ main(int argc, char *argv[])
 		gdi_ioc_display_audio_t bad;
 
 		(void) memset(&da, 0, sizeof (da));
-		if (expect_errno(gdi_display_audio(r, 0, &da), ENOTTY,
+		if (expect_errno(gfx_display_audio(r, 0, &da), ENOTTY,
 		    "render audio") != 0)
 			goto out;
-		if (expect_ok(gdi_display_audio(d, 0, &da), "display audio")
+		if (expect_ok(gfx_display_audio(d, 0, &da), "display audio")
 		    != 0)
 			goto out;
 		if (da.gda_size != sizeof (da) ||
@@ -311,7 +311,7 @@ main(int argc, char *argv[])
 			    da.gda_sample_rates, da.gda_formats);
 			goto out;
 		}
-		if (expect_errno(gdi_display_audio(d, 1000, &da), ENOENT,
+		if (expect_errno(gfx_display_audio(d, 1000, &da), ENOENT,
 		    "audio invalid connector") != 0)
 			goto out;
 		(void) memset(&bad, 0, sizeof (bad));
@@ -335,29 +335,29 @@ main(int argc, char *argv[])
 	}
 
 	/* Ownership acquisition, exclusion, handoff and release. */
-	if (gdi_display_owner_query(d, &owner) != 0 ||
+	if (gfx_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_present != 0 || owner.gdo_powered != 1) {
 		(void) fprintf(stderr, "initial owner state wrong "
 		    "present=%u powered=%u errno=%d\n",
 		    owner.gdo_present, owner.gdo_powered, errno);
 		goto out;
 	}
-	if (expect_ok(gdi_display_owner_acquire(b, 0, &owner),
+	if (expect_ok(gfx_display_owner_acquire(b, 0, &owner),
 	    "B acquire") != 0 || owner.gdo_caller_owner != 1)
 		goto out;
-	if (expect_errno(gdi_display_owner_acquire(d, 0, &owner), EBUSY,
+	if (expect_errno(gfx_display_owner_acquire(d, 0, &owner), EBUSY,
 	    "D acquire while B owns") != 0)
 		goto out;
-	if (expect_ok(gdi_display_owner_release(b, &owner),
+	if (expect_ok(gfx_display_owner_release(b, &owner),
 	    "B release") != 0 || owner.gdo_present != 0)
 		goto out;
-	if (expect_ok(gdi_display_owner_acquire(d, 0, &owner),
+	if (expect_ok(gfx_display_owner_acquire(d, 0, &owner),
 	    "D acquire") != 0 || owner.gdo_caller_owner != 1)
 		goto out;
 	{
 		uint32_t gen = owner.gdo_generation;
 
-		if (expect_ok(gdi_display_owner_acquire(d, 0, &owner),
+		if (expect_ok(gfx_display_owner_acquire(d, 0, &owner),
 		    "D reacquire") != 0 ||
 		    owner.gdo_generation != gen) {
 			(void) fprintf(stderr, "idempotent acquire changed "
@@ -365,22 +365,22 @@ main(int argc, char *argv[])
 			goto out;
 		}
 	}
-	if (expect_errno(gdi_display_owner_release(b, &owner), EACCES,
+	if (expect_errno(gfx_display_owner_release(b, &owner), EACCES,
 	    "B release not owner") != 0 ||
-	    expect_ok(gdi_display_owner_acquire(b,
+	    expect_ok(gfx_display_owner_acquire(b,
 	    GDI_DISPLAY_OWNER_FLAG_REVOKE, &owner),
 	    "B revoke acquire") != 0 || owner.gdo_caller_owner != 1)
 		goto out;
-	if (gdi_display_owner_query(d, &owner) != 0 ||
+	if (gfx_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_present != 1 || owner.gdo_caller_owner != 0) {
 		(void) fprintf(stderr, "revoked owner still owner\n");
 		goto out;
 	}
-	if (expect_errno(gdi_display_owner_release(d, &owner), EACCES,
+	if (expect_errno(gfx_display_owner_release(d, &owner), EACCES,
 	    "revoked D release") != 0 ||
-	    expect_errno(gdi_display_owner_acquire(d, 0, &owner), EBUSY,
+	    expect_errno(gfx_display_owner_acquire(d, 0, &owner), EBUSY,
 	    "D acquire while B revoked owner") != 0 ||
-	    expect_ok(gdi_display_owner_acquire(d,
+	    expect_ok(gfx_display_owner_acquire(d,
 	    GDI_DISPLAY_OWNER_FLAG_REVOKE, &owner),
 	    "D revoke acquire") != 0)
 		goto out;
@@ -409,18 +409,18 @@ main(int argc, char *argv[])
 	/* Owner close releases ownership automatically. */
 	cl = open_node(display_path);
 	if (cl < 0 ||
-	    expect_ok(gdi_display_owner_acquire(cl,
+	    expect_ok(gfx_display_owner_acquire(cl,
 	    GDI_DISPLAY_OWNER_FLAG_REVOKE, &owner), "C acquire") != 0)
 		goto out;
 	(void) close(cl);
 	cl = -1;
-	if (gdi_display_owner_query(d, &owner) != 0 ||
+	if (gfx_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_present != 0) {
 		(void) fprintf(stderr, "owner close did not release "
 		    "ownership\n");
 		goto out;
 	}
-	if (expect_ok(gdi_display_owner_acquire(d, 0, &owner),
+	if (expect_ok(gfx_display_owner_acquire(d, 0, &owner),
 	    "D reacquire after close") != 0)
 		goto out;
 	if (event_read_all(d, &total, &dropped, &last_seq) != 0 ||
@@ -428,7 +428,7 @@ main(int argc, char *argv[])
 		goto out;
 
 	/* Topology snapshot. */
-	if (expect_ok(gdi_display_topology(d, &topo), "topology") != 0 ||
+	if (expect_ok(gfx_display_topology(d, &topo), "topology") != 0 ||
 	    topo.gdt_connector_count != 2 || topo.gdt_encoder_count != 2 ||
 	    topo.gdt_head_count != 2 || topo.gdt_plane_count != 3 ||
 	    topo.gdt_powered != 1 || topo.gdt_generation == 0 ||
@@ -441,16 +441,16 @@ main(int argc, char *argv[])
 	}
 
 	/* BO allocation in both directions and memory domains. */
-	if (expect_ok(gdi_bo_create(r, (uint64_t)page_size * 4,
+	if (expect_ok(gfx_bo_create(r, (uint64_t)page_size * 4,
 	    "vgfx-core0", GDI_EXPORT_BO_RIGHTS, &bo_r), "create renderer BO")
 	    != 0 ||
-	    expect_ok(gdi_bo_create(d, (uint64_t)page_size * 4,
+	    expect_ok(gfx_bo_create(d, (uint64_t)page_size * 4,
 	    "vgfx-core0", GDI_EXPORT_BO_RIGHTS, &bo_core),
 	    "create display core BO") != 0 ||
-	    expect_ok(gdi_bo_create(d, (uint64_t)page_size * 4,
+	    expect_ok(gfx_bo_create(d, (uint64_t)page_size * 4,
 	    "vgfx-display0", GDI_EXPORT_BO_RIGHTS, &bo_disp),
 	    "create display-local BO") != 0 ||
-	    expect_ok(gdi_bo_create(r, (uint64_t)page_size * 4,
+	    expect_ok(gfx_bo_create(r, (uint64_t)page_size * 4,
 	    "vgfx-accel0", GDI_EXPORT_BO_RIGHTS, &bo_accel),
 	    "create accel-local BO") != 0)
 		goto out;
@@ -463,14 +463,14 @@ main(int argc, char *argv[])
 	/* Validation-only commit succeeds without changing scanout. */
 	set_plane(&c, disp_bo_handle);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_ok(gdi_display_commit(d, &c), "validate-only commit") != 0 ||
+	if (expect_ok(gfx_display_commit(d, &c), "validate-only commit") != 0 ||
 	    c.gdc_handle != 0 || c.gdc_commit_id != 0 ||
 	    c.gdc_completion_fence_handle != 0 ||
 	    c.gdc_release_fence_handle != 0) {
 		(void) fprintf(stderr, "validate-only returned handles\n");
 		goto out;
 	}
-	if (gdi_display_owner_query(d, &owner) != 0 ||
+	if (gfx_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_active_scanouts != 0) {
 		(void) fprintf(stderr, "validate-only changed scanout\n");
 		goto out;
@@ -479,40 +479,40 @@ main(int argc, char *argv[])
 	/* Layout and constraint rejection. */
 	set_plane(&c, disp_bo_handle);
 	c.gdc_planes[0].gdps_format = GDI_FORMAT_XRGB16161616;
-	if (expect_errno(gdi_display_commit(d, &c), ENOTSUP,
+	if (expect_errno(gfx_display_commit(d, &c), ENOTSUP,
 	    "unsupported format") != 0)
 		goto out;
 	set_plane(&c, disp_bo_handle);
 	c.gdc_planes[0].gdps_stride = 260;
-	if (expect_errno(gdi_display_commit(d, &c), ENOSPC,
+	if (expect_errno(gfx_display_commit(d, &c), ENOSPC,
 	    "unaligned stride") != 0)
 		goto out;
 	set_plane(&c, disp_bo_handle);
 	c.gdc_planes[0].gdps_width = 5000;
-	if (expect_errno(gdi_display_commit(d, &c), ENOSPC,
+	if (expect_errno(gfx_display_commit(d, &c), ENOSPC,
 	    "oversize width") != 0)
 		goto out;
 	set_plane(&c, disp_bo_handle);
 	c.gdc_planes[0].gdps_height = 100;
-	if (expect_errno(gdi_display_commit(d, &c), ENOSPC,
+	if (expect_errno(gfx_display_commit(d, &c), ENOSPC,
 	    "buffer too small") != 0)
 		goto out;
 	set_plane(&c, disp_bo_handle);
 	c.gdc_planes[0].gdps_plane_id = 7;
-	if (expect_errno(gdi_display_commit(d, &c), ENOENT,
+	if (expect_errno(gfx_display_commit(d, &c), ENOENT,
 	    "unknown plane") != 0)
 		goto out;
 	set_plane(&c, disp_bo_handle);
 	c.gdc_planes[0].gdps_head_id = 7;
-	if (expect_errno(gdi_display_commit(d, &c), ENOENT,
+	if (expect_errno(gfx_display_commit(d, &c), ENOENT,
 	    "unknown head") != 0)
 		goto out;
 	set_plane(&c, accel_bo_handle);
-	if (expect_errno(gdi_display_commit(d, &c), ENOTSUP,
+	if (expect_errno(gfx_display_commit(d, &c), ENOTSUP,
 	    "incompatible accel domain") != 0)
 		goto out;
 	set_plane(&c, disp_bo_handle);
-	if (expect_errno(gdi_display_commit(b, &c), EACCES,
+	if (expect_errno(gfx_display_commit(b, &c), EACCES,
 	    "non-owner commit") != 0)
 		goto out;
 
@@ -520,7 +520,7 @@ main(int argc, char *argv[])
 	js.gjs_flags = GDI_JOB_FLAG_TEST_DELAYED;
 	js.gjs_signal_delay_ns = ms(150);
 	js.gjs_token = 1;
-	if (expect_ok(gdi_job_submit(r, &js), "submit render job") != 0 ||
+	if (expect_ok(gfx_job_submit(r, &js), "submit render job") != 0 ||
 	    js.gjs_state != GDI_JOB_STATE_ACTIVE)
 		goto out;
 	job_handle = js.gjs_job_handle;
@@ -531,7 +531,7 @@ main(int argc, char *argv[])
 	set_plane(&c, disp_bo_handle);
 	c.gdc_dep_count = 1;
 	c.gdc_dep_handles[0] = dep_handle;
-	if (expect_ok(gdi_display_commit(d, &c), "commit with dep") != 0 ||
+	if (expect_ok(gfx_display_commit(d, &c), "commit with dep") != 0 ||
 	    c.gdc_state != GDI_DISPLAY_STATE_PENDING) {
 		(void) fprintf(stderr, "commit with pending dep not PENDING\n");
 		goto out;
@@ -540,19 +540,19 @@ main(int argc, char *argv[])
 	cfence = c.gdc_completion_fence_handle;
 	rfence = c.gdc_release_fence_handle;
 	if (wait_commit(d, cfence, 0, "wait commit completion") != 0 ||
-	    gdi_display_commit_query(d, commit_handle, &cq) != 0 ||
+	    gfx_display_commit_query(d, commit_handle, &cq) != 0 ||
 	    cq.gdcq_state != GDI_DISPLAY_STATE_COMPLETED ||
-	    gdi_display_owner_query(d, &owner) != 0 ||
+	    gfx_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_active_scanouts != 1 ||
-	    gdi_sync_query(d, rfence, &sq) != 0 ||
+	    gfx_sync_query(d, rfence, &sq) != 0 ||
 	    sq.gsq_status != GDI_SYNC_STATUS_UNSIGNALED) {
 		gdi_ioc_job_query_t dbg_jq;
 		gdi_ioc_sync_query_t dbg_sq;
 		gdi_ioc_display_commit_query_t dbg_cq;
 
-		(void) gdi_job_query(r, job_handle, &dbg_jq);
-		(void) gdi_sync_query(d, dep_handle, &dbg_sq);
-		(void) gdi_display_commit_query(d, commit_handle, &dbg_cq);
+		(void) gfx_job_query(r, job_handle, &dbg_jq);
+		(void) gfx_sync_query(d, dep_handle, &dbg_sq);
+		(void) gfx_display_commit_query(d, commit_handle, &dbg_cq);
 		(void) fprintf(stderr, "first commit state mismatch "
 		    "job=%u dep=%u commit=%u\n", dbg_jq.gjq_state,
 		    dbg_sq.gsq_status, dbg_cq.gdcq_state);
@@ -570,17 +570,17 @@ main(int argc, char *argv[])
 	set_plane(&c, disp_bo_handle);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_TEST_DELAYED;
 	c.gdc_delay_ns = ms(50);
-	if (expect_ok(gdi_display_commit(d, &c), "second commit") != 0)
+	if (expect_ok(gfx_display_commit(d, &c), "second commit") != 0)
 		goto out;
 	commit_two = c.gdc_handle;
 	cfence_two = c.gdc_completion_fence_handle;
 	rfence_two = c.gdc_release_fence_handle;
 	if (wait_commit(d, cfence_two, 0, "wait second commit") != 0 ||
-	    gdi_sync_query(d, prev_rfence, &sq) != 0 ||
+	    gfx_sync_query(d, prev_rfence, &sq) != 0 ||
 	    sq.gsq_status != GDI_SYNC_STATUS_SIGNALED ||
-	    gdi_sync_query(d, rfence_two, &sq) != 0 ||
+	    gfx_sync_query(d, rfence_two, &sq) != 0 ||
 	    sq.gsq_status != GDI_SYNC_STATUS_UNSIGNALED ||
-	    gdi_display_owner_query(d, &owner) != 0 ||
+	    gfx_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_active_scanouts != 1) {
 		(void) fprintf(stderr, "scanout replacement mismatch\n");
 		goto out;
@@ -591,7 +591,7 @@ main(int argc, char *argv[])
 		int saw_release = 0;
 		int saw_complete = 0;
 
-		while (gdi_display_event_read(d, &er2) == 0 &&
+		while (gfx_display_event_read(d, &er2) == 0 &&
 		    er2.ger_count > 0) {
 			for (i = 0; i < er2.ger_count; i++) {
 				if (er2.ger_events[i].gde_type ==
@@ -613,8 +613,8 @@ main(int argc, char *argv[])
 			goto out;
 		}
 	}
-	(void) gdi_display_commit_destroy(d, prev_commit);
-	(void) gdi_sync_destroy(d, prev_rfence);
+	(void) gfx_display_commit_destroy(d, prev_commit);
+	(void) gfx_sync_destroy(d, prev_rfence);
 	prev_commit = 0;
 	prev_rfence = 0;
 
@@ -623,37 +623,37 @@ main(int argc, char *argv[])
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_TEST_DELAYED |
 	    GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL;
 	c.gdc_delay_ns = ms(30);
-	if (expect_ok(gdi_display_commit(d, &c), "failing commit") != 0)
+	if (expect_ok(gfx_display_commit(d, &c), "failing commit") != 0)
 		goto out;
 	fail_commit = c.gdc_handle;
 	fail_cfence = c.gdc_completion_fence_handle;
 	fail_rfence = c.gdc_release_fence_handle;
 	if (wait_commit(d, fail_cfence, 1, "wait failing commit") != 0 ||
-	    gdi_display_commit_query(d, fail_commit, &cq) != 0 ||
+	    gfx_display_commit_query(d, fail_commit, &cq) != 0 ||
 	    cq.gdcq_state != GDI_DISPLAY_STATE_ERROR ||
-	    gdi_sync_query(d, fail_rfence, &sq) != 0 ||
+	    gfx_sync_query(d, fail_rfence, &sq) != 0 ||
 	    sq.gsq_status != GDI_SYNC_STATUS_ERROR ||
-	    gdi_sync_query(d, rfence_two, &sq) != 0 ||
+	    gfx_sync_query(d, rfence_two, &sq) != 0 ||
 	    sq.gsq_status != GDI_SYNC_STATUS_UNSIGNALED ||
-	    gdi_display_owner_query(d, &owner) != 0 ||
+	    gfx_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_active_scanouts != 1) {
 		(void) fprintf(stderr, "failed commit state mismatch\n");
 		goto out;
 	}
-	(void) gdi_display_commit_destroy(d, fail_commit);
-	(void) gdi_sync_destroy(d, fail_cfence);
-	(void) gdi_sync_destroy(d, fail_rfence);
+	(void) gfx_display_commit_destroy(d, fail_commit);
+	(void) gfx_sync_destroy(d, fail_cfence);
+	(void) gfx_sync_destroy(d, fail_rfence);
 	fail_commit = fail_cfence = fail_rfence = 0;
-	(void) gdi_display_commit_destroy(d, commit_two);
-	(void) gdi_sync_destroy(d, cfence_two);
-	(void) gdi_sync_destroy(d, rfence_two);
+	(void) gfx_display_commit_destroy(d, commit_two);
+	(void) gfx_sync_destroy(d, cfence_two);
+	(void) gfx_sync_destroy(d, rfence_two);
 	commit_two = cfence_two = rfence_two = 0;
 
 	/* Display scanout release fence consumed by accelerator job. */
 	set_plane(&c, disp_bo_handle);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_TEST_DELAYED;
 	c.gdc_delay_ns = ms(20);
-	if (expect_ok(gdi_display_commit(d, &c), "release fence commit") != 0)
+	if (expect_ok(gfx_display_commit(d, &c), "release fence commit") != 0)
 		goto out;
 	rel_commit = c.gdc_handle;
 	rel_cfence = c.gdc_completion_fence_handle;
@@ -669,32 +669,32 @@ main(int argc, char *argv[])
 	js.gjs_token = 2;
 	js.gjs_dep_count = 1;
 	js.gjs_dep_handles[0] = dep_handle;
-	if (expect_ok(gdi_job_submit(r, &js), "job waiting display release")
+	if (expect_ok(gfx_job_submit(r, &js), "job waiting display release")
 	    != 0 || js.gjs_state != GDI_JOB_STATE_PENDING) {
 		(void) fprintf(stderr, "job waiting release not pending\n");
 		goto out;
 	}
 	job_handle = js.gjs_job_handle;
 	job_fence = js.gjs_fence_handle;
-	if (expect_errno(gdi_sync_wait_one(r, job_fence, 0, ms(50)), ETIME,
+	if (expect_errno(gfx_sync_wait_one(r, job_fence, 0, ms(50)), ETIME,
 	    "job waits for scanout release") != 0 ||
-	    expect_ok(gdi_display_disable(d), "disable scanout") != 0 ||
-	    gdi_sync_query(d, rel_rfence, &sq) != 0 ||
+	    expect_ok(gfx_display_disable(d), "disable scanout") != 0 ||
+	    gfx_sync_query(d, rel_rfence, &sq) != 0 ||
 	    sq.gsq_status != GDI_SYNC_STATUS_SIGNALED ||
-	    gdi_display_owner_query(d, &owner) != 0 ||
+	    gfx_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_active_scanouts != 0 ||
-	    expect_ok(gdi_sync_wait_one(r, job_fence, 0, ms(2000)),
+	    expect_ok(gfx_sync_wait_one(r, job_fence, 0, ms(2000)),
 	    "job after release") != 0) {
 		(void) fprintf(stderr, "scanout release to job flow failed\n");
 		goto out;
 	}
-	(void) gdi_job_destroy(r, job_handle);
-	(void) gdi_sync_destroy(r, job_fence);
-	(void) gdi_sync_destroy(r, dep_handle);
+	(void) gfx_job_destroy(r, job_handle);
+	(void) gfx_sync_destroy(r, job_fence);
+	(void) gfx_sync_destroy(r, dep_handle);
 	job_handle = job_fence = dep_handle = 0;
-	(void) gdi_display_commit_destroy(d, rel_commit);
-	(void) gdi_sync_destroy(d, rel_cfence);
-	(void) gdi_sync_destroy(d, rel_rfence);
+	(void) gfx_display_commit_destroy(d, rel_commit);
+	(void) gfx_sync_destroy(d, rel_cfence);
+	(void) gfx_sync_destroy(d, rel_rfence);
 	rel_commit = rel_cfence = rel_rfence = 0;
 
 	/* Errored input dependency terminalizes a commit. */
@@ -702,7 +702,7 @@ main(int argc, char *argv[])
 	js.gjs_flags = GDI_JOB_FLAG_TEST_DELAYED | GDI_JOB_FLAG_TEST_FAIL;
 	js.gjs_signal_delay_ns = ms(20);
 	js.gjs_token = 3;
-	if (expect_ok(gdi_job_submit(r, &js), "submit failing job") != 0)
+	if (expect_ok(gfx_job_submit(r, &js), "submit failing job") != 0)
 		goto out;
 	job_handle = js.gjs_job_handle;
 	job_fence = js.gjs_fence_handle;
@@ -713,7 +713,7 @@ main(int argc, char *argv[])
 	set_plane(&c, disp_bo_handle);
 	c.gdc_dep_count = 1;
 	c.gdc_dep_handles[0] = dep_handle;
-	if (expect_ok(gdi_display_commit(d, &c),
+	if (expect_ok(gfx_display_commit(d, &c),
 	    "commit with failed dep") != 0 ||
 	    c.gdc_state != GDI_DISPLAY_STATE_ERROR) {
 		(void) fprintf(stderr, "commit with failed dep not ERROR\n");
@@ -723,15 +723,15 @@ main(int argc, char *argv[])
 	fail_cfence = c.gdc_completion_fence_handle;
 	fail_rfence = c.gdc_release_fence_handle;
 	if (wait_commit(d, fail_cfence, 1, "failed dep completion") != 0 ||
-	    gdi_sync_query(d, fail_rfence, &sq) != 0 ||
+	    gfx_sync_query(d, fail_rfence, &sq) != 0 ||
 	    sq.gsq_status != GDI_SYNC_STATUS_ERROR)
 		goto out;
-	(void) gdi_display_commit_destroy(d, fail_commit);
-	(void) gdi_sync_destroy(d, fail_cfence);
-	(void) gdi_sync_destroy(d, fail_rfence);
-	(void) gdi_job_destroy(r, job_handle);
-	(void) gdi_sync_destroy(r, job_fence);
-	(void) gdi_sync_destroy(d, dep_handle);
+	(void) gfx_display_commit_destroy(d, fail_commit);
+	(void) gfx_sync_destroy(d, fail_cfence);
+	(void) gfx_sync_destroy(d, fail_rfence);
+	(void) gfx_job_destroy(r, job_handle);
+	(void) gfx_sync_destroy(r, job_fence);
+	(void) gfx_sync_destroy(d, dep_handle);
 	fail_commit = fail_cfence = fail_rfence = 0;
 	job_handle = job_fence = dep_handle = 0;
 
@@ -740,7 +740,7 @@ main(int argc, char *argv[])
 	js.gjs_flags = GDI_JOB_FLAG_TEST_DELAYED;
 	js.gjs_signal_delay_ns = ms(120);
 	js.gjs_token = 4;
-	if (expect_ok(gdi_job_submit(r, &js), "submit blocking dep job")
+	if (expect_ok(gfx_job_submit(r, &js), "submit blocking dep job")
 	    != 0)
 		goto out;
 	job_handle = js.gjs_job_handle;
@@ -753,7 +753,7 @@ main(int argc, char *argv[])
 	c.gdc_timeout_ns = ms(2000);
 	c.gdc_dep_count = 1;
 	c.gdc_dep_handles[0] = dep_handle;
-	if (expect_ok(gdi_display_commit(d, &c), "blocking commit") != 0 ||
+	if (expect_ok(gfx_display_commit(d, &c), "blocking commit") != 0 ||
 	    (c.gdc_state != GDI_DISPLAY_STATE_ACTIVE &&
 	    c.gdc_state != GDI_DISPLAY_STATE_COMPLETED)) {
 		(void) fprintf(stderr, "blocking commit state wrong\n");
@@ -764,21 +764,21 @@ main(int argc, char *argv[])
 	rfence = c.gdc_release_fence_handle;
 	if (wait_commit(d, cfence, 0, "wait blocking commit") != 0)
 		goto out;
-	(void) gdi_job_destroy(r, job_handle);
-	(void) gdi_sync_destroy(r, job_fence);
-	(void) gdi_sync_destroy(d, dep_handle);
+	(void) gfx_job_destroy(r, job_handle);
+	(void) gfx_sync_destroy(r, job_fence);
+	(void) gfx_sync_destroy(d, dep_handle);
 	job_handle = job_fence = dep_handle = 0;
-	(void) gdi_display_disable(d);
-	(void) gdi_display_commit_destroy(d, commit_handle);
-	(void) gdi_sync_destroy(d, cfence);
-	(void) gdi_sync_destroy(d, rfence);
+	(void) gfx_display_disable(d);
+	(void) gfx_display_commit_destroy(d, commit_handle);
+	(void) gfx_sync_destroy(d, cfence);
+	(void) gfx_sync_destroy(d, rfence);
 	commit_handle = cfence = rfence = 0;
 
 	(void) memset(&js, 0, sizeof (js));
 	js.gjs_flags = GDI_JOB_FLAG_TEST_DELAYED;
 	js.gjs_signal_delay_ns = ms(300);
 	js.gjs_token = 5;
-	if (expect_ok(gdi_job_submit(r, &js), "submit timeout dep job")
+	if (expect_ok(gfx_job_submit(r, &js), "submit timeout dep job")
 	    != 0)
 		goto out;
 	job_handle = js.gjs_job_handle;
@@ -791,19 +791,19 @@ main(int argc, char *argv[])
 	c.gdc_timeout_ns = ms(20);
 	c.gdc_dep_count = 1;
 	c.gdc_dep_handles[0] = dep_handle;
-	if (expect_errno(gdi_display_commit(d, &c), ETIME,
+	if (expect_errno(gfx_display_commit(d, &c), ETIME,
 	    "blocking commit timeout") != 0 ||
-	    expect_ok(gdi_sync_wait_one(r, job_fence, 0, ms(2000)),
+	    expect_ok(gfx_sync_wait_one(r, job_fence, 0, ms(2000)),
 	    "timeout dep job") != 0)
 		goto out;
-	(void) gdi_job_destroy(r, job_handle);
-	(void) gdi_sync_destroy(r, job_fence);
-	(void) gdi_sync_destroy(d, dep_handle);
+	(void) gfx_job_destroy(r, job_handle);
+	(void) gfx_sync_destroy(r, job_fence);
+	(void) gfx_sync_destroy(d, dep_handle);
 	job_handle = job_fence = dep_handle = 0;
 
 	/* Stuck commit survives failed reset and dies on successful reset. */
 	set_plane(&c, disp_bo_handle);
-	if (expect_ok(gdi_display_commit(d, &c), "reset base commit") != 0)
+	if (expect_ok(gfx_display_commit(d, &c), "reset base commit") != 0)
 		goto out;
 	commit_handle = c.gdc_handle;
 	cfence = c.gdc_completion_fence_handle;
@@ -812,7 +812,7 @@ main(int argc, char *argv[])
 		goto out;
 	set_plane(&c, disp_bo_handle);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_TEST_STUCK;
-	if (expect_ok(gdi_display_commit(d, &c), "stuck commit") != 0 ||
+	if (expect_ok(gfx_display_commit(d, &c), "stuck commit") != 0 ||
 	    c.gdc_state != GDI_DISPLAY_STATE_ACTIVE) {
 		(void) fprintf(stderr, "stuck commit not ACTIVE\n");
 		goto out;
@@ -820,66 +820,66 @@ main(int argc, char *argv[])
 	stuck_commit = c.gdc_handle;
 	stuck_cfence = c.gdc_completion_fence_handle;
 	stuck_rfence = c.gdc_release_fence_handle;
-	if (expect_errno(gdi_display_reset(d,
+	if (expect_errno(gfx_display_reset(d,
 	    GDI_DISPLAY_RESET_FLAG_TEST_FAIL), EIO, "failed display reset")
 	    != 0 ||
-	    gdi_display_commit_query(d, stuck_commit, &cq) != 0 ||
+	    gfx_display_commit_query(d, stuck_commit, &cq) != 0 ||
 	    cq.gdcq_state != GDI_DISPLAY_STATE_ACTIVE ||
-	    gdi_display_owner_query(d, &owner) != 0 ||
+	    gfx_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_active_scanouts != 1 ||
-	    gdi_sync_query(d, rfence, &sq) != 0 ||
+	    gfx_sync_query(d, rfence, &sq) != 0 ||
 	    sq.gsq_status != GDI_SYNC_STATUS_UNSIGNALED) {
 		(void) fprintf(stderr, "failed reset changed state\n");
 		goto out;
 	}
-	if (expect_ok(gdi_display_reset(d, GDI_DISPLAY_RESET_FLAG_NONE),
+	if (expect_ok(gfx_display_reset(d, GDI_DISPLAY_RESET_FLAG_NONE),
 	    "display reset") != 0 ||
-	    gdi_display_commit_query(d, stuck_commit, &cq) != 0 ||
+	    gfx_display_commit_query(d, stuck_commit, &cq) != 0 ||
 	    cq.gdcq_state != GDI_DISPLAY_STATE_ERROR ||
 	    wait_commit(d, stuck_cfence, 1, "stuck commit reset fence")
 	    != 0 ||
-	    gdi_display_owner_query(d, &owner) != 0 ||
+	    gfx_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_active_scanouts != 0 ||
 	    owner.gdo_reset_count == 0 ||
-	    gdi_sync_query(d, rfence, &sq) != 0 ||
+	    gfx_sync_query(d, rfence, &sq) != 0 ||
 	    sq.gsq_status != GDI_SYNC_STATUS_SIGNALED) {
 		(void) fprintf(stderr, "display reset state mismatch\n");
 		goto out;
 	}
-	(void) gdi_display_commit_destroy(d, commit_handle);
-	(void) gdi_sync_destroy(d, cfence);
-	(void) gdi_sync_destroy(d, rfence);
+	(void) gfx_display_commit_destroy(d, commit_handle);
+	(void) gfx_sync_destroy(d, cfence);
+	(void) gfx_sync_destroy(d, rfence);
 	commit_handle = cfence = rfence = 0;
-	(void) gdi_display_commit_destroy(d, stuck_commit);
-	(void) gdi_sync_destroy(d, stuck_cfence);
-	(void) gdi_sync_destroy(d, stuck_rfence);
+	(void) gfx_display_commit_destroy(d, stuck_commit);
+	(void) gfx_sync_destroy(d, stuck_cfence);
+	(void) gfx_sync_destroy(d, stuck_rfence);
 	stuck_commit = stuck_cfence = stuck_rfence = 0;
 
 	/* Power off releases scanout but renderer storage stays usable. */
-	if (expect_ok(gdi_bo_create(r, (uint64_t)page_size * 4,
+	if (expect_ok(gfx_bo_create(r, (uint64_t)page_size * 4,
 	    "vgfx-core0", GDI_EXPORT_BO_RIGHTS, &bo_two), "create BO two")
 	    != 0 ||
 	    expect_ok(import_bo(d, r, bo_two.gbc_handle,
 	    &disp_bo_handle), "import BO two") != 0)
 		goto out;
 	set_plane(&c, disp_bo_handle);
-	if (expect_ok(gdi_display_commit(d, &c), "power test commit") != 0)
+	if (expect_ok(gfx_display_commit(d, &c), "power test commit") != 0)
 		goto out;
 	commit_handle = c.gdc_handle;
 	cfence = c.gdc_completion_fence_handle;
 	rfence = c.gdc_release_fence_handle;
 	if (wait_commit(d, cfence, 0, "wait power commit") != 0 ||
-	    expect_ok(gdi_display_set_power(d, GDI_DISPLAY_POWER_OFF),
+	    expect_ok(gfx_display_set_power(d, GDI_DISPLAY_POWER_OFF),
 	    "power off") != 0 ||
-	    gdi_display_owner_query(d, &owner) != 0 ||
+	    gfx_display_owner_query(d, &owner) != 0 ||
 	    owner.gdo_powered != 0 || owner.gdo_active_scanouts != 0 ||
-	    gdi_sync_query(d, rfence, &sq) != 0 ||
+	    gfx_sync_query(d, rfence, &sq) != 0 ||
 	    sq.gsq_status != GDI_SYNC_STATUS_SIGNALED) {
 		(void) fprintf(stderr, "power off state mismatch\n");
 		goto out;
 	}
 	set_plane(&c, disp_bo_handle);
-	if (expect_errno(gdi_display_commit(d, &c), EIO,
+	if (expect_errno(gfx_display_commit(d, &c), EIO,
 	    "commit while powered off") != 0)
 		goto out;
 	(void) memset(&js, 0, sizeof (js));
@@ -887,27 +887,27 @@ main(int argc, char *argv[])
 	js.gjs_signal_delay_ns = ms(10);
 	js.gjs_token = 6;
 	js.gjs_bo_handle = bo_two.gbc_handle;
-	if (expect_ok(gdi_job_submit(r, &js), "renderer job while display off")
+	if (expect_ok(gfx_job_submit(r, &js), "renderer job while display off")
 	    != 0 ||
-	    expect_ok(gdi_sync_wait_one(r, js.gjs_fence_handle, 0,
+	    expect_ok(gfx_sync_wait_one(r, js.gjs_fence_handle, 0,
 	    ms(2000)), "wait renderer job") != 0) {
 		(void) fprintf(stderr, "renderer storage did not survive "
 		    "display disable\n");
 		goto out;
 	}
-	(void) gdi_job_destroy(r, js.gjs_job_handle);
-	(void) gdi_sync_destroy(r, js.gjs_fence_handle);
-	(void) gdi_display_commit_destroy(d, commit_handle);
-	(void) gdi_sync_destroy(d, cfence);
-	(void) gdi_sync_destroy(d, rfence);
+	(void) gfx_job_destroy(r, js.gjs_job_handle);
+	(void) gfx_sync_destroy(r, js.gjs_fence_handle);
+	(void) gfx_display_commit_destroy(d, commit_handle);
+	(void) gfx_sync_destroy(d, cfence);
+	(void) gfx_sync_destroy(d, rfence);
 	commit_handle = cfence = rfence = 0;
-	if (expect_ok(gdi_display_set_power(d, GDI_DISPLAY_POWER_ON),
+	if (expect_ok(gfx_display_set_power(d, GDI_DISPLAY_POWER_ON),
 	    "power on") != 0) {
 		(void) fprintf(stderr, "power on failed\n");
 		goto out;
 	}
 	set_plane(&c, disp_bo_handle);
-	if (expect_ok(gdi_display_commit(d, &c), "commit after power on")
+	if (expect_ok(gfx_display_commit(d, &c), "commit after power on")
 	    != 0) {
 		(void) fprintf(stderr, "power on commit failed\n");
 		goto out;
@@ -916,11 +916,11 @@ main(int argc, char *argv[])
 	cfence = c.gdc_completion_fence_handle;
 	rfence = c.gdc_release_fence_handle;
 	if (wait_commit(d, cfence, 0, "wait powered commit") != 0 ||
-	    expect_ok(gdi_display_disable(d), "disable after power") != 0)
+	    expect_ok(gfx_display_disable(d), "disable after power") != 0)
 		goto out;
-	(void) gdi_display_commit_destroy(d, commit_handle);
-	(void) gdi_sync_destroy(d, cfence);
-	(void) gdi_sync_destroy(d, rfence);
+	(void) gfx_display_commit_destroy(d, commit_handle);
+	(void) gfx_sync_destroy(d, cfence);
+	(void) gfx_sync_destroy(d, rfence);
 	commit_handle = cfence = rfence = 0;
 
 	/* Event overflow recovery and poll state. */
@@ -929,7 +929,7 @@ main(int argc, char *argv[])
 	base_seq = last_seq;
 	if (event_read_all(b, &total, &dropped, &last_seq) != 0)
 		goto out;
-	if (expect_ok(gdi_display_owner_acquire(b,
+	if (expect_ok(gfx_display_owner_acquire(b,
 	    GDI_DISPLAY_OWNER_FLAG_REVOKE, &owner),
 	    "B overflow acquire") != 0)
 		goto out;
@@ -937,9 +937,9 @@ main(int argc, char *argv[])
 		uint32_t i;
 
 		for (i = 0; i < 20; i++) {
-			if (expect_ok(gdi_display_owner_release(b, &owner),
+			if (expect_ok(gfx_display_owner_release(b, &owner),
 			    "B overflow release") != 0 ||
-			    expect_ok(gdi_display_owner_acquire(b, 0,
+			    expect_ok(gfx_display_owner_acquire(b, 0,
 			    &owner), "B overflow reacquire") != 0)
 				goto out;
 		}
@@ -966,7 +966,7 @@ main(int argc, char *argv[])
 		    (unsigned long long)base_seq);
 		goto out;
 	}
-	if (expect_ok(gdi_display_owner_release(b, &owner),
+	if (expect_ok(gfx_display_owner_release(b, &owner),
 	    "B final release") != 0 ||
 	    event_read_all(d, &total, &dropped, &last_seq) != 0 ||
 	    total != 1 || last_seq != base_seq +
@@ -988,11 +988,11 @@ main(int argc, char *argv[])
 			goto out;
 		}
 	}
-	if (gdi_display_event_read(d, &er) != 0 || er.ger_count != 0) {
+	if (gfx_display_event_read(d, &er) != 0 || er.ger_count != 0) {
 		(void) fprintf(stderr, "drained queue not empty\n");
 		goto out;
 	}
-	if (expect_ok(gdi_display_stats(d, &st), "display stats") != 0 ||
+	if (expect_ok(gfx_display_stats(d, &st), "display stats") != 0 ||
 	    st.gdst_size != sizeof (st) ||
 	    st.gdst_version != GDI_DISPLAY_STATS_VERSION ||
 	    st.gdst_topology_generation == 0 ||
@@ -1021,14 +1021,14 @@ main(int argc, char *argv[])
 
 	/* Cleanup and global accounting baseline. */
 	if (disp_bo_handle != 0)
-		(void) gdi_bo_destroy(d, disp_bo_handle);
+		(void) gfx_bo_destroy(d, disp_bo_handle);
 	if (accel_bo_handle != 0)
-		(void) gdi_bo_destroy(d, accel_bo_handle);
-	(void) gdi_bo_destroy(r, bo_r.gbc_handle);
-	(void) gdi_bo_destroy(d, bo_core.gbc_handle);
-	(void) gdi_bo_destroy(d, bo_disp.gbc_handle);
-	(void) gdi_bo_destroy(r, bo_accel.gbc_handle);
-	(void) gdi_bo_destroy(r, bo_two.gbc_handle);
+		(void) gfx_bo_destroy(d, accel_bo_handle);
+	(void) gfx_bo_destroy(r, bo_r.gbc_handle);
+	(void) gfx_bo_destroy(d, bo_core.gbc_handle);
+	(void) gfx_bo_destroy(d, bo_disp.gbc_handle);
+	(void) gfx_bo_destroy(r, bo_accel.gbc_handle);
+	(void) gfx_bo_destroy(r, bo_two.gbc_handle);
 	(void) close(d);
 	(void) close(b);
 	(void) close(r);

@@ -74,7 +74,7 @@ client_bytes(int fd, uint64_t *bytes)
 {
 	gdi_ioc_bo_accounting_t acct;
 
-	if (gdi_bo_accounting(fd, "vgfx-core0", &acct) != 0)
+	if (gfx_bo_accounting(fd, "vgfx-core0", &acct) != 0)
 		return (-1);
 	*bytes = acct.gbz_client_bytes;
 	return (0);
@@ -92,7 +92,7 @@ submit_job(int fd, uint32_t flags, uint32_t vm, uint32_t bo, uint64_t token,
 	js.gjs_bo_handle = bo;
 	js.gjs_token = token;
 	js.gjs_signal_delay_ns = delay_ns;
-	if (gdi_job_submit(fd, &js) != 0) {
+	if (gfx_job_submit(fd, &js) != 0) {
 		(void) fprintf(stderr, "job submit token %llu: %s\n",
 		    (unsigned long long)token, strerror(errno));
 		return (-1);
@@ -146,7 +146,7 @@ main(int argc, char *argv[])
 	render = open_node(render_path);
 	if (display < 0 || render < 0)
 		goto out;
-	if (expect_ok(gdi_accel_delegation_create(render,
+	if (expect_ok(gfx_accel_delegation_create(render,
 	    GDI_DELEGATION_CAP_ALL, &del), "delegation") != 0)
 		goto out;
 	if (client_bytes(render, &base) != 0)
@@ -186,42 +186,42 @@ main(int argc, char *argv[])
 	/* 2. Immediate job completes and signals its completion fence. */
 	if (submit_job(render, GDI_JOB_FLAG_NONE, 0, 0, 1, 0, &js) != 0)
 		goto out;
-	if (expect_ok(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	if (expect_ok(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(1000)), "wait job fence") != 0 ||
-	    expect_ok(gdi_sync_query(render, js.gjs_fence_handle, &sq),
+	    expect_ok(gfx_sync_query(render, js.gjs_fence_handle, &sq),
 	    "query job fence") != 0 ||
 	    sq.gsq_status != GDI_SYNC_STATUS_SIGNALED ||
-	    expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
+	    expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
 	    "query job") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_COMPLETED ||
-	    expect_ok(gdi_sync_wait_one(render, js.gjs_fence_handle, 0, 0),
+	    expect_ok(gfx_sync_wait_one(render, js.gjs_fence_handle, 0, 0),
 	    "rewait job fence") != 0) {
 		(void) fprintf(stderr, "immediate job mismatch\n");
 		goto out;
 	}
-	if (expect_ok(gdi_job_destroy(render, js.gjs_job_handle),
+	if (expect_ok(gfx_job_destroy(render, js.gjs_job_handle),
 	    "destroy job") != 0 ||
-	    expect_ok(gdi_sync_destroy(render, js.gjs_fence_handle),
+	    expect_ok(gfx_sync_destroy(render, js.gjs_fence_handle),
 	    "destroy job fence") != 0)
 		goto out;
 
 	/* 3. Immediate failure propagates to job state and fence error. */
 	if (submit_job(render, GDI_JOB_FLAG_TEST_FAIL, 0, 0, 2, 0, &js) != 0)
 		goto out;
-	if (expect_errno(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	if (expect_errno(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(1000)), EIO, "wait failed job fence") != 0 ||
-	    expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
+	    expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
 	    "query failed job") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_ERROR ||
-	    expect_ok(gdi_sync_query(render, js.gjs_fence_handle, &sq),
+	    expect_ok(gfx_sync_query(render, js.gjs_fence_handle, &sq),
 	    "query failed fence") != 0 ||
 	    sq.gsq_status != GDI_SYNC_STATUS_ERROR) {
 		(void) fprintf(stderr, "failed job mismatch\n");
 		goto out;
 	}
-	if (expect_ok(gdi_job_destroy(render, js.gjs_job_handle),
+	if (expect_ok(gfx_job_destroy(render, js.gjs_job_handle),
 	    "destroy job") != 0 ||
-	    expect_ok(gdi_sync_destroy(render, js.gjs_fence_handle),
+	    expect_ok(gfx_sync_destroy(render, js.gjs_fence_handle),
 	    "destroy job fence") != 0)
 		goto out;
 
@@ -230,19 +230,19 @@ main(int argc, char *argv[])
 	    &js) != 0)
 		goto out;
 	if (js.gjs_state != GDI_JOB_STATE_ACTIVE ||
-	    expect_errno(gdi_sync_wait_one(render, js.gjs_fence_handle, 0, 0),
+	    expect_errno(gfx_sync_wait_one(render, js.gjs_fence_handle, 0, 0),
 	    ETIME, "probe active job") != 0 ||
-	    expect_ok(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	    expect_ok(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(3000)), "wait delayed job") != 0 ||
-	    expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
+	    expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
 	    "query job") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_COMPLETED) {
 		(void) fprintf(stderr, "delayed job mismatch\n");
 		goto out;
 	}
-	if (expect_ok(gdi_job_destroy(render, js.gjs_job_handle),
+	if (expect_ok(gfx_job_destroy(render, js.gjs_job_handle),
 	    "destroy job") != 0 ||
-	    expect_ok(gdi_sync_destroy(render, js.gjs_fence_handle),
+	    expect_ok(gfx_sync_destroy(render, js.gjs_fence_handle),
 	    "destroy job fence") != 0)
 		goto out;
 
@@ -255,33 +255,33 @@ main(int argc, char *argv[])
 	(void) memset(ents, 0, sizeof (ents));
 	ents[0].gswe_handle = slow.gjs_fence_handle;
 	ents[1].gswe_handle = fast.gjs_fence_handle;
-	if (expect_ok(gdi_sync_wait(render, GDI_SYNC_WAIT_ANY, ents, 2,
+	if (expect_ok(gfx_sync_wait(render, GDI_SYNC_WAIT_ANY, ents, 2,
 	    ms(3000), &index), "wait any job") != 0 || index != 1) {
 		(void) fprintf(stderr, "wait-any job index %u != 1\n", index);
 		goto out;
 	}
-	if (expect_ok(gdi_sync_wait(render, GDI_SYNC_WAIT_ALL, ents, 2,
+	if (expect_ok(gfx_sync_wait(render, GDI_SYNC_WAIT_ALL, ents, 2,
 	    ms(3000), NULL), "wait all jobs") != 0)
 		goto out;
-	if (expect_ok(gdi_job_destroy(render, slow.gjs_job_handle),
+	if (expect_ok(gfx_job_destroy(render, slow.gjs_job_handle),
 	    "destroy slow") != 0 ||
-	    expect_ok(gdi_job_destroy(render, fast.gjs_job_handle),
+	    expect_ok(gfx_job_destroy(render, fast.gjs_job_handle),
 	    "destroy fast") != 0 ||
-	    expect_ok(gdi_sync_destroy(render, slow.gjs_fence_handle),
+	    expect_ok(gfx_sync_destroy(render, slow.gjs_fence_handle),
 	    "destroy slow fence") != 0 ||
-	    expect_ok(gdi_sync_destroy(render, fast.gjs_fence_handle),
+	    expect_ok(gfx_sync_destroy(render, fast.gjs_fence_handle),
 	    "destroy fast fence") != 0)
 		goto out;
 
 	/* 6. Dependency waits and error propagation. */
 	/* 6a. Cross-role display-release dependency. */
-	if (expect_ok(gdi_sync_create(display, GDI_SYNC_KIND_BINARY, 0, 0, 0,
+	if (expect_ok(gfx_sync_create(display, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &sc), "create display binary") != 0)
 		goto out;
 	bin = sc.gsc_handle;
-	if (expect_ok(gdi_sync_export(display, bin, GDI_EXPORT_FENCE_RIGHTS,
+	if (expect_ok(gfx_sync_export(display, bin, GDI_EXPORT_FENCE_RIGHTS,
 	    &objid, &export_fd), "export display binary") != 0 ||
-	    expect_ok(gdi_sync_import(render, 0, export_fd, &objid, &rights,
+	    expect_ok(gfx_sync_import(render, 0, export_fd, &objid, &rights,
 	    &imported), "import display binary") != 0)
 		goto out;
 	(void) memset(&js, 0, sizeof (js));
@@ -290,37 +290,37 @@ main(int argc, char *argv[])
 	js.gjs_token = 6;
 	js.gjs_dep_count = 1;
 	js.gjs_dep_handles[0] = imported;
-	if (expect_ok(gdi_job_submit(render, &js), "submit dependent job") !=
+	if (expect_ok(gfx_job_submit(render, &js), "submit dependent job") !=
 	    0 || js.gjs_state != GDI_JOB_STATE_PENDING) {
 		(void) fprintf(stderr, "job not pending on dependency\n");
 		goto out;
 	}
-	if (expect_errno(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	if (expect_errno(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(100)), ETIME, "probe pending job") != 0 ||
-	    expect_ok(gdi_sync_signal(display, bin, 0),
+	    expect_ok(gfx_sync_signal(display, bin, 0),
 	    "signal display release") != 0 ||
-	    expect_ok(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	    expect_ok(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(3000)), "wait dependent job") != 0 ||
-	    expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
+	    expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
 	    "query dependent job") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_COMPLETED) {
 		goto out;
 	}
-	(void) gdi_job_destroy(render, js.gjs_job_handle);
-	(void) gdi_sync_destroy(render, js.gjs_fence_handle);
-	(void) gdi_sync_destroy(render, imported);
+	(void) gfx_job_destroy(render, js.gjs_job_handle);
+	(void) gfx_sync_destroy(render, js.gjs_fence_handle);
+	(void) gfx_sync_destroy(render, imported);
 	imported = 0;
 	(void) close(export_fd);
 	export_fd = -1;
-	(void) gdi_sync_destroy(display, bin);
+	(void) gfx_sync_destroy(display, bin);
 	bin = 0;
 
 	/* 6b. Timeline point dependency. */
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_TIMELINE, 0, 0, 0,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_TIMELINE, 0, 0, 0,
 	    &sc), "create timeline") != 0)
 		goto out;
 	bin = sc.gsc_handle;
-	if (expect_ok(gdi_sync_signal(render, bin, 5), "signal point 5") != 0)
+	if (expect_ok(gfx_sync_signal(render, bin, 5), "signal point 5") != 0)
 		goto out;
 	(void) memset(&js, 0, sizeof (js));
 	js.gjs_flags = GDI_JOB_FLAG_TEST_DELAYED;
@@ -329,24 +329,24 @@ main(int argc, char *argv[])
 	js.gjs_dep_count = 1;
 	js.gjs_dep_handles[0] = bin;
 	js.gjs_dep_points[0] = 6;
-	if (expect_ok(gdi_job_submit(render, &js), "submit timeline job") !=
+	if (expect_ok(gfx_job_submit(render, &js), "submit timeline job") !=
 	    0 || js.gjs_state != GDI_JOB_STATE_PENDING) {
 		(void) fprintf(stderr, "timeline job not pending\n");
 		goto out;
 	}
-	if (expect_errno(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	if (expect_errno(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(100)), ETIME, "probe timeline job") != 0 ||
-	    expect_ok(gdi_sync_signal(render, bin, 6), "signal point 6") != 0 ||
-	    expect_ok(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	    expect_ok(gfx_sync_signal(render, bin, 6), "signal point 6") != 0 ||
+	    expect_ok(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(3000)), "wait timeline job") != 0)
 		goto out;
-	(void) gdi_job_destroy(render, js.gjs_job_handle);
-	(void) gdi_sync_destroy(render, js.gjs_fence_handle);
-	(void) gdi_sync_destroy(render, bin);
+	(void) gfx_job_destroy(render, js.gjs_job_handle);
+	(void) gfx_sync_destroy(render, js.gjs_fence_handle);
+	(void) gfx_sync_destroy(render, bin);
 	bin = 0;
 
 	/* 6c. Dependency error propagates to the job and its fence. */
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &sc), "create error dep") != 0)
 		goto out;
 	bin = sc.gsc_handle;
@@ -356,62 +356,62 @@ main(int argc, char *argv[])
 	js.gjs_token = 8;
 	js.gjs_dep_count = 1;
 	js.gjs_dep_handles[0] = bin;
-	if (expect_ok(gdi_job_submit(render, &js), "submit error-dep job") !=
+	if (expect_ok(gfx_job_submit(render, &js), "submit error-dep job") !=
 	    0 || js.gjs_state != GDI_JOB_STATE_PENDING)
 		goto out;
-	if (expect_ok(gdi_sync_error(render, bin), "error dependency") != 0 ||
-	    expect_errno(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	if (expect_ok(gfx_sync_error(render, bin), "error dependency") != 0 ||
+	    expect_errno(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(3000)), EIO, "wait job with errored dep") != 0 ||
-	    expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
+	    expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
 	    "query error job") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_ERROR) {
 		(void) fprintf(stderr, "dependency error did not propagate\n");
 		goto out;
 	}
-	(void) gdi_job_destroy(render, js.gjs_job_handle);
-	(void) gdi_sync_destroy(render, js.gjs_fence_handle);
+	(void) gfx_job_destroy(render, js.gjs_job_handle);
+	(void) gfx_sync_destroy(render, js.gjs_fence_handle);
 	/* Submitting against an already-errored dep fails immediately. */
 	(void) memset(&js, 0, sizeof (js));
 	js.gjs_token = 9;
 	js.gjs_dep_count = 1;
 	js.gjs_dep_handles[0] = bin;
-	if (expect_ok(gdi_job_submit(render, &js), "submit pre-errored job") !=
+	if (expect_ok(gfx_job_submit(render, &js), "submit pre-errored job") !=
 	    0 || js.gjs_state != GDI_JOB_STATE_ERROR) {
 		(void) fprintf(stderr, "pre-errored dep did not fail job\n");
 		goto out;
 	}
-	(void) gdi_job_destroy(render, js.gjs_job_handle);
-	(void) gdi_sync_destroy(render, js.gjs_fence_handle);
-	(void) gdi_sync_destroy(render, bin);
+	(void) gfx_job_destroy(render, js.gjs_job_handle);
+	(void) gfx_sync_destroy(render, js.gjs_fence_handle);
+	(void) gfx_sync_destroy(render, bin);
 	bin = 0;
 
 	/* 7. Render job completion fence waited by display node. */
 	if (submit_job(render, GDI_JOB_FLAG_TEST_DELAYED, 0, 0, 10, ms(100),
 	    &js) != 0)
 		goto out;
-	if (expect_ok(gdi_sync_export(render, js.gjs_fence_handle,
+	if (expect_ok(gfx_sync_export(render, js.gjs_fence_handle,
 	    GDI_EXPORT_FENCE_RIGHTS, &objid, &export_fd), "export job fence") !=
 	    0 ||
-	    expect_ok(gdi_sync_import(display, 0, export_fd, &objid, &rights,
+	    expect_ok(gfx_sync_import(display, 0, export_fd, &objid, &rights,
 	    &imported), "import job fence") != 0 ||
-	    expect_ok(gdi_sync_wait_one(display, imported, 0, ms(3000)),
+	    expect_ok(gfx_sync_wait_one(display, imported, 0, ms(3000)),
 	    "display waits for render job") != 0)
 		goto out;
-	(void) gdi_sync_destroy(display, imported);
+	(void) gfx_sync_destroy(display, imported);
 	imported = 0;
 	(void) close(export_fd);
 	export_fd = -1;
-	(void) gdi_job_destroy(render, js.gjs_job_handle);
-	(void) gdi_sync_destroy(render, js.gjs_fence_handle);
+	(void) gfx_job_destroy(render, js.gjs_job_handle);
+	(void) gfx_sync_destroy(render, js.gjs_fence_handle);
 
 	/* 8. Stuck job retention, timeout, failed and successful reset. */
-	if (expect_ok(gdi_bo_create(render, (uint64_t)page_size * 2,
+	if (expect_ok(gfx_bo_create(render, (uint64_t)page_size * 2,
 	    "vgfx-core0", GDI_EXPORT_BO_RIGHTS, &bo), "create bo") != 0 ||
-	    expect_ok(gdi_vm_create(render, (uint64_t)page_size * 16, &vmc),
+	    expect_ok(gfx_vm_create(render, (uint64_t)page_size * 16, &vmc),
 	    "create VM") != 0)
 		goto out;
 	vm = vmc.gvc_handle;
-	if (expect_ok(gdi_vm_bind(render, vm, bo.gbc_handle, 0,
+	if (expect_ok(gfx_vm_bind(render, vm, bo.gbc_handle, 0,
 	    (uint64_t)page_size * 2, GDI_VM_PROT_READ, 0, &map), "bind") != 0 ||
 	    submit_job(render, GDI_JOB_FLAG_TEST_STUCK, vm, bo.gbc_handle, 11,
 	    0, &js) != 0 || js.gjs_state != GDI_JOB_STATE_ACTIVE) {
@@ -419,20 +419,20 @@ main(int argc, char *argv[])
 		goto out;
 	}
 	/* Handle destruction, VM unbind and VA reuse must not free backing. */
-	if (expect_ok(gdi_bo_destroy(render, bo.gbc_handle),
+	if (expect_ok(gfx_bo_destroy(render, bo.gbc_handle),
 	    "destroy bo handle") != 0)
 		goto out;
 	bo.gbc_handle = 0;
-	if (expect_ok(gdi_vm_unbind(render, vm, 0,
+	if (expect_ok(gfx_vm_unbind(render, vm, 0,
 	    (uint64_t)page_size * 2), "unbind active job range") != 0 ||
-	    expect_ok(gdi_bo_create(render, page_size, "vgfx-core0",
+	    expect_ok(gfx_bo_create(render, page_size, "vgfx-core0",
 	    GDI_EXPORT_BO_RIGHTS, &bo_alt), "create alt BO") != 0 ||
-	    expect_ok(gdi_vm_bind(render, vm, bo_alt.gbc_handle, 0, page_size,
+	    expect_ok(gfx_vm_bind(render, vm, bo_alt.gbc_handle, 0, page_size,
 	    GDI_VM_PROT_READ, 0, &map), "reuse VA while job active") != 0 ||
-	    expect_ok(gdi_vm_destroy(render, vm), "destroy VM handle") != 0)
+	    expect_ok(gfx_vm_destroy(render, vm), "destroy VM handle") != 0)
 		goto out;
 	vm = 0;
-	if (expect_errno(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	if (expect_errno(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(100)), ETIME, "job active after timeout") != 0 ||
 	    client_bytes(render, &cur) != 0 ||
 	    cur != base + (uint64_t)page_size * 3) {
@@ -440,9 +440,9 @@ main(int argc, char *argv[])
 		    "active job storage not retained after timeout\n");
 		goto out;
 	}
-	if (expect_errno(gdi_accel_reset(render, GDI_RESET_FLAG_TEST_FAIL),
+	if (expect_errno(gfx_accel_reset(render, GDI_RESET_FLAG_TEST_FAIL),
 	    EIO, "failed reset") != 0 ||
-	    expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
+	    expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
 	    "query job after failed reset") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_ACTIVE ||
 	    client_bytes(render, &cur) != 0 ||
@@ -451,21 +451,21 @@ main(int argc, char *argv[])
 		    "failed reset released active job storage\n");
 		goto out;
 	}
-	if (expect_ok(gdi_accel_reset(render, GDI_RESET_FLAG_NONE),
+	if (expect_ok(gfx_accel_reset(render, GDI_RESET_FLAG_NONE),
 	    "successful reset") != 0 ||
-	    expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
+	    expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
 	    "query job after reset") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_ERROR ||
-	    expect_errno(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	    expect_errno(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(1000)), EIO, "wait reset job fence") != 0) {
 		(void) fprintf(stderr, "reset did not terminalize job\n");
 		goto out;
 	}
-	if (expect_ok(gdi_job_destroy(render, js.gjs_job_handle),
+	if (expect_ok(gfx_job_destroy(render, js.gjs_job_handle),
 	    "destroy job") != 0 ||
-	    expect_ok(gdi_sync_destroy(render, js.gjs_fence_handle),
+	    expect_ok(gfx_sync_destroy(render, js.gjs_fence_handle),
 	    "destroy job fence") != 0 ||
-	    expect_ok(gdi_bo_destroy(render, bo_alt.gbc_handle),
+	    expect_ok(gfx_bo_destroy(render, bo_alt.gbc_handle),
 	    "destroy alt BO") != 0)
 		goto out;
 	bo_alt.gbc_handle = 0;
@@ -490,7 +490,7 @@ main(int argc, char *argv[])
 		(void) memset(&extra, 0, sizeof (extra));
 		extra.gjs_flags = GDI_JOB_FLAG_TEST_STUCK;
 		extra.gjs_token = 999;
-		if (expect_errno(gdi_job_submit(render, &extra), ENOSPC,
+		if (expect_errno(gfx_job_submit(render, &extra), ENOSPC,
 		    "job admission limit") != 0)
 			goto out;
 		/*
@@ -504,7 +504,7 @@ main(int argc, char *argv[])
 			    "token retry while full did not return job\n");
 			goto out;
 		}
-		if (expect_ok(gdi_job_destroy(render, jobs[0].gjs_job_handle),
+		if (expect_ok(gfx_job_destroy(render, jobs[0].gjs_job_handle),
 		    "destroy first job handle") != 0)
 			goto out;
 		jobs[0].gjs_job_handle = 0;
@@ -516,13 +516,13 @@ main(int argc, char *argv[])
 			goto out;
 		}
 		jobs[0] = extra;
-		if (expect_ok(gdi_accel_reset(render, GDI_RESET_FLAG_NONE),
+		if (expect_ok(gfx_accel_reset(render, GDI_RESET_FLAG_NONE),
 		    "reset admission jobs") != 0)
 			goto out;
 		for (i = 0; i < GDI_JOB_MAX_PER_CLIENT; i++) {
-			if (expect_ok(gdi_job_destroy(render,
+			if (expect_ok(gfx_job_destroy(render,
 			    jobs[i].gjs_job_handle), "destroy job") != 0 ||
-			    expect_ok(gdi_sync_destroy(render,
+			    expect_ok(gfx_sync_destroy(render,
 			    jobs[i].gjs_fence_handle), "destroy fence") != 0)
 				goto out;
 		}
@@ -539,11 +539,11 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "idempotent retry mismatch\n");
 		goto out;
 	}
-	if (expect_ok(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	if (expect_ok(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(3000)), "wait idempotent job") != 0)
 		goto out;
-	(void) gdi_job_destroy(render, js.gjs_job_handle);
-	(void) gdi_sync_destroy(render, js.gjs_fence_handle);
+	(void) gfx_job_destroy(render, js.gjs_job_handle);
+	(void) gfx_sync_destroy(render, js.gjs_fence_handle);
 
 	ro_page = mmap(NULL, page_size, PROT_READ | PROT_WRITE,
 	    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -569,17 +569,17 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "retry after copyout failure failed\n");
 		goto out;
 	}
-	if (expect_ok(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	if (expect_ok(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ms(3000)), "wait recovered job") != 0 ||
-	    expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
+	    expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
 	    "query recovered job") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_COMPLETED ||
 	    jq.gjq_token != 201) {
 		(void) fprintf(stderr, "recovered job mismatch\n");
 		goto out;
 	}
-	(void) gdi_job_destroy(render, js.gjs_job_handle);
-	(void) gdi_sync_destroy(render, js.gjs_fence_handle);
+	(void) gfx_job_destroy(render, js.gjs_job_handle);
+	(void) gfx_sync_destroy(render, js.gjs_fence_handle);
 
 	if (client_bytes(render, &cur) != 0 || cur != base) {
 		(void) fprintf(stderr,
@@ -596,15 +596,15 @@ out:
 	if (export_fd >= 0)
 		(void) close(export_fd);
 	if (imported != 0)
-		(void) gdi_sync_destroy(render, imported);
+		(void) gfx_sync_destroy(render, imported);
 	if (bin != 0)
-		(void) gdi_sync_destroy(render, bin);
+		(void) gfx_sync_destroy(render, bin);
 	if (vm != 0)
-		(void) gdi_vm_destroy(render, vm);
+		(void) gfx_vm_destroy(render, vm);
 	if (bo_alt.gbc_handle != 0)
-		(void) gdi_bo_destroy(render, bo_alt.gbc_handle);
+		(void) gfx_bo_destroy(render, bo_alt.gbc_handle);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(render, bo.gbc_handle);
+		(void) gfx_bo_destroy(render, bo.gbc_handle);
 	if (render >= 0)
 		(void) close(render);
 	if (display >= 0)

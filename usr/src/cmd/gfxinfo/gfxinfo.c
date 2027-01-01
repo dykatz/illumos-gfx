@@ -30,7 +30,7 @@ node_type_name(uint32_t node_type)
 int
 main(int argc, char *argv[])
 {
-	gdi_device_info_t info;
+	gfx_device_info_t info;
 	int fd;
 
 	if (argc != 2) {
@@ -43,7 +43,7 @@ main(int argc, char *argv[])
 		perror(argv[1]);
 		return (1);
 	}
-	if (gdi_device_query(fd, &info) != 0) {
+	if (gfx_device_query(fd, &info) != 0) {
 		perror("GDI_IOC_QUERY");
 		(void) close(fd);
 		return (1);

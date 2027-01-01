@@ -163,30 +163,30 @@ main(int argc, char *argv[])
 	render = open_node(render_path);
 	if (display < 0 || render < 0)
 		goto out;
-	if (gdi_bo_accounting(render, "vgfx-core0", &acct) != 0)
+	if (gfx_bo_accounting(render, "vgfx-core0", &acct) != 0)
 		goto out;
 	base = acct.gbz_client_bytes;
 
-	if (gdi_sync_create(render, GDI_SYNC_KIND_FENCE, 0, 0, 0, &cre) != 0) {
+	if (gfx_sync_create(render, GDI_SYNC_KIND_FENCE, 0, 0, 0, &cre) != 0) {
 		(void) fprintf(stderr, "create fence: %s\n", strerror(errno));
 		goto out;
 	}
 	fence = cre.gsc_handle;
-	if (gdi_sync_export(render, fence, GDI_EXPORT_FENCE_RIGHTS, &objid,
+	if (gfx_sync_export(render, fence, GDI_EXPORT_FENCE_RIGHTS, &objid,
 	    &export_fd) != 0) {
 		(void) fprintf(stderr, "export fence: %s\n", strerror(errno));
 		goto out;
 	}
 
 	/* Job and VM bound to the same provider for quarantine checks. */
-	if (gdi_bo_create(render, (uint64_t)page_size * 2, "vgfx-core0",
+	if (gfx_bo_create(render, (uint64_t)page_size * 2, "vgfx-core0",
 	    GDI_EXPORT_BO_RIGHTS, &bo) != 0 ||
-	    gdi_vm_create(render, (uint64_t)page_size * 16, &vmc) != 0) {
+	    gfx_vm_create(render, (uint64_t)page_size * 16, &vmc) != 0) {
 		(void) fprintf(stderr, "vm/job setup: %s\n", strerror(errno));
 		goto out;
 	}
 	vm = vmc.gvc_handle;
-	if (gdi_vm_bind(render, vm, bo.gbc_handle, 0,
+	if (gfx_vm_bind(render, vm, bo.gbc_handle, 0,
 	    (uint64_t)page_size * 2, GDI_VM_PROT_READ, 0, &map) != 0) {
 		(void) fprintf(stderr, "vm bind: %s\n", strerror(errno));
 		goto out;
@@ -195,7 +195,7 @@ main(int argc, char *argv[])
 	js.gjs_vm_handle = vm;
 	js.gjs_bo_handle = bo.gbc_handle;
 	js.gjs_token = 77;
-	if (gdi_job_submit(render, &js) != 0 ||
+	if (gfx_job_submit(render, &js) != 0 ||
 	    js.gjs_state != GDI_JOB_STATE_ACTIVE) {
 		(void) fprintf(stderr, "job submit: %s\n", strerror(errno));
 		goto out;
@@ -205,7 +205,7 @@ main(int argc, char *argv[])
 	jd.gjs_flags = GDI_JOB_FLAG_TEST_DELAYED;
 	jd.gjs_signal_delay_ns = 600ULL * 1000ULL * 1000ULL;
 	jd.gjs_token = 79;
-	if (gdi_job_submit(render, &jd) != 0 ||
+	if (gfx_job_submit(render, &jd) != 0 ||
 	    jd.gjs_state != GDI_JOB_STATE_ACTIVE) {
 		(void) fprintf(stderr, "delayed job submit: %s\n",
 		    strerror(errno));
@@ -213,7 +213,7 @@ main(int argc, char *argv[])
 	}
 	delayed_job = jd.gjs_job_handle;
 	delayed_fence = jd.gjs_fence_handle;
-	if (gdi_sync_export(render, job_fence, GDI_EXPORT_FENCE_RIGHTS,
+	if (gfx_sync_export(render, job_fence, GDI_EXPORT_FENCE_RIGHTS,
 	    &objid, &job_fence_fd) != 0) {
 		(void) fprintf(stderr, "export job fence: %s\n",
 		    strerror(errno));
@@ -228,14 +228,14 @@ main(int argc, char *argv[])
 	if (pid == 0) {
 		uint32_t h;
 
-		if (gdi_sync_import(display, 0, export_fd, &childobj, &rights,
+		if (gfx_sync_import(display, 0, export_fd, &childobj, &rights,
 		    &h) != 0)
 			_exit(EXIT_FAILURE);
 		/*
 		 * The wait must end in EIO when the owning provider is
 		 * withdrawn; it must never hang.
 		 */
-		if (gdi_sync_wait_one(display, h, 0, GDI_SYNC_WAIT_INFINITE)
+		if (gfx_sync_wait_one(display, h, 0, GDI_SYNC_WAIT_INFINITE)
 		    != -1 || errno != EIO)
 			_exit(EXIT_FAILURE);
 		_exit(42);
@@ -248,10 +248,10 @@ main(int argc, char *argv[])
 	if (pid2 == 0) {
 		uint32_t h;
 
-		if (gdi_sync_import(display, 0, job_fence_fd, &childobj,
+		if (gfx_sync_import(display, 0, job_fence_fd, &childobj,
 		    &rights, &h) != 0)
 			_exit(EXIT_FAILURE);
-		if (gdi_sync_wait_one(display, h, 0, GDI_SYNC_WAIT_INFINITE)
+		if (gfx_sync_wait_one(display, h, 0, GDI_SYNC_WAIT_INFINITE)
 		    != -1 || errno != EIO)
 			_exit(EXIT_FAILURE);
 		_exit(42);
@@ -292,58 +292,58 @@ main(int argc, char *argv[])
 		}
 	}
 
-	if (gdi_sync_query(render, fence, &query) != 0 ||
+	if (gfx_sync_query(render, fence, &query) != 0 ||
 	    query.gsq_status != GDI_SYNC_STATUS_ERROR) {
 		(void) fprintf(stderr,
 		    "quarantined fence did not report ERROR\n");
 		goto out;
 	}
-	if (gdi_sync_signal(render, fence, 0) == 0 || errno != ENXIO) {
+	if (gfx_sync_signal(render, fence, 0) == 0 || errno != ENXIO) {
 		(void) fprintf(stderr,
 		    "withdrawn role accepted a new signal\n");
 		goto out;
 	}
 
 	/* Active job terminalized; fence errored; storage still pinned. */
-	if (gdi_job_query(render, job, &jq) != 0 ||
+	if (gfx_job_query(render, job, &jq) != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_ERROR) {
 		(void) fprintf(stderr,
 		    "withdrawn job was not terminalized\n");
 		goto out;
 	}
-	if (gdi_sync_query(render, job_fence, &query) != 0 ||
+	if (gfx_sync_query(render, job_fence, &query) != 0 ||
 	    query.gsq_status != GDI_SYNC_STATUS_ERROR) {
 		(void) fprintf(stderr,
 		    "withdrawn job fence did not report ERROR\n");
 		goto out;
 	}
-	if (gdi_job_query(render, delayed_job, &jq) != 0 ||
+	if (gfx_job_query(render, delayed_job, &jq) != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_ERROR) {
 		(void) fprintf(stderr,
 		    "withdrawn delayed job was not terminalized\n");
 		goto out;
 	}
-	if (gdi_vm_query(render, vm, &vmq) != 0 ||
+	if (gfx_vm_query(render, vm, &vmq) != 0 ||
 	    vmq.gvq_mappings != 1 ||
 	    vmq.gvq_bound_bytes != (uint64_t)page_size * 2) {
 		(void) fprintf(stderr,
 		    "quarantined VM query failed or lost binding\n");
 		goto out;
 	}
-	if (gdi_vm_create(render, (uint64_t)page_size * 16, &vmc) == 0 ||
+	if (gfx_vm_create(render, (uint64_t)page_size * 16, &vmc) == 0 ||
 	    errno != ENXIO) {
 		(void) fprintf(stderr,
 		    "withdrawn role accepted a new VM\n");
 		goto out;
 	}
-	if (gdi_vm_bind(render, vm, bo.gbc_handle,
+	if (gfx_vm_bind(render, vm, bo.gbc_handle,
 	    (uint64_t)page_size * 4, page_size, GDI_VM_PROT_READ, 0,
 	    &map) == 0 || errno != ENXIO) {
 		(void) fprintf(stderr,
 		    "withdrawn role accepted a new VM bind\n");
 		goto out;
 	}
-	if (gdi_accel_reset(render, GDI_RESET_FLAG_NONE) == 0 ||
+	if (gfx_accel_reset(render, GDI_RESET_FLAG_NONE) == 0 ||
 	    errno != ENXIO) {
 		(void) fprintf(stderr,
 		    "withdrawn role accepted a reset\n");
@@ -364,35 +364,35 @@ main(int argc, char *argv[])
 	newrender = open_node(render_path);
 	if (newrender < 0)
 		goto out;
-	if (gdi_sync_create(newrender, GDI_SYNC_KIND_FENCE, 0, 0, 0, &cre) !=
+	if (gfx_sync_create(newrender, GDI_SYNC_KIND_FENCE, 0, 0, 0, &cre) !=
 	    0) {
 		(void) fprintf(stderr, "new provider fence create failed\n");
 		goto out;
 	}
-	if (gdi_sync_destroy(newrender, cre.gsc_handle) != 0) {
+	if (gfx_sync_destroy(newrender, cre.gsc_handle) != 0) {
 		(void) fprintf(stderr, "new provider fence destroy failed\n");
 		goto out;
 	}
-	if (gdi_vm_create(newrender, (uint64_t)page_size * 16, &vmc) != 0) {
+	if (gfx_vm_create(newrender, (uint64_t)page_size * 16, &vmc) != 0) {
 		(void) fprintf(stderr, "new provider VM create failed\n");
 		goto out;
 	}
 	newvm = vmc.gvc_handle;
-	if (gdi_vm_destroy(newrender, newvm) != 0) {
+	if (gfx_vm_destroy(newrender, newvm) != 0) {
 		(void) fprintf(stderr, "new provider VM destroy failed\n");
 		goto out;
 	}
 	newvm = 0;
 
 	/* Quarantine teardown on the old handles and accounting baseline. */
-	if (gdi_vm_unbind(render, vm, 0, (uint64_t)page_size * 2) != 0 ||
-	    gdi_vm_destroy(render, vm) != 0) {
+	if (gfx_vm_unbind(render, vm, 0, (uint64_t)page_size * 2) != 0 ||
+	    gfx_vm_destroy(render, vm) != 0) {
 		(void) fprintf(stderr, "quarantined VM teardown failed\n");
 		goto out;
 	}
 	vm = 0;
-	if (gdi_job_destroy(render, job) != 0 ||
-	    gdi_sync_destroy(render, job_fence) != 0) {
+	if (gfx_job_destroy(render, job) != 0 ||
+	    gfx_sync_destroy(render, job_fence) != 0) {
 		(void) fprintf(stderr, "quarantined job teardown failed\n");
 		goto out;
 	}
@@ -400,25 +400,25 @@ main(int argc, char *argv[])
 	job_fence = 0;
 	/* Give any stale provider timer a chance to fire and be ignored. */
 	(void) usleep(400 * 1000);
-	if (gdi_job_query(render, delayed_job, &jq) != 0 ||
+	if (gfx_job_query(render, delayed_job, &jq) != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_ERROR) {
 		(void) fprintf(stderr,
 		    "late provider timer altered withdrawn job\n");
 		goto out;
 	}
-	if (gdi_job_destroy(render, delayed_job) != 0 ||
-	    gdi_sync_destroy(render, delayed_fence) != 0) {
+	if (gfx_job_destroy(render, delayed_job) != 0 ||
+	    gfx_sync_destroy(render, delayed_fence) != 0) {
 		(void) fprintf(stderr, "delayed job teardown failed\n");
 		goto out;
 	}
 	delayed_job = 0;
 	delayed_fence = 0;
-	if (gdi_bo_destroy(render, bo.gbc_handle) != 0) {
+	if (gfx_bo_destroy(render, bo.gbc_handle) != 0) {
 		(void) fprintf(stderr, "quarantined BO destroy failed\n");
 		goto out;
 	}
 	bo.gbc_handle = 0;
-	if (gdi_bo_accounting(render, "vgfx-core0", &acct) != 0)
+	if (gfx_bo_accounting(render, "vgfx-core0", &acct) != 0)
 		goto out;
 	cur = acct.gbz_client_bytes;
 	if (cur != base) {
@@ -440,23 +440,23 @@ out:
 	if (export_fd >= 0)
 		(void) close(export_fd);
 	if (newvm != 0)
-		(void) gdi_vm_destroy(newrender, newvm);
+		(void) gfx_vm_destroy(newrender, newvm);
 	if (job != 0)
-		(void) gdi_job_destroy(render, job);
+		(void) gfx_job_destroy(render, job);
 	if (job_fence != 0)
-		(void) gdi_sync_destroy(render, job_fence);
+		(void) gfx_sync_destroy(render, job_fence);
 	if (delayed_job != 0)
-		(void) gdi_job_destroy(render, delayed_job);
+		(void) gfx_job_destroy(render, delayed_job);
 	if (delayed_fence != 0)
-		(void) gdi_sync_destroy(render, delayed_fence);
+		(void) gfx_sync_destroy(render, delayed_fence);
 	if (vm != 0)
-		(void) gdi_vm_destroy(render, vm);
+		(void) gfx_vm_destroy(render, vm);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(render, bo.gbc_handle);
+		(void) gfx_bo_destroy(render, bo.gbc_handle);
 	if (fence != 0)
-		(void) gdi_sync_destroy(render, fence);
+		(void) gfx_sync_destroy(render, fence);
 	if (imported != 0)
-		(void) gdi_sync_destroy(display, imported);
+		(void) gfx_sync_destroy(display, imported);
 	if (newrender >= 0)
 		(void) close(newrender);
 	if (render >= 0)

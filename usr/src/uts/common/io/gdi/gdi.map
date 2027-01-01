@@ -20,14 +20,14 @@ SYMBOL_SCOPE {
 		gdi_audio_consumer_disable;
 		gdi_memory_domain_register;
 		gdi_memory_domain_unregister;
-		gdi_core_open;
-		gdi_core_close;
-		gdi_core_ioctl;
-		gdi_core_devmap;
-		gdi_core_poll;
-		gdi_core_attach;
-		gdi_core_detach;
-		gdi_core_getinfo;
+		gdi_gfx_open;
+		gdi_gfx_close;
+		gdi_gfx_ioctl;
+		gdi_gfx_devmap;
+		gdi_gfx_poll;
+		gdi_gfx_attach;
+		gdi_gfx_detach;
+		gdi_gfx_getinfo;
 	local:
 		*;
 };

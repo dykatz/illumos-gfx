@@ -68,7 +68,7 @@ query_fence(int fd, uint32_t fence, uint32_t expect, const char *what)
 	gdi_ioc_sync_query_t sq;
 
 	(void) memset(&sq, 0, sizeof (sq));
-	if (expect_ok(gdi_sync_query(fd, fence, &sq), what) != 0)
+	if (expect_ok(gfx_sync_query(fd, fence, &sq), what) != 0)
 		return (-1);
 	if (sq.gsq_status != expect) {
 		(void) fprintf(stderr, "%s: status %u expected %u\n", what,
@@ -169,11 +169,11 @@ static void
 destroy_handles(int fd, v2_handles_t *h)
 {
 	if (h->commit != 0)
-		(void) gdi_display_commit_destroy(fd, h->commit);
+		(void) gfx_display_commit_destroy(fd, h->commit);
 	if (h->cfence != 0)
-		(void) gdi_sync_destroy(fd, h->cfence);
+		(void) gfx_sync_destroy(fd, h->cfence);
 	if (h->rfence != 0)
-		(void) gdi_sync_destroy(fd, h->rfence);
+		(void) gfx_sync_destroy(fd, h->rfence);
 	(void) memset(h, 0, sizeof (*h));
 }
 
@@ -184,16 +184,16 @@ commit_and_wait(int fd, gdi_ioc_display_commit_t *c, v2_handles_t *h,
 	gdi_ioc_display_commit_query_t q;
 
 	(void) memset(h, 0, sizeof (*h));
-	if (expect_ok(gdi_display_commit(fd, c), what) != 0)
+	if (expect_ok(gfx_display_commit(fd, c), what) != 0)
 		return (-1);
 	h->commit = c->gdc_handle;
 	h->cfence = c->gdc_completion_fence_handle;
 	h->rfence = c->gdc_release_fence_handle;
-	if (expect_ok(gdi_sync_wait_one(fd, h->cfence, 0, FULL_TIMEOUT_NS),
+	if (expect_ok(gfx_sync_wait_one(fd, h->cfence, 0, FULL_TIMEOUT_NS),
 	    "v2 completion") != 0)
 		return (-1);
 	(void) memset(&q, 0, sizeof (q));
-	if (expect_ok(gdi_display_commit_query(fd, h->commit, &q),
+	if (expect_ok(gfx_display_commit_query(fd, h->commit, &q),
 	    "v2 query") != 0 || q.gdcq_state != GDI_DISPLAY_STATE_COMPLETED)
 		return (-1);
 	return (query_fence(fd, h->rfence, GDI_SYNC_STATUS_UNSIGNALED,
@@ -233,13 +233,13 @@ main(int argc, char *argv[])
 
 	/* Wrong-node rejection and malformed header validation. */
 	init_commit(&c, 1, 1);
-	if (expect_errno(gdi_display_topology(r, &topo), ENOTTY,
+	if (expect_errno(gfx_display_topology(r, &topo), ENOTTY,
 	    "render topology v2") != 0 ||
-	    expect_errno(gdi_display_modes(r, 0, &modes), ENOTTY,
+	    expect_errno(gfx_display_modes(r, 0, &modes), ENOTTY,
 	    "render modes v2") != 0 ||
-	    expect_errno(gdi_display_commit(r, &c), ENOTTY,
+	    expect_errno(gfx_display_commit(r, &c), ENOTTY,
 	    "render commit v2") != 0 ||
-	    expect_errno(gdi_display_commit_query(r, 1, &q), ENOTTY,
+	    expect_errno(gfx_display_commit_query(r, 1, &q), ENOTTY,
 	    "render commit query v2") != 0)
 		goto out;
 	(void) memset(&topo, 0, sizeof (topo));
@@ -257,7 +257,7 @@ main(int argc, char *argv[])
 	    EINVAL, "modes v2 version") != 0)
 		goto out;
 
-	if (expect_ok(gdi_display_topology(d, &topo),
+	if (expect_ok(gfx_display_topology(d, &topo),
 	    "display topology v2") != 0)
 		goto out;
 	if (topo.gdt_connector_count != 2 ||
@@ -293,9 +293,9 @@ main(int argc, char *argv[])
 	}
 
 	/* Full mode query: total 3. */
-	if (expect_errno(gdi_display_modes(d, 99, &modes),
+	if (expect_errno(gfx_display_modes(d, 99, &modes),
 	    ENOENT, "modes invalid connector") != 0 ||
-	    expect_ok(gdi_display_modes(d, 0, &modes),
+	    expect_ok(gfx_display_modes(d, 0, &modes),
 	    "modes query") != 0 ||
 	    modes.gdm_count != 3 ||
 	    modes.gdm_modes[0].gdmd_width != 1920 ||
@@ -310,9 +310,9 @@ main(int argc, char *argv[])
 	    GDI_DISPLAY_MODE_FLAG_VRR) == 0)
 		goto out;
 
-	if (expect_ok(gdi_display_owner_acquire(d,
+	if (expect_ok(gfx_display_owner_acquire(d,
 	    GDI_DISPLAY_OWNER_FLAG_NONE, &owner), "v2 owner acquire") != 0 ||
-	    expect_ok(gdi_bo_create(d, FULL_BO_BYTES, "",
+	    expect_ok(gfx_bo_create(d, FULL_BO_BYTES, "",
 	    GDI_EXPORT_BO_RIGHTS, &bo), "v2 BO create") != 0)
 		goto out;
 	m = bo.gbc_handle;
@@ -330,7 +330,7 @@ main(int argc, char *argv[])
 	    GDI_DISPLAY_PLANE_FLAG_ALPHA, 128, 1, GDI_ROTATION_NONE, 8,
 	    GDI_COLOR_SPACE_RGB, GDI_COLORIMETRY_BT709, GDI_TRANSFER_SDR);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit(d, &c), ENOSPC,
+	if (expect_errno(gfx_display_commit(d, &c), ENOSPC,
 	    "v2 scaling limit") != 0)
 		goto out;
 	set_plane(&c, 1, 1, 0, GDI_FORMAT_ARGB8888, m, 0, 64, 64, 128,
@@ -338,7 +338,7 @@ main(int argc, char *argv[])
 	    GDI_DISPLAY_PLANE_FLAG_ALPHA, 128, 1, GDI_ROTATION_90, 8,
 	    GDI_COLOR_SPACE_RGB, GDI_COLORIMETRY_BT709, GDI_TRANSFER_SDR);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_ok(gdi_display_commit(d, &c),
+	if (expect_ok(gfx_display_commit(d, &c),
 	    "v2 multi-plane validate") != 0)
 		goto out;
 	set_plane(&c, 1, 1, 0, GDI_FORMAT_XRGB16161616, m, 0, 64, 64,
@@ -346,7 +346,7 @@ main(int argc, char *argv[])
 	    GDI_ROTATION_NONE, 8, GDI_COLOR_SPACE_RGB,
 	    GDI_COLORIMETRY_BT709, GDI_TRANSFER_SDR);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit(d, &c), ENOTSUP,
+	if (expect_errno(gfx_display_commit(d, &c), ENOTSUP,
 	    "v2 unsupported plane format") != 0)
 		goto out;
 	set_plane(&c, 1, 1, 0, GDI_FORMAT_ARGB8888, m, 0, 64, 64, 128,
@@ -355,19 +355,19 @@ main(int argc, char *argv[])
 	    GDI_COLOR_SPACE_RGB, GDI_COLORIMETRY_BT709, GDI_TRANSFER_SDR);
 	c.gdc_planes[1].gdps_rotation = 0x20;
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit(d, &c), EINVAL,
+	if (expect_errno(gfx_display_commit(d, &c), EINVAL,
 	    "v2 invalid rotation") != 0)
 		goto out;
 	c.gdc_planes[1].gdps_rotation = GDI_ROTATION_NONE;
 	c.gdc_planes[1].gdps_bo_handle = 0xffffU;
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit(d, &c), EBADF,
+	if (expect_errno(gfx_display_commit(d, &c), EBADF,
 	    "v2 invalid BO") != 0)
 		goto out;
 	c.gdc_planes[1].gdps_bo_handle = m;
 	c.gdc_planes[1].gdps_plane_id = 0;
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit(d, &c), EINVAL,
+	if (expect_errno(gfx_display_commit(d, &c), EINVAL,
 	    "v2 duplicate plane") != 0)
 		goto out;
 
@@ -380,7 +380,7 @@ main(int argc, char *argv[])
 	    8, GDI_COLOR_SPACE_RGB, GDI_COLORIMETRY_BT709,
 	    GDI_TRANSFER_SDR);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit(d, &c), ENOTSUP,
+	if (expect_errno(gfx_display_commit(d, &c), ENOTSUP,
 	    "v2 plane head mask") != 0)
 		goto out;
 
@@ -396,7 +396,7 @@ main(int argc, char *argv[])
 	    GDI_COLOR_SPACE_YCBCR420, GDI_COLORIMETRY_BT2020,
 	    GDI_TRANSFER_PQ);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit(d, &c), ENOTSUP,
+	if (expect_errno(gfx_display_commit(d, &c), ENOTSUP,
 	    "v2 VRR range") != 0)
 		goto out;
 
@@ -414,7 +414,7 @@ main(int argc, char *argv[])
 	    GDI_COLOR_SPACE_RGB, GDI_COLORIMETRY_BT709, GDI_TRANSFER_SDR);
 	if (commit_and_wait(d, &c, &a, "v2 commit A") != 0)
 		goto out;
-	if (expect_ok(gdi_display_owner_query(d, &owner),
+	if (expect_ok(gfx_display_owner_query(d, &owner),
 	    "v2 owner A") != 0 || owner.gdo_active_scanouts != 2)
 		goto out;
 
@@ -457,7 +457,7 @@ main(int argc, char *argv[])
 	    GDI_TRANSFER_SDR);
 	if (commit_and_wait(d, &c, &hc, "v2 commit C") != 0)
 		goto out;
-	if (expect_ok(gdi_display_owner_query(d, &owner),
+	if (expect_ok(gfx_display_owner_query(d, &owner),
 	    "v2 owner C") != 0 || owner.gdo_active_scanouts != 3 ||
 	    query_fence(d, b.rfence, GDI_SYNC_STATUS_SIGNALED,
 	    "v2 B release") != 0)
@@ -476,13 +476,13 @@ main(int argc, char *argv[])
 	    GDI_TRANSFER_PQ);
 	if (commit_and_wait(d, &c, &hd, "v2 commit D") != 0)
 		goto out;
-	if (expect_ok(gdi_display_owner_query(d, &owner),
+	if (expect_ok(gfx_display_owner_query(d, &owner),
 	    "v2 owner D") != 0 || owner.gdo_active_scanouts != 3 ||
 	    query_fence(d, hc.rfence, GDI_SYNC_STATUS_UNSIGNALED,
 	    "v2 C release still pinned") != 0)
 		goto out;
-	if (expect_ok(gdi_display_disable(d), "v2 disable") != 0 ||
-	    expect_ok(gdi_display_owner_query(d, &owner),
+	if (expect_ok(gfx_display_disable(d), "v2 disable") != 0 ||
+	    expect_ok(gfx_display_owner_query(d, &owner),
 	    "v2 owner disabled") != 0 || owner.gdo_active_scanouts != 0 ||
 	    query_fence(d, hc.rfence, GDI_SYNC_STATUS_SIGNALED,
 	    "v2 C release") != 0 ||
@@ -497,15 +497,15 @@ main(int argc, char *argv[])
 
 out:
 	if (d >= 0) {
-		(void) gdi_display_disable(d);
-		(void) gdi_display_owner_release(d, &owner);
+		(void) gfx_display_disable(d);
+		(void) gfx_display_owner_release(d, &owner);
 	}
 	destroy_handles(d, &a);
 	destroy_handles(d, &b);
 	destroy_handles(d, &hc);
 	destroy_handles(d, &hd);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(d, bo.gbc_handle);
+		(void) gfx_bo_destroy(d, bo.gbc_handle);
 	if (d >= 0)
 		(void) close(d);
 	if (r >= 0)

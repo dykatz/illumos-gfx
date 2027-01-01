@@ -53,7 +53,7 @@ Contract:
     CEA audio format mask
 - UAPI query: `GDI_IOC_DISPLAY_AUDIO` with `gdi_ioc_display_audio_t`,
   connector ID input and the above descriptor/ELD output.
-- `libgfx` wrapper: `gdi_display_audio(int fd, uint32_t connector_id,
+- `libgfx` wrapper: `gfx_display_audio(int fd, uint32_t connector_id,
   gdi_ioc_display_audio_t *out)`.
 - Display provider callback (display ops version 5):
   `gdo_get_audio(void *priv, uint32_t connector_id,

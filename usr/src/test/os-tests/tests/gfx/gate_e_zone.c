@@ -77,7 +77,7 @@ static int
 zone_local_access(int display, int render)
 {
 	gdi_ioc_display_topology_t topo;
-	gdi_device_info_t info;
+	gfx_device_info_t info;
 	gdi_ioc_bo_create_t bo;
 	gdi_ioc_vm_create_t vmc;
 	gdi_ioc_job_submit_t js;
@@ -92,28 +92,28 @@ zone_local_access(int display, int render)
 	(void) memset(&vmc, 0, sizeof (vmc));
 	(void) memset(&js, 0, sizeof (js));
 	(void) memset(&jq, 0, sizeof (jq));
-	if (expect_ok(gdi_display_topology(display, &topo),
+	if (expect_ok(gfx_display_topology(display, &topo),
 	    "zone display topology") != 0 ||
-	    expect_ok(gdi_accel_query(render, &info),
+	    expect_ok(gfx_accel_query(render, &info),
 	    "zone accel query") != 0 ||
 	    info.gdi_node_type != GDI_NODE_RENDER ||
-	    expect_ok(gdi_bo_create(render, ZONE_BO_BYTES, NULL, 0, &bo),
+	    expect_ok(gfx_bo_create(render, ZONE_BO_BYTES, NULL, 0, &bo),
 	    "zone BO create") != 0 ||
-	    expect_ok(gdi_vm_create(render, ZONE_VM_BYTES, &vmc),
+	    expect_ok(gfx_vm_create(render, ZONE_VM_BYTES, &vmc),
 	    "zone VM create") != 0)
 		goto out;
 	vm = vmc.gvc_handle;
-	if (expect_ok(gdi_vm_bind(render, vm, bo.gbc_handle, ZONE_VA,
+	if (expect_ok(gfx_vm_bind(render, vm, bo.gbc_handle, ZONE_VA,
 	    ZONE_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
 	    "zone VM bind") != 0)
 		goto out;
 	js.gjs_vm_handle = vm;
 	js.gjs_bo_handle = bo.gbc_handle;
 	js.gjs_token = 1;
-	if (expect_ok(gdi_job_submit(render, &js), "zone job submit") != 0 ||
-	    expect_ok(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+	if (expect_ok(gfx_job_submit(render, &js), "zone job submit") != 0 ||
+	    expect_ok(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 	    ZONE_TIMEOUT_NS), "zone job fence") != 0 ||
-	    expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
+	    expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
 	    "zone job query") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_COMPLETED) {
 		(void) fprintf(stderr, "zone job state=%u\n", jq.gjq_state);
@@ -122,13 +122,13 @@ zone_local_access(int display, int render)
 	rc = 0;
 out:
 	if (js.gjs_job_handle != 0)
-		(void) gdi_job_destroy(render, js.gjs_job_handle);
+		(void) gfx_job_destroy(render, js.gjs_job_handle);
 	if (js.gjs_fence_handle != 0)
-		(void) gdi_sync_destroy(render, js.gjs_fence_handle);
+		(void) gfx_sync_destroy(render, js.gjs_fence_handle);
 	if (vm != 0)
-		(void) gdi_vm_destroy(render, vm);
+		(void) gfx_vm_destroy(render, vm);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(render, bo.gbc_handle);
+		(void) gfx_bo_destroy(render, bo.gbc_handle);
 	return (rc);
 }
 
@@ -202,38 +202,38 @@ zone_child(const char *zone_display_path, const char *zone_render_path,
 		goto out;
 
 	/* Cross-zone imports must fail EACCES and create no handles. */
-	if (expect_errno(gdi_bo_import(render, GDI_EXPORT_BO_RIGHTS, bo_fd,
+	if (expect_errno(gfx_bo_import(render, GDI_EXPORT_BO_RIGHTS, bo_fd,
 	    &oid, &rights, &handle), EACCES, "zone BO import render") != 0 ||
 	    handle != ZONE_SENTINEL ||
-	    expect_errno(gdi_bo_import(display, GDI_EXPORT_BO_RIGHTS, bo_fd,
+	    expect_errno(gfx_bo_import(display, GDI_EXPORT_BO_RIGHTS, bo_fd,
 	    &oid, &rights, &handle), EACCES, "zone BO import display") != 0 ||
 	    handle != ZONE_SENTINEL ||
-	    expect_errno(gdi_sync_import(render, GDI_EXPORT_FENCE_RIGHTS,
+	    expect_errno(gfx_sync_import(render, GDI_EXPORT_FENCE_RIGHTS,
 	    sync_fd, &oid, &rights, &handle), EACCES,
 	    "zone fence import render") != 0 ||
 	    handle != ZONE_SENTINEL ||
-	    expect_errno(gdi_sync_import(display, GDI_EXPORT_FENCE_RIGHTS,
+	    expect_errno(gfx_sync_import(display, GDI_EXPORT_FENCE_RIGHTS,
 	    sync_fd, &oid, &rights, &handle), EACCES,
 	    "zone fence import display") != 0 ||
 	    handle != ZONE_SENTINEL ||
-	    expect_errno(gdi_display_lease_import(display,
+	    expect_errno(gfx_display_lease_import(display,
 	    GDI_EXPORT_LEASE_RIGHTS, lease_fd, &oid, &rights, &handle),
 	    EACCES, "zone lease import") != 0 ||
 	    handle != ZONE_SENTINEL ||
-	    expect_errno(gdi_accel_delegation_import(render,
+	    expect_errno(gfx_accel_delegation_import(render,
 	    GDI_EXPORT_DELEGATION_RIGHTS, delegation_fd, &oid, &rights,
 	    &handle), EACCES, "zone delegation import") != 0 ||
 	    handle != ZONE_SENTINEL) {
 		goto out;
 	}
 	/* Verify no failed import left a usable handle behind. */
-	if (expect_errno(gdi_bo_query(render, 1, &bq), EBADF,
+	if (expect_errno(gfx_bo_query(render, 1, &bq), EBADF,
 	    "zone stale BO query") != 0 ||
-	    expect_errno(gdi_sync_query(render, 1, &sq), EBADF,
+	    expect_errno(gfx_sync_query(render, 1, &sq), EBADF,
 	    "zone stale sync query") != 0 ||
-	    expect_errno(gdi_display_lease_query(display, 1, &lq), EBADF,
+	    expect_errno(gfx_display_lease_query(display, 1, &lq), EBADF,
 	    "zone stale lease query") != 0 ||
-	    expect_errno(gdi_accel_delegation_query(render, 1, &dq),
+	    expect_errno(gfx_accel_delegation_query(render, 1, &dq),
 	    EBADF, "zone stale delegation query") != 0)
 		goto out;
 
@@ -270,50 +270,50 @@ same_zone_imports(int display, int render, int bo_fd, int sync_fd,
 	(void) memset(&sq, 0, sizeof (sq));
 	(void) memset(&lq, 0, sizeof (lq));
 	(void) memset(&dq, 0, sizeof (dq));
-	if (expect_ok(gdi_bo_import(render, GDI_EXPORT_BO_RIGHTS, bo_fd,
+	if (expect_ok(gfx_bo_import(render, GDI_EXPORT_BO_RIGHTS, bo_fd,
 	    &oid, &rights, &bo_handle), "global BO import") != 0 ||
-	    expect_ok(gdi_bo_query(render, bo_handle, &bq),
+	    expect_ok(gfx_bo_query(render, bo_handle, &bq),
 	    "global BO query") != 0 ||
-	    expect_ok(gdi_bo_destroy(render, bo_handle),
+	    expect_ok(gfx_bo_destroy(render, bo_handle),
 	    "global BO import destroy") != 0)
 		goto out;
 	bo_handle = 0;
-	if (expect_ok(gdi_sync_import(render, GDI_EXPORT_FENCE_RIGHTS, sync_fd,
+	if (expect_ok(gfx_sync_import(render, GDI_EXPORT_FENCE_RIGHTS, sync_fd,
 	    &oid, &rights, &sync_handle), "global fence import") != 0 ||
-	    expect_ok(gdi_sync_query(render, sync_handle, &sq),
+	    expect_ok(gfx_sync_query(render, sync_handle, &sq),
 	    "global fence query") != 0 ||
-	    expect_ok(gdi_sync_destroy(render, sync_handle),
+	    expect_ok(gfx_sync_destroy(render, sync_handle),
 	    "global fence import destroy") != 0)
 		goto out;
 	sync_handle = 0;
-	if (expect_ok(gdi_display_lease_import(display, GDI_EXPORT_LEASE_RIGHTS,
+	if (expect_ok(gfx_display_lease_import(display, GDI_EXPORT_LEASE_RIGHTS,
 	    lease_fd, &oid, &rights, &lease_handle),
 	    "global lease import") != 0 ||
-	    expect_ok(gdi_display_lease_query(display, lease_handle, &lq),
+	    expect_ok(gfx_display_lease_query(display, lease_handle, &lq),
 	    "global lease query") != 0 ||
-	    expect_ok(gdi_display_lease_destroy(display, lease_handle),
+	    expect_ok(gfx_display_lease_destroy(display, lease_handle),
 	    "global lease import destroy") != 0)
 		goto out;
 	lease_handle = 0;
-	if (expect_ok(gdi_accel_delegation_import(render,
+	if (expect_ok(gfx_accel_delegation_import(render,
 	    GDI_EXPORT_DELEGATION_RIGHTS, delegation_fd, &oid, &rights,
 	    &delegation_handle), "global delegation import") != 0 ||
-	    expect_ok(gdi_accel_delegation_query(render, delegation_handle,
+	    expect_ok(gfx_accel_delegation_query(render, delegation_handle,
 	    &dq), "global delegation query") != 0 ||
-	    expect_ok(gdi_accel_delegation_destroy(render,
+	    expect_ok(gfx_accel_delegation_destroy(render,
 	    delegation_handle), "global delegation import destroy") != 0)
 		goto out;
 	delegation_handle = 0;
 	rc = 0;
 out:
 	if (bo_handle != 0)
-		(void) gdi_bo_destroy(render, bo_handle);
+		(void) gfx_bo_destroy(render, bo_handle);
 	if (sync_handle != 0)
-		(void) gdi_sync_destroy(render, sync_handle);
+		(void) gfx_sync_destroy(render, sync_handle);
 	if (lease_handle != 0)
-		(void) gdi_display_lease_destroy(display, lease_handle);
+		(void) gfx_display_lease_destroy(display, lease_handle);
 	if (delegation_handle != 0)
-		(void) gdi_accel_delegation_destroy(render,
+		(void) gfx_accel_delegation_destroy(render,
 		    delegation_handle);
 	return (rc);
 }
@@ -374,29 +374,29 @@ main(int argc, char *argv[])
 	if (display < 0 || render < 0)
 		goto out;
 
-	if (expect_ok(gdi_bo_create(render, ZONE_BO_BYTES, NULL, 0, &bo),
+	if (expect_ok(gfx_bo_create(render, ZONE_BO_BYTES, NULL, 0, &bo),
 	    "global BO create") != 0 ||
-	    expect_ok(gdi_bo_export(render, bo.gbc_handle,
+	    expect_ok(gfx_bo_export(render, bo.gbc_handle,
 	    GDI_EXPORT_BO_RIGHTS, &oid, &bo_fd), "global BO export") != 0 ||
-	    expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
+	    expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &sc), "global sync create") != 0 ||
-	    expect_ok(gdi_sync_export(render, sc.gsc_handle,
+	    expect_ok(gfx_sync_export(render, sc.gsc_handle,
 	    GDI_EXPORT_FENCE_RIGHTS, &oid, &sync_fd),
 	    "global sync export") != 0 ||
-	    expect_ok(gdi_display_owner_acquire(display, 0, &owner),
+	    expect_ok(gfx_display_owner_acquire(display, 0, &owner),
 	    "global display owner acquire") != 0 ||
-	    expect_ok(gdi_display_lease_create(display, 0, &lease),
+	    expect_ok(gfx_display_lease_create(display, 0, &lease),
 	    "global lease create") != 0)
 		goto out;
 	lease_handle = lease.gdl_handle;
-	if (expect_ok(gdi_display_lease_export(display, lease.gdl_handle,
+	if (expect_ok(gfx_display_lease_export(display, lease.gdl_handle,
 	    GDI_EXPORT_LEASE_RIGHTS, &oid, &lease_fd),
 	    "global lease export") != 0 ||
-	    expect_ok(gdi_accel_delegation_create(render,
+	    expect_ok(gfx_accel_delegation_create(render,
 	    GDI_DELEGATION_CAP_RESET, &dlg), "global delegation create") != 0)
 		goto out;
 	delegation_handle = dlg.gdlg_handle;
-	if (expect_ok(gdi_accel_delegation_export(render, dlg.gdlg_handle,
+	if (expect_ok(gfx_accel_delegation_export(render, dlg.gdlg_handle,
 	    GDI_EXPORT_DELEGATION_RIGHTS, &oid, &delegation_fd),
 	    "global delegation export") != 0)
 		goto out;
@@ -461,16 +461,16 @@ out:
 	if (delegation_fd >= 0)
 		(void) close(delegation_fd);
 	if (lease_handle != 0 && display >= 0)
-		(void) gdi_display_lease_destroy(display, lease_handle);
+		(void) gfx_display_lease_destroy(display, lease_handle);
 	if (owner.gdo_present && display >= 0)
-		(void) gdi_display_owner_release(display, &owner);
+		(void) gfx_display_owner_release(display, &owner);
 	if (delegation_handle != 0 && render >= 0)
-		(void) gdi_accel_delegation_destroy(render,
+		(void) gfx_accel_delegation_destroy(render,
 		    delegation_handle);
 	if (sc.gsc_handle != 0 && render >= 0)
-		(void) gdi_sync_destroy(render, sc.gsc_handle);
+		(void) gfx_sync_destroy(render, sc.gsc_handle);
 	if (bo.gbc_handle != 0 && render >= 0)
-		(void) gdi_bo_destroy(render, bo.gbc_handle);
+		(void) gfx_bo_destroy(render, bo.gbc_handle);
 	if (render >= 0)
 		(void) close(render);
 	if (display >= 0)

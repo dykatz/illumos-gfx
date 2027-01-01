@@ -81,16 +81,16 @@ submit(int fd, uint32_t vm, uint32_t bo, uint32_t flags, uint64_t token,
 	js->gjs_token = token;
 	js->gjs_signal_delay_ns = delay_ns;
 	js->gjs_timeout_ns = timeout_ns;
-	return (expect_ok(gdi_job_submit(fd, js), "job submit"));
+	return (expect_ok(gfx_job_submit(fd, js), "job submit"));
 }
 
 static void
 finish(int fd, gdi_ioc_job_submit_t *js)
 {
 	if (js->gjs_job_handle != 0)
-		(void) gdi_job_destroy(fd, js->gjs_job_handle);
+		(void) gfx_job_destroy(fd, js->gjs_job_handle);
 	if (js->gjs_fence_handle != 0)
-		(void) gdi_sync_destroy(fd, js->gjs_fence_handle);
+		(void) gfx_sync_destroy(fd, js->gjs_fence_handle);
 	(void) memset(js, 0, sizeof (*js));
 }
 
@@ -125,15 +125,15 @@ main(int argc, char *argv[])
 	render = open_node(render_path);
 	if (render < 0)
 		goto out;
-	if (expect_ok(gdi_bo_accounting(render, "vgfx-core0", &base),
+	if (expect_ok(gfx_bo_accounting(render, "vgfx-core0", &base),
 	    "baseline accounting") != 0 ||
-	    expect_ok(gdi_bo_create(render, SOAK_BO_BYTES, NULL, 0, &bo),
+	    expect_ok(gfx_bo_create(render, SOAK_BO_BYTES, NULL, 0, &bo),
 	    "BO create") != 0 ||
-	    expect_ok(gdi_vm_create(render, SOAK_VM_BYTES, &vmc),
+	    expect_ok(gfx_vm_create(render, SOAK_VM_BYTES, &vmc),
 	    "VM create") != 0)
 		goto out;
 	vm = vmc.gvc_handle;
-	if (expect_ok(gdi_vm_bind(render, vm, bo.gbc_handle, SOAK_VA,
+	if (expect_ok(gfx_vm_bind(render, vm, bo.gbc_handle, SOAK_VA,
 	    SOAK_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
 	    "initial bind") != 0)
 		goto out;
@@ -143,9 +143,9 @@ main(int argc, char *argv[])
 
 		if (submit(render, vm, bo.gbc_handle,
 		    GDI_JOB_FLAG_TEST_DELAYED, token, ms(1), 0, &js) != 0 ||
-		    expect_ok(gdi_sync_wait_one(render, js.gjs_fence_handle, 0,
+		    expect_ok(gfx_sync_wait_one(render, js.gjs_fence_handle, 0,
 		    SOAK_TIMEOUT_NS), "normal fence") != 0 ||
-		    expect_ok(gdi_job_query(render, js.gjs_job_handle, &jq),
+		    expect_ok(gfx_job_query(render, js.gjs_job_handle, &jq),
 		    "normal query") != 0 ||
 		    jq.gjq_state != GDI_JOB_STATE_COMPLETED) {
 			finish(render, &js);
@@ -158,10 +158,10 @@ main(int argc, char *argv[])
 			if (submit(render, vm, bo.gbc_handle,
 			    GDI_JOB_FLAG_TEST_FAULT, token + 1, 0, 0,
 			    &js) != 0 ||
-			    expect_errno(gdi_sync_wait_one(render,
+			    expect_errno(gfx_sync_wait_one(render,
 			    js.gjs_fence_handle, 0, SOAK_TIMEOUT_NS), EIO,
 			    "fault fence") != 0 ||
-			    expect_ok(gdi_job_query(render,
+			    expect_ok(gfx_job_query(render,
 			    js.gjs_job_handle, &jq), "fault query") != 0 ||
 			    jq.gjq_state != GDI_JOB_STATE_ERROR) {
 				finish(render, &js);
@@ -174,10 +174,10 @@ main(int argc, char *argv[])
 			if (submit(render, vm, bo.gbc_handle,
 			    GDI_JOB_FLAG_TEST_STUCK, token + 2, 0, ms(20),
 			    &js) != 0 ||
-			    expect_errno(gdi_sync_wait_one(render,
+			    expect_errno(gfx_sync_wait_one(render,
 			    js.gjs_fence_handle, 0, SOAK_TIMEOUT_NS), EIO,
 			    "timeout fence") != 0 ||
-			    expect_ok(gdi_job_query(render,
+			    expect_ok(gfx_job_query(render,
 			    js.gjs_job_handle, &jq), "timeout query") != 0 ||
 			    jq.gjq_state != GDI_JOB_STATE_ERROR) {
 				finish(render, &js);
@@ -190,9 +190,9 @@ main(int argc, char *argv[])
 			if (submit(render, vm, bo.gbc_handle,
 			    GDI_JOB_FLAG_TEST_STUCK, token + 3, 0, 0,
 			    &js) != 0 ||
-			    expect_ok(gdi_job_cancel(render,
+			    expect_ok(gfx_job_cancel(render,
 			    js.gjs_job_handle), "cancel stuck") != 0 ||
-			    expect_ok(gdi_job_query(render,
+			    expect_ok(gfx_job_query(render,
 			    js.gjs_job_handle, &jq), "cancel query") != 0 ||
 			    jq.gjq_state != GDI_JOB_STATE_CANCELED) {
 				finish(render, &js);
@@ -202,17 +202,17 @@ main(int argc, char *argv[])
 			cancels++;
 		}
 		if ((i % 11) == 10) {
-			if (expect_ok(gdi_vm_bind(render, vm, bo.gbc_handle,
+			if (expect_ok(gfx_vm_bind(render, vm, bo.gbc_handle,
 			    SOAK_VA2, SOAK_BO_BYTES,
 			    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map2),
 			    "extra bind") != 0 ||
-			    expect_ok(gdi_vm_unbind(render, vm, SOAK_VA2,
+			    expect_ok(gfx_vm_unbind(render, vm, SOAK_VA2,
 			    SOAK_BO_BYTES), "extra unbind") != 0)
 				goto out;
 			remaps++;
 		}
 		if ((i % 13) == 12) {
-			if (expect_ok(gdi_vm_bind(render, vm, bo.gbc_handle,
+			if (expect_ok(gfx_vm_bind(render, vm, bo.gbc_handle,
 			    SOAK_VA, SOAK_BO_BYTES,
 			    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE,
 			    GDI_VM_BIND_REPLACE, &map), "replace bind") != 0)
@@ -220,16 +220,16 @@ main(int argc, char *argv[])
 			remaps++;
 		}
 	}
-	if (expect_ok(gdi_vm_query(render, vm, &vmq),
+	if (expect_ok(gfx_vm_query(render, vm, &vmq),
 	    "final VM query") != 0 || vmq.gvq_mappings != 1 ||
-	    expect_ok(gdi_vm_destroy(render, vm), "VM destroy") != 0)
+	    expect_ok(gfx_vm_destroy(render, vm), "VM destroy") != 0)
 		goto out;
 	vm = 0;
-	if (expect_ok(gdi_bo_destroy(render, bo.gbc_handle),
+	if (expect_ok(gfx_bo_destroy(render, bo.gbc_handle),
 	    "BO destroy") != 0)
 		goto out;
 	bo.gbc_handle = 0;
-	if (expect_ok(gdi_bo_accounting(render, "vgfx-core0", &end),
+	if (expect_ok(gfx_bo_accounting(render, "vgfx-core0", &end),
 	    "final accounting") != 0 ||
 	    end.gbz_client_bytes != base.gbz_client_bytes ||
 	    end.gbz_global_bytes != base.gbz_global_bytes) {
@@ -242,9 +242,9 @@ main(int argc, char *argv[])
 	rc = EXIT_SUCCESS;
 out:
 	if (vm != 0 && render >= 0)
-		(void) gdi_vm_destroy(render, vm);
+		(void) gfx_vm_destroy(render, vm);
 	if (bo.gbc_handle != 0 && render >= 0)
-		(void) gdi_bo_destroy(render, bo.gbc_handle);
+		(void) gfx_bo_destroy(render, bo.gbc_handle);
 	if (render >= 0)
 		(void) close(render);
 	return (rc);

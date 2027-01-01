@@ -119,7 +119,7 @@ main(int argc, char *argv[])
 	display = open_node(display_path);
 	if (display < 0)
 		goto out;
-	if (expect_ok(gdi_display_topology(display, &topo),
+	if (expect_ok(gfx_display_topology(display, &topo),
 	    "display topology") != 0 || topo.gdt_connector_count == 0)
 		goto out;
 
@@ -127,7 +127,7 @@ main(int argc, char *argv[])
 		uint32_t connector_id = topo.gdt_connectors[i].gdcd_id;
 
 		(void) memset(&modes, 0, sizeof (modes));
-		if (expect_ok(gdi_display_modes(display, connector_id,
+		if (expect_ok(gfx_display_modes(display, connector_id,
 		    &modes), "display modes") != 0)
 			goto out;
 		if (modes.gdm_size != sizeof (modes) ||
@@ -168,7 +168,7 @@ main(int argc, char *argv[])
 		goto out;
 	}
 
-	if (expect_errno(gdi_display_modes(display,
+	if (expect_errno(gfx_display_modes(display,
 	    topo.gdt_connector_count + 100, &modes), ENOENT,
 	    "invalid connector modes") != 0)
 		goto out;

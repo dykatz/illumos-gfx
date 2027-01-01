@@ -69,9 +69,9 @@ static void
 finish_job(int fd, gdi_ioc_job_submit_t *js)
 {
 	if (js->gjs_job_handle != 0)
-		(void) gdi_job_destroy(fd, js->gjs_job_handle);
+		(void) gfx_job_destroy(fd, js->gjs_job_handle);
 	if (js->gjs_fence_handle != 0)
-		(void) gdi_sync_destroy(fd, js->gjs_fence_handle);
+		(void) gfx_sync_destroy(fd, js->gjs_fence_handle);
 	(void) memset(js, 0, sizeof (*js));
 }
 
@@ -86,7 +86,7 @@ submit_job(int fd, uint32_t queue, uint32_t vm, uint32_t bo, uint32_t flags,
 	js->gjs_flags = flags;
 	js->gjs_token = token;
 	js->gjs_timeout_ns = timeout_ns;
-	return (gdi_job_submit(fd, js));
+	return (gfx_job_submit(fd, js));
 }
 
 static int
@@ -95,14 +95,14 @@ wait_job(int fd, gdi_ioc_job_submit_t *js, uint32_t expect_state)
 	gdi_ioc_job_query_t jq;
 
 	if (expect_state == GDI_JOB_STATE_COMPLETED) {
-		if (expect_ok(gdi_sync_wait_one(fd, js->gjs_fence_handle, 0,
+		if (expect_ok(gfx_sync_wait_one(fd, js->gjs_fence_handle, 0,
 		    ENG_TIMEOUT_NS), "job fence") != 0)
 			return (-1);
-	} else if (expect_errno(gdi_sync_wait_one(fd, js->gjs_fence_handle,
+	} else if (expect_errno(gfx_sync_wait_one(fd, js->gjs_fence_handle,
 	    0, ENG_TIMEOUT_NS), EIO, "error job fence") != 0) {
 		return (-1);
 	}
-	if (expect_ok(gdi_job_query(fd, js->gjs_job_handle, &jq),
+	if (expect_ok(gfx_job_query(fd, js->gjs_job_handle, &jq),
 	    "job query") != 0 || jq.gjq_state != expect_state) {
 		(void) fprintf(stderr, "job state=%u expected=%u\n",
 		    jq.gjq_state, expect_state);
@@ -123,7 +123,7 @@ test_engines_and_queues(int fd)
 	(void) memset(&eq, 0, sizeof (eq));
 	(void) memset(&qc, 0, sizeof (qc));
 	(void) memset(&qq, 0, sizeof (qq));
-	if (expect_ok(gdi_engine_query(fd, &eq), "engine query") != 0)
+	if (expect_ok(gfx_engine_query(fd, &eq), "engine query") != 0)
 		return (-1);
 	if (eq.geq_count != 2 ||
 	    eq.geq_engines[0].gei_id != 0 ||
@@ -143,26 +143,26 @@ test_engines_and_queues(int fd)
 		(void) fprintf(stderr, "unexpected engine descriptors\n");
 		return (-1);
 	}
-	if (expect_errno(gdi_queue_create(fd, 2, 0, 4, &qc), ENOENT,
+	if (expect_errno(gfx_queue_create(fd, 2, 0, 4, &qc), ENOENT,
 	    "unknown engine") != 0 ||
-	    expect_ok(gdi_queue_create(fd, 1, 0, 4, &qc),
+	    expect_ok(gfx_queue_create(fd, 1, 0, 4, &qc),
 	    "engine 1 queue") != 0)
 		return (-1);
 	q1 = qc.gqc_handle;
-	if (expect_ok(gdi_queue_query(fd, q1, &qq), "engine 1 queue query") !=
+	if (expect_ok(gfx_queue_query(fd, q1, &qq), "engine 1 queue query") !=
 	    0 || qq.gqq_engine != 1 || qq.gqq_priority != 0 ||
 	    qq.gqq_depth != 4 || qq.gqq_pending != 0) {
 		(void) fprintf(stderr, "unexpected engine 1 queue query\n");
 		goto out;
 	}
-	if (expect_ok(gdi_queue_destroy(fd, q1), "destroy engine 1 queue") !=
+	if (expect_ok(gfx_queue_destroy(fd, q1), "destroy engine 1 queue") !=
 	    0)
 		goto out;
 	q1 = 0;
 	rc = 0;
 out:
 	if (q1 != 0)
-		(void) gdi_queue_destroy(fd, q1);
+		(void) gfx_queue_destroy(fd, q1);
 	return (rc);
 }
 
@@ -186,14 +186,14 @@ test_engine_jobs(int fd)
 	(void) memset(&bo, 0, sizeof (bo));
 	(void) memset(&vmc, 0, sizeof (vmc));
 	(void) memset(&js, 0, sizeof (js));
-	if (expect_ok(gdi_queue_create(fd, 0, 0, 4, &qc0),
+	if (expect_ok(gfx_queue_create(fd, 0, 0, 4, &qc0),
 	    "engine 0 queue") != 0 ||
-	    expect_ok(gdi_queue_create(fd, 1, 0, 4, &qc1),
+	    expect_ok(gfx_queue_create(fd, 1, 0, 4, &qc1),
 	    "engine 1 queue") != 0)
 		goto out;
 	q0 = qc0.gqc_handle;
 	q1 = qc1.gqc_handle;
-	if (expect_ok(gdi_bo_create(fd, ENG_BO_BYTES, NULL, 0, &bo),
+	if (expect_ok(gfx_bo_create(fd, ENG_BO_BYTES, NULL, 0, &bo),
 	    "BO create") != 0)
 		goto out;
 	words = mmap(NULL, (size_t)bo.gbc_alloc_size,
@@ -231,11 +231,11 @@ test_engine_jobs(int fd)
 	finish_job(fd, &js);
 
 	/* PPGTT path on both engines using the same VM mapping. */
-	if (expect_ok(gdi_vm_create(fd, ENG_VM_BYTES, &vmc),
+	if (expect_ok(gfx_vm_create(fd, ENG_VM_BYTES, &vmc),
 	    "VM create") != 0)
 		goto out;
 	vm = vmc.gvc_handle;
-	if (expect_ok(gdi_vm_bind(fd, vm, bo.gbc_handle, ENG_VA,
+	if (expect_ok(gfx_vm_bind(fd, vm, bo.gbc_handle, ENG_VA,
 	    ENG_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
 	    "VM bind") != 0)
 		goto out;
@@ -269,13 +269,13 @@ out:
 	if (words != NULL)
 		(void) munmap((void *)words, (size_t)bo.gbc_alloc_size);
 	if (vm != 0)
-		(void) gdi_vm_destroy(fd, vm);
+		(void) gfx_vm_destroy(fd, vm);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(fd, bo.gbc_handle);
+		(void) gfx_bo_destroy(fd, bo.gbc_handle);
 	if (q1 != 0)
-		(void) gdi_queue_destroy(fd, q1);
+		(void) gfx_queue_destroy(fd, q1);
 	if (q0 != 0)
-		(void) gdi_queue_destroy(fd, q0);
+		(void) gfx_queue_destroy(fd, q0);
 	return (rc);
 }
 
@@ -295,14 +295,14 @@ test_engine_faults(int fd)
 	(void) memset(&qc1, 0, sizeof (qc1));
 	(void) memset(&bo, 0, sizeof (bo));
 	(void) memset(&js, 0, sizeof (js));
-	if (expect_ok(gdi_queue_create(fd, 0, 0, 4, &qc0),
+	if (expect_ok(gfx_queue_create(fd, 0, 0, 4, &qc0),
 	    "fault engine 0 queue") != 0 ||
-	    expect_ok(gdi_queue_create(fd, 1, 0, 4, &qc1),
+	    expect_ok(gfx_queue_create(fd, 1, 0, 4, &qc1),
 	    "fault engine 1 queue") != 0)
 		goto out;
 	q0 = qc0.gqc_handle;
 	q1 = qc1.gqc_handle;
-	if (expect_ok(gdi_bo_create(fd, ENG_BO_BYTES, NULL, 0, &bo),
+	if (expect_ok(gfx_bo_create(fd, ENG_BO_BYTES, NULL, 0, &bo),
 	    "fault BO create") != 0)
 		goto out;
 	words = mmap(NULL, (size_t)bo.gbc_alloc_size,
@@ -320,7 +320,7 @@ test_engine_faults(int fd)
 	if (expect_ok(submit_job(fd, q1, 0, bo.gbc_handle,
 	    GDI_JOB_FLAG_TEST_STUCK, 0xc001, 0, &js),
 	    "engine 1 stuck submit") != 0 ||
-	    expect_ok(gdi_job_cancel(fd, js.gjs_job_handle),
+	    expect_ok(gfx_job_cancel(fd, js.gjs_job_handle),
 	    "engine 1 cancel") != 0 ||
 	    wait_job(fd, &js, GDI_JOB_STATE_CANCELED) != 0)
 		goto out;
@@ -373,11 +373,11 @@ out:
 	if (words != NULL)
 		(void) munmap((void *)words, (size_t)bo.gbc_alloc_size);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(fd, bo.gbc_handle);
+		(void) gfx_bo_destroy(fd, bo.gbc_handle);
 	if (q1 != 0)
-		(void) gdi_queue_destroy(fd, q1);
+		(void) gfx_queue_destroy(fd, q1);
 	if (q0 != 0)
-		(void) gdi_queue_destroy(fd, q0);
+		(void) gfx_queue_destroy(fd, q0);
 	return (rc);
 }
 

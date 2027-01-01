@@ -71,9 +71,9 @@ static void
 finish_job(int fd, gdi_ioc_job_submit_t *js)
 {
 	if (js->gjs_job_handle != 0)
-		(void) gdi_job_destroy(fd, js->gjs_job_handle);
+		(void) gfx_job_destroy(fd, js->gjs_job_handle);
 	if (js->gjs_fence_handle != 0)
-		(void) gdi_sync_destroy(fd, js->gjs_fence_handle);
+		(void) gfx_sync_destroy(fd, js->gjs_fence_handle);
 	(void) memset(js, 0, sizeof (*js));
 }
 
@@ -86,7 +86,7 @@ submit_job(int fd, uint32_t vm, uint32_t bo, uint32_t flags, uint64_t token,
 	js->gjs_bo_handle = bo;
 	js->gjs_flags = flags;
 	js->gjs_token = token;
-	if (expect_ok(gdi_job_submit(fd, js), "job submit") != 0)
+	if (expect_ok(gfx_job_submit(fd, js), "job submit") != 0)
 		return (-1);
 	return (0);
 }
@@ -107,14 +107,14 @@ run_job(int fd, uint32_t vm, uint32_t bo, uint32_t flags, uint64_t token,
 	if (submit_job(fd, vm, bo, flags, token, &js) != 0)
 		return (-1);
 	if (expect_error) {
-		if (expect_errno(gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
+		if (expect_errno(gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
 		    FM_TIMEOUT_NS), EIO, "error fence") != 0)
 			goto out;
-	} else if (expect_ok(gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	} else if (expect_ok(gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
 	    FM_TIMEOUT_NS), "normal fence") != 0) {
 		goto out;
 	}
-	if (expect_ok(gdi_job_query(fd, js.gjs_job_handle, &jq),
+	if (expect_ok(gfx_job_query(fd, js.gjs_job_handle, &jq),
 	    "job query") != 0)
 		goto out;
 	state = jq.gjq_state;
@@ -155,7 +155,7 @@ main(int argc, char *argv[])
 	render = open_node(render_path);
 	if (render < 0)
 		goto out;
-	if (expect_ok(gdi_bo_create(render, FM_BO_BYTES, NULL, 0, &bo),
+	if (expect_ok(gfx_bo_create(render, FM_BO_BYTES, NULL, 0, &bo),
 	    "BO create") != 0)
 		goto out;
 	words = mmap(NULL, (size_t)bo.gbc_alloc_size,
@@ -166,15 +166,15 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "mmap: %s\n", strerror(errno));
 		goto out;
 	}
-	if (expect_ok(gdi_vm_create(render, FM_VM_BYTES, &vmc),
+	if (expect_ok(gfx_vm_create(render, FM_VM_BYTES, &vmc),
 	    "VM create") != 0)
 		goto out;
 	vm = vmc.gvc_handle;
-	if (expect_ok(gdi_vm_bind(render, vm, bo.gbc_handle, FM_VA,
+	if (expect_ok(gfx_vm_bind(render, vm, bo.gbc_handle, FM_VA,
 	    FM_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
 	    "VM bind") != 0)
 		goto out;
-	if (expect_ok(gdi_accel_delegation_create(render,
+	if (expect_ok(gfx_accel_delegation_create(render,
 	    GDI_DELEGATION_CAP_RESET, &dlg), "reset delegation") != 0)
 		goto out;
 
@@ -190,7 +190,7 @@ main(int argc, char *argv[])
 	    0x6003, words, FM_STOP_FAIL_MAGIC, 1) != 0 ||
 	    run_job(render, vm, bo.gbc_handle, GDI_JOB_FLAG_NONE,
 	    0x6004, words, 0x33333333U, 1) != 0 ||
-	    expect_ok(gdi_accel_reset(render, GDI_RESET_FLAG_NONE),
+	    expect_ok(gfx_accel_reset(render, GDI_RESET_FLAG_NONE),
 	    "reset after stop failure") != 0 ||
 	    run_job(render, vm, bo.gbc_handle, GDI_JOB_FLAG_NONE,
 	    0x6005, words, 0x44444444U, 0) != 0)
@@ -208,7 +208,7 @@ main(int argc, char *argv[])
 	    0x6008, words, FM_RESET_FAIL_MAGIC, 1) != 0 ||
 	    run_job(render, vm, bo.gbc_handle, GDI_JOB_FLAG_NONE,
 	    0x6009, words, 0x66666666U, 1) != 0 ||
-	    expect_ok(gdi_accel_reset(render, GDI_RESET_FLAG_NONE),
+	    expect_ok(gfx_accel_reset(render, GDI_RESET_FLAG_NONE),
 	    "reset after reset failure") != 0 ||
 	    run_job(render, vm, bo.gbc_handle, GDI_JOB_FLAG_NONE,
 	    0x600a, words, 0x77777777U, 0) != 0)
@@ -219,19 +219,19 @@ main(int argc, char *argv[])
 	words[1] = 0;
 	if (submit_job(render, vm, bo.gbc_handle, GDI_JOB_FLAG_TEST_STUCK,
 	    0x600b, &stuck) != 0 ||
-	    expect_errno(gdi_accel_reset(render, GDI_RESET_FLAG_TEST_FAIL),
+	    expect_errno(gfx_accel_reset(render, GDI_RESET_FLAG_TEST_FAIL),
 	    EIO, "failed reset") != 0)
 		goto out;
-	if (expect_ok(gdi_job_query(render, stuck.gjs_job_handle, &jq),
+	if (expect_ok(gfx_job_query(render, stuck.gjs_job_handle, &jq),
 	    "query after failed reset") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_ACTIVE) {
 		(void) fprintf(stderr, "failed reset state=%u\n",
 		    jq.gjq_state);
 		goto out;
 	}
-	if (expect_ok(gdi_accel_reset(render, GDI_RESET_FLAG_NONE),
+	if (expect_ok(gfx_accel_reset(render, GDI_RESET_FLAG_NONE),
 	    "reset recovery") != 0 ||
-	    expect_ok(gdi_job_query(render, stuck.gjs_job_handle, &jq),
+	    expect_ok(gfx_job_query(render, stuck.gjs_job_handle, &jq),
 	    "query after reset") != 0 ||
 	    jq.gjq_state != GDI_JOB_STATE_ERROR) {
 		(void) fprintf(stderr, "reset recovery state=%u\n",
@@ -248,13 +248,13 @@ main(int argc, char *argv[])
 out:
 	finish_job(render, &stuck);
 	if (dlg.gdlg_handle != 0)
-		(void) gdi_accel_delegation_destroy(render, dlg.gdlg_handle);
+		(void) gfx_accel_delegation_destroy(render, dlg.gdlg_handle);
 	if (words != NULL)
 		(void) munmap((void *)words, (size_t)bo.gbc_alloc_size);
 	if (vm != 0)
-		(void) gdi_vm_destroy(render, vm);
+		(void) gfx_vm_destroy(render, vm);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(render, bo.gbc_handle);
+		(void) gfx_bo_destroy(render, bo.gbc_handle);
 	if (render >= 0)
 		(void) close(render);
 	return (rc);

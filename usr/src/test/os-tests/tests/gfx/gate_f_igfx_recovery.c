@@ -132,7 +132,7 @@ query_fence(int fd, uint32_t fence_handle, uint32_t expect,
 	gdi_ioc_sync_query_t sq;
 
 	(void) memset(&sq, 0, sizeof (sq));
-	if (expect_ok(gdi_sync_query(fd, fence_handle, &sq), what) != 0)
+	if (expect_ok(gfx_sync_query(fd, fence_handle, &sq), what) != 0)
 		return (-1);
 	if (sq.gsq_status != expect) {
 		(void) fprintf(stderr, "%s: status %u, expected %u\n",
@@ -157,7 +157,7 @@ do_commit(recovery_ctx_t *ctx, uint32_t selected, uint32_t bo_handle,
 	}
 	set_plane(&c, selected, selected, bo_handle, width, height, stride, 0,
 	    GDI_FORMAT_XRGB8888);
-	if (expect_ok(gdi_display_commit(ctx->display, &c),
+	if (expect_ok(gfx_display_commit(ctx->display, &c),
 	    "scanout commit") != 0)
 		return (-1);
 	idx = ctx->count++;
@@ -166,19 +166,19 @@ do_commit(recovery_ctx_t *ctx, uint32_t selected, uint32_t bo_handle,
 	ctx->rfences[idx] = c.gdc_release_fence_handle;
 	*rfencep = c.gdc_release_fence_handle;
 
-	if (expect_ok(gdi_sync_wait_one(ctx->display,
+	if (expect_ok(gfx_sync_wait_one(ctx->display,
 	    c.gdc_completion_fence_handle, 0,
 	    IGFX_RECOVERY_TIMEOUT_NS), "scanout completion") != 0)
 		return (-1);
 	(void) memset(&cq, 0, sizeof (cq));
-	if (expect_ok(gdi_display_commit_query(ctx->display,
+	if (expect_ok(gfx_display_commit_query(ctx->display,
 	    c.gdc_handle, &cq), "commit query") != 0 ||
 	    cq.gdcq_state != GDI_DISPLAY_STATE_COMPLETED) {
 		(void) fprintf(stderr, "scanout commit state mismatch\n");
 		return (-1);
 	}
 	(void) memset(&owner, 0, sizeof (owner));
-	if (expect_ok(gdi_display_owner_query(ctx->display, &owner),
+	if (expect_ok(gfx_display_owner_query(ctx->display, &owner),
 	    "owner query") != 0 || owner.gdo_active_scanouts != 1) {
 		(void) fprintf(stderr, "active scanout count mismatch\n");
 		return (-1);
@@ -206,7 +206,7 @@ do_failed_commit(recovery_ctx_t *ctx, uint32_t selected,
 	set_plane(&c, selected, selected, bo_handle, width, height, stride, 0,
 	    GDI_FORMAT_XRGB8888);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL;
-	if (expect_ok(gdi_display_commit(ctx->display, &c),
+	if (expect_ok(gfx_display_commit(ctx->display, &c),
 	    "injected failing commit") != 0)
 		return (-1);
 	idx = ctx->count++;
@@ -214,12 +214,12 @@ do_failed_commit(recovery_ctx_t *ctx, uint32_t selected,
 	ctx->cfences[idx] = c.gdc_completion_fence_handle;
 	ctx->rfences[idx] = c.gdc_release_fence_handle;
 
-	if (expect_errno(gdi_sync_wait_one(ctx->display,
+	if (expect_errno(gfx_sync_wait_one(ctx->display,
 	    c.gdc_completion_fence_handle, 0, IGFX_RECOVERY_TIMEOUT_NS),
 	    EIO, "injected commit completion") != 0)
 		return (-1);
 	(void) memset(&cq, 0, sizeof (cq));
-	if (expect_ok(gdi_display_commit_query(ctx->display,
+	if (expect_ok(gfx_display_commit_query(ctx->display,
 	    c.gdc_handle, &cq), "injected commit query") != 0 ||
 	    cq.gdcq_state != GDI_DISPLAY_STATE_ERROR) {
 		(void) fprintf(stderr, "injected commit state mismatch\n");
@@ -232,7 +232,7 @@ do_failed_commit(recovery_ctx_t *ctx, uint32_t selected,
 	    "preserved active release fence") != 0)
 		return (-1);
 	(void) memset(&owner, 0, sizeof (owner));
-	if (expect_ok(gdi_display_owner_query(ctx->display, &owner),
+	if (expect_ok(gfx_display_owner_query(ctx->display, &owner),
 	    "owner query") != 0 || owner.gdo_active_scanouts != 1) {
 		(void) fprintf(stderr,
 		    "failed replacement changed active scanout\n");
@@ -248,17 +248,17 @@ cleanup_ctx(recovery_ctx_t *ctx)
 
 	for (i = 0; i < ctx->count; i++) {
 		if (ctx->commits[i] != 0) {
-			(void) gdi_display_commit_destroy(ctx->display,
+			(void) gfx_display_commit_destroy(ctx->display,
 			    ctx->commits[i]);
 			ctx->commits[i] = 0;
 		}
 		if (ctx->cfences[i] != 0) {
-			(void) gdi_sync_destroy(ctx->display,
+			(void) gfx_sync_destroy(ctx->display,
 			    ctx->cfences[i]);
 			ctx->cfences[i] = 0;
 		}
 		if (ctx->rfences[i] != 0) {
-			(void) gdi_sync_destroy(ctx->display,
+			(void) gfx_sync_destroy(ctx->display,
 			    ctx->rfences[i]);
 			ctx->rfences[i] = 0;
 		}
@@ -326,7 +326,7 @@ main(int argc, char *argv[])
 	if (display < 0)
 		goto out;
 	ctx.display = display;
-	if (expect_ok(gdi_display_topology(display, &topo),
+	if (expect_ok(gfx_display_topology(display, &topo),
 	    "display topology") != 0)
 		goto out;
 	for (i = 0; i < topo.gdt_connector_count; i++) {
@@ -341,10 +341,10 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "no connected display connector\n");
 		goto out;
 	}
-	if (expect_ok(gdi_display_owner_acquire(display,
+	if (expect_ok(gfx_display_owner_acquire(display,
 	    GDI_DISPLAY_OWNER_FLAG_NONE, &owner), "owner acquire") != 0)
 		goto out;
-	if (expect_ok(gdi_bo_accounting(display, "", &acct_base),
+	if (expect_ok(gfx_bo_accounting(display, "", &acct_base),
 	    "BO accounting baseline") != 0)
 		goto out;
 
@@ -356,7 +356,7 @@ main(int argc, char *argv[])
 			max_bytes = bytes;
 	}
 	max_bytes = ((max_bytes + 4095ULL) & ~4095ULL) + 4096ULL;
-	if (expect_ok(gdi_bo_create(display, max_bytes, "",
+	if (expect_ok(gfx_bo_create(display, max_bytes, "",
 	    GDI_EXPORT_BO_RIGHTS, &bo), "display BO create") != 0)
 		goto out;
 	map = mmap(NULL, (size_t)bo.gbc_alloc_size,
@@ -379,7 +379,7 @@ main(int argc, char *argv[])
 		set_plane(&c, selected, selected, bo.gbc_handle, w, h, s,
 		    0, GDI_FORMAT_XRGB8888);
 		c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-		if (gdi_display_commit(display, &c) == 0) {
+		if (gfx_display_commit(display, &c) == 0) {
 			width = w;
 			height = h;
 			stride = s;
@@ -398,7 +398,7 @@ main(int argc, char *argv[])
 			goto out;
 		if (write_ready_file(ready_path) != 0)
 			goto out;
-		if (expect_ok(gdi_sync_wait_one(display, rfence, 0,
+		if (expect_ok(gfx_sync_wait_one(display, rfence, 0,
 		    IGFX_RECOVERY_TIMEOUT_NS), "withdrawal release") != 0)
 			goto out;
 		(void) printf("gate-f-igfx-recovery: ok withdrawal\n");
@@ -410,8 +410,8 @@ main(int argc, char *argv[])
 	if (do_commit(&ctx, selected, bo.gbc_handle, width, height, stride,
 	    &rfence) != 0)
 		goto out;
-	if (expect_ok(gdi_display_disable(display), "display disable") != 0 ||
-	    expect_ok(gdi_display_owner_query(display, &owner),
+	if (expect_ok(gfx_display_disable(display), "display disable") != 0 ||
+	    expect_ok(gfx_display_owner_query(display, &owner),
 	    "owner query") != 0 || owner.gdo_active_scanouts != 0 ||
 	    query_fence(display, rfence, GDI_SYNC_STATUS_SIGNALED,
 	    "disabled release fence") != 0) {
@@ -424,15 +424,15 @@ main(int argc, char *argv[])
 	    &rfence) != 0)
 		goto out;
 	(void) memset(&owner, 0, sizeof (owner));
-	if (expect_ok(gdi_display_owner_query(display, &owner),
+	if (expect_ok(gfx_display_owner_query(display, &owner),
 	    "owner query") != 0) {
 		(void) fprintf(stderr, "reset owner query failed\n");
 		goto out;
 	}
 	reset_before = owner.gdo_reset_count;
-	if (expect_ok(gdi_display_reset(display,
+	if (expect_ok(gfx_display_reset(display,
 	    GDI_DISPLAY_RESET_FLAG_NONE), "display reset") != 0 ||
-	    expect_ok(gdi_display_owner_query(display, &owner),
+	    expect_ok(gfx_display_owner_query(display, &owner),
 	    "owner query") != 0 ||
 	    owner.gdo_reset_count != reset_before + 1 ||
 	    owner.gdo_active_scanouts != 0 ||
@@ -446,9 +446,9 @@ main(int argc, char *argv[])
 	if (do_commit(&ctx, selected, bo.gbc_handle, width, height, stride,
 	    &rfence) != 0)
 		goto out;
-	if (expect_ok(gdi_display_set_power(display,
+	if (expect_ok(gfx_display_set_power(display,
 	    GDI_DISPLAY_POWER_OFF), "power off") != 0 ||
-	    expect_ok(gdi_display_owner_query(display, &owner),
+	    expect_ok(gfx_display_owner_query(display, &owner),
 	    "owner query") != 0 || owner.gdo_powered != 0 ||
 	    owner.gdo_active_scanouts != 0 ||
 	    query_fence(display, rfence, GDI_SYNC_STATUS_SIGNALED,
@@ -456,16 +456,16 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "power-off recovery mismatch\n");
 		goto out;
 	}
-	if (expect_ok(gdi_display_set_power(display,
+	if (expect_ok(gfx_display_set_power(display,
 	    GDI_DISPLAY_POWER_ON), "power on") != 0 ||
-	    expect_ok(gdi_display_owner_query(display, &owner),
+	    expect_ok(gfx_display_owner_query(display, &owner),
 	    "owner query") != 0 || owner.gdo_powered != 1) {
 		(void) fprintf(stderr, "power-on recovery mismatch\n");
 		goto out;
 	}
 	if (do_commit(&ctx, selected, bo.gbc_handle, width, height, stride,
 	    &rfence) != 0 ||
-	    expect_ok(gdi_display_disable(display), "final disable") != 0) {
+	    expect_ok(gfx_display_disable(display), "final disable") != 0) {
 		(void) fprintf(stderr, "post-power-on recovery mismatch\n");
 		goto out;
 	}
@@ -476,9 +476,9 @@ main(int argc, char *argv[])
 	    do_failed_commit(&ctx, selected, bo.gbc_handle, width, height,
 	    stride, rfence) != 0)
 		goto out;
-	if (expect_ok(gdi_display_disable(display),
+	if (expect_ok(gfx_display_disable(display),
 	    "disable after failed replacement") != 0 ||
-	    expect_ok(gdi_display_owner_query(display, &owner),
+	    expect_ok(gfx_display_owner_query(display, &owner),
 	    "owner query") != 0 || owner.gdo_active_scanouts != 0 ||
 	    query_fence(display, rfence, GDI_SYNC_STATUS_SIGNALED,
 	    "preserved scanout release fence") != 0) {
@@ -491,9 +491,9 @@ main(int argc, char *argv[])
 	for (i = 0; i < 8; i++) {
 		if (do_commit(&ctx, selected, bo.gbc_handle, width, height,
 		    stride, &rfence) != 0 ||
-		    expect_ok(gdi_display_disable(display),
+		    expect_ok(gfx_display_disable(display),
 		    "cycle disable") != 0 ||
-		    expect_ok(gdi_display_owner_query(display, &owner),
+		    expect_ok(gfx_display_owner_query(display, &owner),
 		    "owner query") != 0 || owner.gdo_active_scanouts != 0 ||
 		    query_fence(display, rfence, GDI_SYNC_STATUS_SIGNALED,
 		    "cycle release fence") != 0) {
@@ -510,10 +510,10 @@ main(int argc, char *argv[])
 		map = NULL;
 	}
 	if (bo.gbc_handle != 0) {
-		(void) gdi_bo_destroy(display, bo.gbc_handle);
+		(void) gfx_bo_destroy(display, bo.gbc_handle);
 		bo.gbc_handle = 0;
 	}
-	if (expect_ok(gdi_bo_accounting(display, "", &acct_now),
+	if (expect_ok(gfx_bo_accounting(display, "", &acct_now),
 	    "BO accounting final") != 0 ||
 	    acct_now.gbz_client_bytes != acct_base.gbz_client_bytes ||
 	    acct_now.gbz_domain_bytes != acct_base.gbz_domain_bytes ||
@@ -539,9 +539,9 @@ out:
 	if (map != NULL)
 		(void) munmap((void *)map, (size_t)bo.gbc_alloc_size);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(display, bo.gbc_handle);
+		(void) gfx_bo_destroy(display, bo.gbc_handle);
 	if (display >= 0) {
-		(void) gdi_display_owner_release(display, &owner);
+		(void) gfx_display_owner_release(display, &owner);
 		(void) close(display);
 	}
 	return (rc);

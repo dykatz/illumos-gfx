@@ -123,7 +123,7 @@ query_fence(int fd, uint32_t fence, uint32_t expect, const char *what)
 	gdi_ioc_sync_query_t sq;
 
 	(void) memset(&sq, 0, sizeof (sq));
-	if (expect_ok(gdi_sync_query(fd, fence, &sq), what) != 0)
+	if (expect_ok(gfx_sync_query(fd, fence, &sq), what) != 0)
 		return (-1);
 	if (sq.gsq_status != expect) {
 		(void) fprintf(stderr, "%s: status %u expected %u\n", what,
@@ -165,7 +165,7 @@ main(int argc, char *argv[])
 		    strerror(errno));
 		goto out;
 	}
-	if (expect_ok(gdi_display_topology(d, &topo),
+	if (expect_ok(gfx_display_topology(d, &topo),
 	    "igfx features topology") != 0)
 		goto out;
 	if (topo.gdt_connector_count == 0 ||
@@ -202,12 +202,12 @@ main(int argc, char *argv[])
 	}
 	overlay = topo.gdt_connector_count + connector;
 	cursor = 2U * topo.gdt_connector_count + connector;
-	if (expect_ok(gdi_display_modes(d, connector, &modes),
+	if (expect_ok(gfx_display_modes(d, connector, &modes),
 	    "igfx features modes") != 0 || modes.gdm_count == 0)
 		goto out;
-	if (expect_ok(gdi_display_owner_acquire(d,
+	if (expect_ok(gfx_display_owner_acquire(d,
 	    GDI_DISPLAY_OWNER_FLAG_NONE, &owner), "igfx features owner") != 0 ||
-	    expect_ok(gdi_bo_create(d, IGFX_FEAT_BO_BYTES, "",
+	    expect_ok(gfx_bo_create(d, IGFX_FEAT_BO_BYTES, "",
 	    GDI_EXPORT_BO_RIGHTS, &bo), "igfx features BO") != 0)
 		goto out;
 
@@ -224,7 +224,7 @@ main(int argc, char *argv[])
 	    GDI_DISPLAY_PLANE_FLAG_PRIMARY, 255, 0, GDI_ROTATION_NONE, 8,
 	    GDI_COLOR_SPACE_RGB, GDI_COLORIMETRY_BT709, GDI_TRANSFER_SDR);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit(d, &c), ENOTSUP,
+	if (expect_errno(gfx_display_commit(d, &c), ENOTSUP,
 	    "igfx features unsupported format") != 0)
 		goto out;
 
@@ -245,7 +245,7 @@ main(int argc, char *argv[])
 	    GDI_DISPLAY_PLANE_FLAG_ALPHA, 128, 1, GDI_ROTATION_NONE, 8,
 	    GDI_COLOR_SPACE_RGB, GDI_COLORIMETRY_BT709, GDI_TRANSFER_SDR);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit(d, &c), ENOSPC,
+	if (expect_errno(gfx_display_commit(d, &c), ENOSPC,
 	    "igfx features scaling limit") != 0)
 		goto out;
 
@@ -262,7 +262,7 @@ main(int argc, char *argv[])
 	    GDI_DISPLAY_PLANE_FLAG_PRIMARY, 255, 0, GDI_ROTATION_NONE, 10,
 	    GDI_COLOR_SPACE_RGB, GDI_COLORIMETRY_BT709, GDI_TRANSFER_SDR);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_ok(gdi_display_commit(d, &c),
+	if (expect_ok(gfx_display_commit(d, &c),
 	    "igfx features 10-bit validate") != 0)
 		goto out;
 
@@ -284,7 +284,7 @@ main(int argc, char *argv[])
 		    GDI_ROTATION_NONE, 8, GDI_COLOR_SPACE_RGB,
 		    GDI_COLORIMETRY_BT709, GDI_TRANSFER_SDR);
 		c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-		if (expect_errno(gdi_display_commit(d, &c), ENOTSUP,
+		if (expect_errno(gfx_display_commit(d, &c), ENOTSUP,
 		    "igfx features VRR unsupported") != 0)
 			goto out;
 	}
@@ -310,7 +310,7 @@ main(int argc, char *argv[])
 		    GDI_ROTATION_NONE, 10, GDI_COLOR_SPACE_RGB,
 		    GDI_COLORIMETRY_BT2020, GDI_TRANSFER_PQ);
 		c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-		if (expect_errno(gdi_display_commit(d, &c), ENOTSUP,
+		if (expect_errno(gfx_display_commit(d, &c), ENOTSUP,
 		    "igfx features HDR unsupported") != 0)
 			goto out;
 	}
@@ -337,24 +337,24 @@ main(int argc, char *argv[])
 	    64, 64, 256, 0x910000ULL, GDI_DISPLAY_PLANE_FLAG_CURSOR,
 	    255, 2, GDI_ROTATION_NONE, 8, GDI_COLOR_SPACE_RGB,
 	    GDI_COLORIMETRY_BT709, GDI_TRANSFER_SDR);
-	if (expect_ok(gdi_display_commit(d, &c),
+	if (expect_ok(gfx_display_commit(d, &c),
 	    "igfx features multi-plane commit") != 0)
 		goto out;
 	commit = c.gdc_handle;
 	cfence = c.gdc_completion_fence_handle;
 	rfence = c.gdc_release_fence_handle;
-	if (expect_ok(gdi_sync_wait_one(d, cfence, 0,
+	if (expect_ok(gfx_sync_wait_one(d, cfence, 0,
 	    IGFX_FEAT_TIMEOUT_NS), "igfx features completion") != 0 ||
-	    expect_ok(gdi_display_commit_query(d, commit, &q),
+	    expect_ok(gfx_display_commit_query(d, commit, &q),
 	    "igfx features query") != 0 ||
 	    q.gdcq_state != GDI_DISPLAY_STATE_COMPLETED ||
 	    q.gdcq_plane_count != 3 || q.gdcq_head_count != 1 ||
-	    expect_ok(gdi_display_owner_query(d, &owner),
+	    expect_ok(gfx_display_owner_query(d, &owner),
 	    "igfx features owner query") != 0 ||
 	    owner.gdo_active_scanouts != 3 ||
 	    query_fence(d, rfence, GDI_SYNC_STATUS_UNSIGNALED,
 	    "igfx features active release") != 0 ||
-	    expect_ok(gdi_display_disable(d), "igfx features disable") != 0 ||
+	    expect_ok(gfx_display_disable(d), "igfx features disable") != 0 ||
 	    query_fence(d, rfence, GDI_SYNC_STATUS_SIGNALED,
 	    "igfx features disabled release") != 0)
 		goto out;
@@ -366,18 +366,18 @@ main(int argc, char *argv[])
 
 out:
 	if (d >= 0) {
-		(void) gdi_display_disable(d);
+		(void) gfx_display_disable(d);
 		if (owner.gdo_caller_owner)
-			(void) gdi_display_owner_release(d, &owner);
+			(void) gfx_display_owner_release(d, &owner);
 	}
 	if (commit != 0)
-		(void) gdi_display_commit_destroy(d, commit);
+		(void) gfx_display_commit_destroy(d, commit);
 	if (cfence != 0)
-		(void) gdi_sync_destroy(d, cfence);
+		(void) gfx_sync_destroy(d, cfence);
 	if (rfence != 0)
-		(void) gdi_sync_destroy(d, rfence);
+		(void) gfx_sync_destroy(d, rfence);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(d, bo.gbc_handle);
+		(void) gfx_bo_destroy(d, bo.gbc_handle);
 	if (d >= 0)
 		(void) close(d);
 	return (rc);

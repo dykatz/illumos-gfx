@@ -66,7 +66,7 @@ find_selected(int fd, gdi_ioc_display_topology_t *topo,
 {
 	uint32_t i;
 
-	if (expect_ok(gdi_display_topology(fd, topo),
+	if (expect_ok(gfx_display_topology(fd, topo),
 	    "display topology") != 0)
 		return (-1);
 	for (i = 0; i < topo->gdt_connector_count; i++) {
@@ -86,7 +86,7 @@ connector_status(int fd, uint32_t connector_id, uint32_t *statusp)
 	gdi_ioc_display_topology_t topo;
 	uint32_t i;
 
-	if (expect_ok(gdi_display_topology(fd, &topo),
+	if (expect_ok(gfx_display_topology(fd, &topo),
 	    "display topology") != 0)
 		return (-1);
 	for (i = 0; i < topo.gdt_connector_count; i++) {
@@ -106,7 +106,7 @@ drain_events(int fd)
 	gdi_ioc_display_event_read_t er;
 
 	do {
-		if (expect_ok(gdi_display_event_read(fd, &er),
+		if (expect_ok(gfx_display_event_read(fd, &er),
 		    "display event read") != 0)
 			return (-1);
 	} while (er.ger_count != 0);
@@ -166,7 +166,7 @@ query_fence(int fd, uint32_t fence, uint32_t expect, const char *what)
 	gdi_ioc_sync_query_t sq;
 
 	(void) memset(&sq, 0, sizeof (sq));
-	if (expect_ok(gdi_sync_query(fd, fence, &sq), what) != 0)
+	if (expect_ok(gfx_sync_query(fd, fence, &sq), what) != 0)
 		return (-1);
 	if (sq.gsq_status != expect) {
 		(void) fprintf(stderr, "%s: status %u, expected %u\n",
@@ -185,24 +185,24 @@ commit_scanout(int display, uint32_t selected, uint32_t bo_handle,
 	gdi_ioc_display_owner_t owner;
 
 	set_plane(&c, selected, bo_handle, mode);
-	if (expect_ok(gdi_display_commit(display, &c),
+	if (expect_ok(gfx_display_commit(display, &c),
 	    "hotplug scanout commit") != 0)
 		return (-1);
 	h->commit = c.gdc_handle;
 	h->cfence = c.gdc_completion_fence_handle;
 	h->rfence = c.gdc_release_fence_handle;
-	if (expect_ok(gdi_sync_wait_one(display, h->cfence, 0,
+	if (expect_ok(gfx_sync_wait_one(display, h->cfence, 0,
 	    IGFX_HOTPLUG_TIMEOUT_NS), "hotplug scanout completion") != 0)
 		return (-1);
 	(void) memset(&cq, 0, sizeof (cq));
-	if (expect_ok(gdi_display_commit_query(display, h->commit, &cq),
+	if (expect_ok(gfx_display_commit_query(display, h->commit, &cq),
 	    "hotplug commit query") != 0 ||
 	    cq.gdcq_state != GDI_DISPLAY_STATE_COMPLETED) {
 		(void) fprintf(stderr, "hotplug commit state mismatch\n");
 		return (-1);
 	}
 	(void) memset(&owner, 0, sizeof (owner));
-	if (expect_ok(gdi_display_owner_query(display, &owner),
+	if (expect_ok(gfx_display_owner_query(display, &owner),
 	    "hotplug owner query") != 0 || owner.gdo_active_scanouts != 1) {
 		(void) fprintf(stderr, "hotplug active scanout mismatch\n");
 		return (-1);
@@ -224,7 +224,7 @@ wait_events(int display, uint32_t selected, uint32_t commit_id,
 	boolean_t saw_release = B_FALSE;
 
 	for (iter = 0; iter < timeout_s * 10; iter++) {
-		if (expect_ok(gdi_display_event_read(display, &er),
+		if (expect_ok(gfx_display_event_read(display, &er),
 		    "display event read") != 0)
 			return (-1);
 		for (i = 0; i < er.ger_count; i++) {
@@ -276,11 +276,11 @@ cleanup_handles(int display, hotplug_handles_t *h, uint32_t count)
 
 	for (i = 0; i < count; i++) {
 		if (h[i].commit != 0)
-			(void) gdi_display_commit_destroy(display, h[i].commit);
+			(void) gfx_display_commit_destroy(display, h[i].commit);
 		if (h[i].cfence != 0)
-			(void) gdi_sync_destroy(display, h[i].cfence);
+			(void) gfx_sync_destroy(display, h[i].cfence);
 		if (h[i].rfence != 0)
-			(void) gdi_sync_destroy(display, h[i].rfence);
+			(void) gfx_sync_destroy(display, h[i].rfence);
 	}
 }
 
@@ -337,7 +337,7 @@ main(int argc, char *argv[])
 	}
 	if (find_selected(display, &topo, &selected) != 0)
 		goto out;
-	if (expect_ok(gdi_display_modes(display, selected, &modes),
+	if (expect_ok(gfx_display_modes(display, selected, &modes),
 	    "display modes") != 0)
 		goto out;
 	if (modes.gdm_count == 0) {
@@ -354,7 +354,7 @@ main(int argc, char *argv[])
 		goto out;
 	}
 
-	if (expect_ok(gdi_display_owner_acquire(display,
+	if (expect_ok(gfx_display_owner_acquire(display,
 	    GDI_DISPLAY_OWNER_FLAG_NONE, &owner), "owner acquire") != 0)
 		goto out;
 	for (i = 0; i < modes.gdm_count; i++) {
@@ -365,7 +365,7 @@ main(int argc, char *argv[])
 			max_bytes = bytes;
 	}
 	max_bytes = ((max_bytes + 4095ULL) & ~4095ULL) + 4096ULL;
-	if (expect_ok(gdi_bo_create(display, max_bytes, "",
+	if (expect_ok(gfx_bo_create(display, max_bytes, "",
 	    GDI_EXPORT_BO_RIGHTS, &bo), "display BO create") != 0)
 		goto out;
 	map = mmap(NULL, (size_t)bo.gbc_alloc_size,
@@ -396,7 +396,7 @@ main(int argc, char *argv[])
 	    "disconnect release fence") != 0)
 		goto out;
 	(void) memset(&owner, 0, sizeof (owner));
-	if (expect_ok(gdi_display_owner_query(display, &owner),
+	if (expect_ok(gfx_display_owner_query(display, &owner),
 	    "disconnect owner query") != 0 ||
 	    owner.gdo_active_scanouts != 0) {
 		(void) fprintf(stderr,
@@ -408,14 +408,14 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "topology still connected\n");
 		goto out;
 	}
-	if (expect_ok(gdi_display_modes(display, selected, &modes),
+	if (expect_ok(gfx_display_modes(display, selected, &modes),
 	    "disconnected modes") != 0 || modes.gdm_count != 0) {
 		(void) fprintf(stderr, "modes remain while disconnected\n");
 		goto out;
 	}
 	set_plane(&c, selected, bo.gbc_handle, mode);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit(display, &c), ENXIO,
+	if (expect_errno(gfx_display_commit(display, &c), ENXIO,
 	    "disconnected validate") != 0)
 		goto out;
 
@@ -430,7 +430,7 @@ main(int argc, char *argv[])
 		goto out;
 	}
 	(void) memset(&modes, 0, sizeof (modes));
-	if (expect_ok(gdi_display_modes(display, selected, &modes),
+	if (expect_ok(gfx_display_modes(display, selected, &modes),
 	    "reconnected modes") != 0 || modes.gdm_count == 0) {
 		(void) fprintf(stderr, "modes not restored after reconnect\n");
 		goto out;
@@ -439,7 +439,7 @@ main(int argc, char *argv[])
 	if (commit_scanout(display, selected, bo.gbc_handle, mode,
 	    &h[1]) != 0)
 		goto out;
-	if (expect_ok(gdi_display_disable(display),
+	if (expect_ok(gfx_display_disable(display),
 	    "reconnected disable") != 0)
 		goto out;
 	if (query_fence(display, h[1].rfence, GDI_SYNC_STATUS_SIGNALED,
@@ -451,12 +451,12 @@ main(int argc, char *argv[])
 
 out:
 	if (display >= 0)
-		(void) gdi_display_disable(display);
+		(void) gfx_display_disable(display);
 	cleanup_handles(display, h, 2);
 	if (map != NULL)
 		(void) munmap((void *)map, (size_t)bo.gbc_alloc_size);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(display, bo.gbc_handle);
+		(void) gfx_bo_destroy(display, bo.gbc_handle);
 	if (display >= 0)
 		(void) close(display);
 	return (rc);

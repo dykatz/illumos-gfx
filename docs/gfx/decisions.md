@@ -232,7 +232,7 @@ acceptance and Gate I ABI stabilization remain open.
   withdrawal terminalizes commits, releases scanout, clears ownership and
   posts `OWNER_CHANGED`/`DISPLAY_LOST` events.
 - Display role counters are exposed through `GDI_IOC_DISPLAY_STATS` (version
-  1, `gdi_ioc_display_stats_t`, `libgfx` `gdi_display_stats()`): topology
+  1, `gdi_ioc_display_stats_t`, `libgfx` `gfx_display_stats()`): topology
   generation, owner/power/scanout state, reset count, pending/active commits,
   commits created/completed/failed, power-off count, revoked leases, dropped
   events and event-queue high-water mark. No kernel pointers or client

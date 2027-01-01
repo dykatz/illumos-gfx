@@ -102,7 +102,7 @@ query_fence(int fd, uint32_t fence, uint32_t expect, const char *what)
 	gdi_ioc_sync_query_t sq;
 
 	(void) memset(&sq, 0, sizeof (sq));
-	if (expect_ok(gdi_sync_query(fd, fence, &sq), what) != 0)
+	if (expect_ok(gfx_sync_query(fd, fence, &sq), what) != 0)
 		return (-1);
 	if (sq.gsq_status != expect) {
 		(void) fprintf(stderr, "%s: status %u, expected %u\n",
@@ -121,24 +121,24 @@ commit_mode(int display, uint32_t selected, uint32_t bo_handle,
 	gdi_ioc_display_owner_t owner;
 
 	set_plane(&cm, selected, bo_handle, mode);
-	if (expect_ok(gdi_display_commit(display, &cm),
+	if (expect_ok(gfx_display_commit(display, &cm),
 	    "stress commit") != 0)
 		return (-1);
 	h->commit = cm.gdc_handle;
 	h->cfence = cm.gdc_completion_fence_handle;
 	h->rfence = cm.gdc_release_fence_handle;
-	if (expect_ok(gdi_sync_wait_one(display, h->cfence, 0,
+	if (expect_ok(gfx_sync_wait_one(display, h->cfence, 0,
 	    IGFX_STRESS_TIMEOUT_NS), "stress completion") != 0)
 		return (-1);
 	(void) memset(&cq, 0, sizeof (cq));
-	if (expect_ok(gdi_display_commit_query(display, h->commit, &cq),
+	if (expect_ok(gfx_display_commit_query(display, h->commit, &cq),
 	    "stress commit query") != 0 ||
 	    cq.gdcq_state != GDI_DISPLAY_STATE_COMPLETED) {
 		(void) fprintf(stderr, "stress commit state mismatch\n");
 		return (-1);
 	}
 	(void) memset(&owner, 0, sizeof (owner));
-	if (expect_ok(gdi_display_owner_query(display, &owner),
+	if (expect_ok(gfx_display_owner_query(display, &owner),
 	    "stress owner query") != 0 || owner.gdo_active_scanouts != 1) {
 		(void) fprintf(stderr, "stress active scanout mismatch\n");
 		return (-1);
@@ -151,11 +151,11 @@ static void
 destroy_handles(int display, stress_handles_t *h)
 {
 	if (h->commit != 0)
-		(void) gdi_display_commit_destroy(display, h->commit);
+		(void) gfx_display_commit_destroy(display, h->commit);
 	if (h->cfence != 0)
-		(void) gdi_sync_destroy(display, h->cfence);
+		(void) gfx_sync_destroy(display, h->cfence);
 	if (h->rfence != 0)
-		(void) gdi_sync_destroy(display, h->rfence);
+		(void) gfx_sync_destroy(display, h->rfence);
 	(void) memset(h, 0, sizeof (*h));
 }
 
@@ -165,10 +165,10 @@ import_bo(int dst, int src, uint32_t src_handle, uint32_t *dst_handle)
 	uint32_t oid, rights;
 	int fd;
 
-	if (gdi_bo_export(src, src_handle, GDI_EXPORT_BO_RIGHTS, &oid,
+	if (gfx_bo_export(src, src_handle, GDI_EXPORT_BO_RIGHTS, &oid,
 	    &fd) != 0)
 		return (-1);
-	if (gdi_bo_import(dst, 0, fd, &oid, &rights, dst_handle) != 0) {
+	if (gfx_bo_import(dst, 0, fd, &oid, &rights, dst_handle) != 0) {
 		(void) close(fd);
 		return (-1);
 	}
@@ -186,7 +186,7 @@ event_read_all(int fd, uint32_t *total, uint32_t *dropped, uint64_t *last_seq)
 	*dropped = 0;
 	*last_seq = 0;
 	for (;;) {
-		if (gdi_display_event_read(fd, &er) != 0)
+		if (gfx_display_event_read(fd, &er) != 0)
 			return (-1);
 		if (er.ger_count == 0) {
 			*dropped += er.ger_dropped;
@@ -224,7 +224,7 @@ run_modeset_cycle(int display, uint32_t selected, uint32_t bo_handle,
 		destroy_handles(display, &h);
 		return (-1);
 	}
-	if (expect_ok(gdi_display_disable(display), "stress disable") != 0 ||
+	if (expect_ok(gfx_display_disable(display), "stress disable") != 0 ||
 	    query_fence(display, h.rfence, GDI_SYNC_STATUS_SIGNALED,
 	    "stress disable release") != 0) {
 		destroy_handles(display, &h);
@@ -278,7 +278,7 @@ main(int argc, char *argv[])
 		    strerror(errno));
 		goto out;
 	}
-	if (expect_ok(gdi_display_topology(d, &topo),
+	if (expect_ok(gfx_display_topology(d, &topo),
 	    "stress topology") != 0)
 		goto out;
 	for (i = 0; i < topo.gdt_connector_count; i++) {
@@ -292,7 +292,7 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "no connected display connector\n");
 		goto out;
 	}
-	if (expect_ok(gdi_display_modes(d, selected, &modes),
+	if (expect_ok(gfx_display_modes(d, selected, &modes),
 	    "stress modes") != 0)
 		goto out;
 	if (modes.gdm_count == 0) {
@@ -314,10 +314,10 @@ main(int argc, char *argv[])
 	if (modes.gdm_count > 1)
 		second = &modes.gdm_modes[first->gdmd_id == 0 ? 1 : 0];
 	max_bytes = ((max_bytes + 4095ULL) & ~4095ULL) + 4096ULL;
-	if (expect_ok(gdi_display_owner_acquire(d,
+	if (expect_ok(gfx_display_owner_acquire(d,
 	    GDI_DISPLAY_OWNER_FLAG_NONE, &owner), "stress owner acquire") !=
 	    0 ||
-	    expect_ok(gdi_bo_create(d, max_bytes, "", GDI_EXPORT_BO_RIGHTS,
+	    expect_ok(gfx_bo_create(d, max_bytes, "", GDI_EXPORT_BO_RIGHTS,
 	    &bo), "stress BO create") != 0)
 		goto out;
 
@@ -328,20 +328,20 @@ main(int argc, char *argv[])
 	set_plane(&cm, selected, bo.gbc_handle, first);
 	cm.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
 	cm.gdc_planes[0].gdps_format = GDI_FORMAT_XRGB16161616;
-	if (expect_errno(gdi_display_commit(d, &cm), ENOTSUP,
+	if (expect_errno(gfx_display_commit(d, &cm), ENOTSUP,
 	    "stress unsupported format") != 0)
 		goto out;
 	set_plane(&cm, selected, bo.gbc_handle, first);
 	cm.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
 	cm.gdc_planes[0].gdps_width = first->gdmd_width - 1;
-	if (expect_errno(gdi_display_commit(d, &cm), ENOSPC,
+	if (expect_errno(gfx_display_commit(d, &cm), ENOSPC,
 	    "stress scaling/mode mismatch") != 0)
 		goto out;
 	if (topo.gdt_connector_count > 1) {
 		set_plane(&cm, (selected + 1) % topo.gdt_connector_count,
 		    bo.gbc_handle, first);
 		cm.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-		if (expect_errno(gdi_display_commit(d, &cm), ENXIO,
+		if (expect_errno(gfx_display_commit(d, &cm), ENXIO,
 		    "stress non-selected connector") != 0)
 			goto out;
 	}
@@ -349,15 +349,15 @@ main(int argc, char *argv[])
 	/* Controlled commit failure increments the failed counter. */
 	set_plane(&cm, selected, bo.gbc_handle, first);
 	cm.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL;
-	if (expect_ok(gdi_display_commit(d, &cm), "stress fail commit") != 0)
+	if (expect_ok(gfx_display_commit(d, &cm), "stress fail commit") != 0)
 		goto out;
 	h.commit = cm.gdc_handle;
 	h.cfence = cm.gdc_completion_fence_handle;
 	h.rfence = cm.gdc_release_fence_handle;
 	(void) memset(&cq, 0, sizeof (cq));
-	if (expect_errno(gdi_sync_wait_one(d, h.cfence, 0,
+	if (expect_errno(gfx_sync_wait_one(d, h.cfence, 0,
 	    IGFX_STRESS_TIMEOUT_NS), EIO, "stress fail completion") != 0 ||
-	    expect_ok(gdi_display_commit_query(d, h.commit, &cq),
+	    expect_ok(gfx_display_commit_query(d, h.commit, &cq),
 	    "stress fail query") != 0 ||
 	    cq.gdcq_state != GDI_DISPLAY_STATE_ERROR) {
 		destroy_handles(d, &h);
@@ -372,25 +372,25 @@ main(int argc, char *argv[])
 
 		if (run_modeset_cycle(d, selected, bo.gbc_handle, m) != 0)
 			goto out;
-		if (expect_ok(gdi_display_set_power(d,
+		if (expect_ok(gfx_display_set_power(d,
 		    GDI_DISPLAY_POWER_OFF), "stress power off") != 0 ||
-		    expect_ok(gdi_display_set_power(d,
+		    expect_ok(gfx_display_set_power(d,
 		    GDI_DISPLAY_POWER_ON), "stress power on") != 0)
 			goto out;
 		set_plane(&cm, selected, bo.gbc_handle, m);
-		if (expect_ok(gdi_display_commit(d, &cm),
+		if (expect_ok(gfx_display_commit(d, &cm),
 		    "stress power-on commit") != 0)
 			goto out;
 		h.commit = cm.gdc_handle;
 		h.cfence = cm.gdc_completion_fence_handle;
 		h.rfence = cm.gdc_release_fence_handle;
-		if (expect_ok(gdi_sync_wait_one(d, h.cfence, 0,
+		if (expect_ok(gfx_sync_wait_one(d, h.cfence, 0,
 		    IGFX_STRESS_TIMEOUT_NS), "stress power-on wait") != 0 ||
-		    expect_ok(gdi_display_reset(d,
+		    expect_ok(gfx_display_reset(d,
 		    GDI_DISPLAY_RESET_FLAG_NONE), "stress reset") != 0 ||
 		    query_fence(d, h.rfence, GDI_SYNC_STATUS_SIGNALED,
 		    "stress reset release") != 0 ||
-		    gdi_display_owner_query(d, &owner) != 0 ||
+		    gfx_display_owner_query(d, &owner) != 0 ||
 		    owner.gdo_active_scanouts != 0) {
 			destroy_handles(d, &h);
 			goto out;
@@ -400,33 +400,33 @@ main(int argc, char *argv[])
 
 	/* Lease handoff with active scanout, then creator revocation. */
 	if (import_bo(b, d, bo.gbc_handle, &bo_b) != 0 ||
-	    expect_ok(gdi_display_lease_create(d, 0, &lease),
+	    expect_ok(gfx_display_lease_create(d, 0, &lease),
 	    "stress lease create") != 0 ||
-	    expect_ok(gdi_display_lease_export(d, lease.gdl_handle,
+	    expect_ok(gfx_display_lease_export(d, lease.gdl_handle,
 	    GDI_EXPORT_LEASE_RIGHTS, &lq.gdl_object_id, &lease_fd),
 	    "stress lease export") != 0 ||
-	    expect_ok(gdi_display_lease_import(b, GDI_EXPORT_LEASE_RIGHTS,
+	    expect_ok(gfx_display_lease_import(b, GDI_EXPORT_LEASE_RIGHTS,
 	    lease_fd, &lq.gdl_object_id, &lq.gdl_reserved0, &lease_b),
 	    "stress lease import") != 0)
 		goto out;
 	lease_handle = lease.gdl_handle;
 	(void) close(lease_fd);
 	lease_fd = -1;
-	if (expect_ok(gdi_display_owner_acquire_lease(b,
+	if (expect_ok(gfx_display_owner_acquire_lease(b,
 	    GDI_DISPLAY_OWNER_FLAG_LEASE, lease_b, &owner),
 	    "stress lease owner") != 0 ||
 	    commit_mode(b, selected, bo_b, first, &h) != 0 ||
-	    expect_ok(gdi_display_lease_revoke(d, lease.gdl_handle, &lq),
+	    expect_ok(gfx_display_lease_revoke(d, lease.gdl_handle, &lq),
 	    "stress lease revoke") != 0 ||
 	    query_fence(b, h.rfence, GDI_SYNC_STATUS_SIGNALED,
 	    "stress lease release") != 0 ||
-	    gdi_display_owner_query(b, &owner) != 0 ||
+	    gfx_display_owner_query(b, &owner) != 0 ||
 	    owner.gdo_present != 0 || owner.gdo_active_scanouts != 0) {
 		destroy_handles(b, &h);
 		goto out;
 	}
 	destroy_handles(b, &h);
-	if (expect_ok(gdi_display_owner_acquire(d,
+	if (expect_ok(gfx_display_owner_acquire(d,
 	    GDI_DISPLAY_OWNER_FLAG_NONE, &owner),
 	    "stress reacquire after lease") != 0)
 		goto out;
@@ -434,7 +434,7 @@ main(int argc, char *argv[])
 	/* Owner close with active scanout releases ownership and scanout. */
 	c = open(display_path, O_RDWR);
 	if (c < 0 || import_bo(c, d, bo.gbc_handle, &bo_c) != 0 ||
-	    expect_ok(gdi_display_owner_acquire(c,
+	    expect_ok(gfx_display_owner_acquire(c,
 	    GDI_DISPLAY_OWNER_FLAG_REVOKE, &owner),
 	    "stress close owner acquire") != 0 ||
 	    commit_mode(c, selected, bo_c, first, &h) != 0)
@@ -444,20 +444,20 @@ main(int argc, char *argv[])
 	bo_c = 0;
 	c2 = open(display_path, O_RDWR);
 	if (c2 < 0 || import_bo(c2, d, bo.gbc_handle, &bo_c2) != 0 ||
-	    expect_ok(gdi_display_owner_acquire(c2,
+	    expect_ok(gfx_display_owner_acquire(c2,
 	    GDI_DISPLAY_OWNER_FLAG_NONE, &owner),
 	    "stress close reacquire") != 0 ||
-	    gdi_display_owner_query(c2, &owner) != 0 ||
+	    gfx_display_owner_query(c2, &owner) != 0 ||
 	    owner.gdo_active_scanouts != 0 ||
 	    commit_mode(c2, selected, bo_c2, first, &h) != 0 ||
-	    expect_ok(gdi_display_disable(c2), "stress close disable") != 0 ||
+	    expect_ok(gfx_display_disable(c2), "stress close disable") != 0 ||
 	    query_fence(c2, h.rfence, GDI_SYNC_STATUS_SIGNALED,
 	    "stress close release") != 0) {
 		destroy_handles(c2 >= 0 ? c2 : c, &h);
 		goto out;
 	}
 	destroy_handles(c2, &h);
-	if (expect_ok(gdi_display_owner_acquire(d,
+	if (expect_ok(gfx_display_owner_acquire(d,
 	    GDI_DISPLAY_OWNER_FLAG_REVOKE, &owner),
 	    "stress owner return") != 0)
 		goto out;
@@ -467,9 +467,9 @@ main(int argc, char *argv[])
 		goto out;
 	base_seq = last_seq;
 	for (i = 0; i < IGFX_STRESS_EVENT_LOOPS; i++) {
-		if (expect_ok(gdi_display_owner_release(d, &owner),
+		if (expect_ok(gfx_display_owner_release(d, &owner),
 		    "stress event release") != 0 ||
-		    expect_ok(gdi_display_owner_acquire(d,
+		    expect_ok(gfx_display_owner_acquire(d,
 		    GDI_DISPLAY_OWNER_FLAG_NONE, &owner),
 		    "stress event acquire") != 0)
 			goto out;
@@ -493,7 +493,7 @@ main(int argc, char *argv[])
 	}
 
 	/* Display statistics and observability counters. */
-	if (expect_ok(gdi_display_stats(d, &st), "stress stats") != 0 ||
+	if (expect_ok(gfx_display_stats(d, &st), "stress stats") != 0 ||
 	    st.gdst_size != sizeof (st) ||
 	    st.gdst_version != GDI_DISPLAY_STATS_VERSION ||
 	    st.gdst_topology_generation == 0 ||
@@ -536,25 +536,25 @@ out:
 	if (lease_fd >= 0)
 		(void) close(lease_fd);
 	if (d >= 0)
-		(void) gdi_display_disable(d);
+		(void) gfx_display_disable(d);
 	if (b >= 0)
-		(void) gdi_display_disable(b);
+		(void) gfx_display_disable(b);
 	if (c2 >= 0)
-		(void) gdi_display_disable(c2);
+		(void) gfx_display_disable(c2);
 	if (c >= 0)
-		(void) gdi_display_disable(c);
+		(void) gfx_display_disable(c);
 	if (bo_c2 != 0 && c2 >= 0)
-		(void) gdi_bo_destroy(c2, bo_c2);
+		(void) gfx_bo_destroy(c2, bo_c2);
 	if (bo_c != 0 && c >= 0)
-		(void) gdi_bo_destroy(c, bo_c);
+		(void) gfx_bo_destroy(c, bo_c);
 	if (bo_b != 0 && b >= 0)
-		(void) gdi_bo_destroy(b, bo_b);
+		(void) gfx_bo_destroy(b, bo_b);
 	if (bo.gbc_handle != 0 && d >= 0)
-		(void) gdi_bo_destroy(d, bo.gbc_handle);
+		(void) gfx_bo_destroy(d, bo.gbc_handle);
 	if (lease_handle != 0 && d >= 0)
-		(void) gdi_display_lease_destroy(d, lease_handle);
+		(void) gfx_display_lease_destroy(d, lease_handle);
 	if (lease_b != 0 && b >= 0)
-		(void) gdi_display_lease_destroy(b, lease_b);
+		(void) gfx_display_lease_destroy(b, lease_b);
 	if (d >= 0)
 		(void) close(d);
 	if (b >= 0)

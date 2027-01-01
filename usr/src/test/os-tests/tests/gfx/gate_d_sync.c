@@ -118,24 +118,24 @@ main(int argc, char *argv[])
 	 * 1. Completion fences are kernel-certified: userspace may not
 	 * signal, error or reset them.
 	 */
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_FENCE, 0, 0, 0,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_FENCE, 0, 0, 0,
 	    &cre), "create fence") != 0)
 		goto out;
 	fence = cre.gsc_handle;
-	if (expect_errno(gdi_sync_signal(render, fence, 0), EACCES,
+	if (expect_errno(gfx_sync_signal(render, fence, 0), EACCES,
 	    "signal fence") != 0 ||
-	    expect_errno(gdi_sync_error(render, fence), EACCES,
+	    expect_errno(gfx_sync_error(render, fence), EACCES,
 	    "error fence") != 0 ||
-	    expect_errno(gdi_sync_reset(render, fence), EINVAL,
+	    expect_errno(gfx_sync_reset(render, fence), EINVAL,
 	    "reset fence") != 0)
 		goto out;
-	if (expect_ok(gdi_sync_query(render, fence, &query), "query fence") !=
+	if (expect_ok(gfx_sync_query(render, fence, &query), "query fence") !=
 	    0 || query.gsq_kind != GDI_SYNC_KIND_FENCE ||
 	    query.gsq_status != GDI_SYNC_STATUS_UNSIGNALED) {
 		(void) fprintf(stderr, "fence query mismatch\n");
 		goto out;
 	}
-	if (expect_ok(gdi_sync_destroy(render, fence), "destroy fence") != 0)
+	if (expect_ok(gfx_sync_destroy(render, fence), "destroy fence") != 0)
 		goto out;
 	fence = 0;
 
@@ -143,25 +143,25 @@ main(int argc, char *argv[])
 	 * 2. Delayed test-source completion: non-blocking probe fails until
 	 * the fence completes, then the terminal status persists.
 	 */
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_FENCE,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_FENCE,
 	    GDI_SYNC_FLAG_TEST_DELAYED, 0, ms(400), &cre),
 	    "create delayed fence") != 0)
 		goto out;
 	fence = cre.gsc_handle;
-	if (expect_errno(gdi_sync_wait_one(render, fence, 0, 0), ETIME,
+	if (expect_errno(gfx_sync_wait_one(render, fence, 0, 0), ETIME,
 	    "nonblocking wait on pending fence") != 0 ||
-	    expect_ok(gdi_sync_wait_one(render, fence, 0, ms(3000)),
+	    expect_ok(gfx_sync_wait_one(render, fence, 0, ms(3000)),
 	    "blocking wait on delayed fence") != 0)
 		goto out;
-	if (expect_ok(gdi_sync_query(render, fence, &query), "query") != 0 ||
+	if (expect_ok(gfx_sync_query(render, fence, &query), "query") != 0 ||
 	    query.gsq_status != GDI_SYNC_STATUS_SIGNALED) {
 		(void) fprintf(stderr, "fence did not reach SIGNALED\n");
 		goto out;
 	}
-	if (expect_ok(gdi_sync_wait_one(render, fence, 0, 0),
+	if (expect_ok(gfx_sync_wait_one(render, fence, 0, 0),
 	    "terminal fence rewait") != 0)
 		goto out;
-	if (expect_ok(gdi_sync_destroy(render, fence), "destroy") != 0)
+	if (expect_ok(gfx_sync_destroy(render, fence), "destroy") != 0)
 		goto out;
 	fence = 0;
 
@@ -169,12 +169,12 @@ main(int argc, char *argv[])
 	 * 3. Out-of-order completion: WAIT_ANY reports the first object to
 	 * complete, not the first in the array; WAIT_ALL needs both.
 	 */
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_FENCE,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_FENCE,
 	    GDI_SYNC_FLAG_TEST_DELAYED, 0, ms(1500), &cre),
 	    "create slow fence") != 0)
 		goto out;
 	slowfence = cre.gsc_handle;
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_FENCE,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_FENCE,
 	    GDI_SYNC_FLAG_TEST_DELAYED, 0, ms(100), &cre),
 	    "create fast fence") != 0)
 		goto out;
@@ -182,16 +182,16 @@ main(int argc, char *argv[])
 	(void) memset(ents, 0, sizeof (ents));
 	ents[0].gswe_handle = slowfence;
 	ents[1].gswe_handle = fastfence;
-	if (expect_ok(gdi_sync_wait(render, GDI_SYNC_WAIT_ANY, ents, 2,
+	if (expect_ok(gfx_sync_wait(render, GDI_SYNC_WAIT_ANY, ents, 2,
 	    ms(3000), &index), "wait any out-of-order") != 0 || index != 1) {
 		(void) fprintf(stderr, "wait-any index %u != 1\n", index);
 		goto out;
 	}
-	if (expect_ok(gdi_sync_wait(render, GDI_SYNC_WAIT_ALL, ents, 2,
+	if (expect_ok(gfx_sync_wait(render, GDI_SYNC_WAIT_ALL, ents, 2,
 	    ms(3000), NULL), "wait all out-of-order") != 0)
 		goto out;
-	if (expect_ok(gdi_sync_destroy(render, slowfence), "destroy") != 0 ||
-	    expect_ok(gdi_sync_destroy(render, fastfence), "destroy") != 0)
+	if (expect_ok(gfx_sync_destroy(render, slowfence), "destroy") != 0 ||
+	    expect_ok(gfx_sync_destroy(render, fastfence), "destroy") != 0)
 		goto out;
 	slowfence = 0;
 	fastfence = 0;
@@ -199,37 +199,37 @@ main(int argc, char *argv[])
 	/*
 	 * 4. Binary sync objects: signal, reset, wait and error propagation.
 	 */
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &cre), "create binary") != 0)
 		goto out;
 	bin1 = cre.gsc_handle;
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &cre), "create binary") != 0)
 		goto out;
 	bin2 = cre.gsc_handle;
-	if (expect_ok(gdi_sync_signal(render, bin1, 0), "signal binary") != 0 ||
-	    expect_ok(gdi_sync_wait_one(render, bin1, 0, 0),
+	if (expect_ok(gfx_sync_signal(render, bin1, 0), "signal binary") != 0 ||
+	    expect_ok(gfx_sync_wait_one(render, bin1, 0, 0),
 	    "wait signaled binary") != 0 ||
-	    expect_ok(gdi_sync_reset(render, bin1), "reset binary") != 0 ||
-	    expect_errno(gdi_sync_wait_one(render, bin1, 0, ms(100)), ETIME,
+	    expect_ok(gfx_sync_reset(render, bin1), "reset binary") != 0 ||
+	    expect_errno(gfx_sync_wait_one(render, bin1, 0, ms(100)), ETIME,
 	    "wait reset binary") != 0)
 		goto out;
-	if (expect_ok(gdi_sync_error(render, bin2), "error binary") != 0 ||
-	    expect_errno(gdi_sync_wait_one(render, bin2, 0, ms(1000)), EIO,
+	if (expect_ok(gfx_sync_error(render, bin2), "error binary") != 0 ||
+	    expect_errno(gfx_sync_wait_one(render, bin2, 0, ms(1000)), EIO,
 	    "wait errored binary") != 0)
 		goto out;
 	(void) memset(ents, 0, sizeof (ents));
 	ents[0].gswe_handle = bin1;
 	ents[1].gswe_handle = bin2;
-	if (expect_errno(gdi_sync_wait(render, GDI_SYNC_WAIT_ALL, ents, 2,
+	if (expect_errno(gfx_sync_wait(render, GDI_SYNC_WAIT_ALL, ents, 2,
 	    ms(1000), NULL), EIO, "wait all with error") != 0 ||
-	    expect_errno(gdi_sync_signal(render, bin2, 0), EIO,
+	    expect_errno(gfx_sync_signal(render, bin2, 0), EIO,
 	    "signal errored binary") != 0 ||
-	    expect_errno(gdi_sync_reset(render, bin2), EIO,
+	    expect_errno(gfx_sync_reset(render, bin2), EIO,
 	    "reset errored binary") != 0)
 		goto out;
-	if (expect_ok(gdi_sync_destroy(render, bin1), "destroy") != 0 ||
-	    expect_ok(gdi_sync_destroy(render, bin2), "destroy") != 0)
+	if (expect_ok(gfx_sync_destroy(render, bin1), "destroy") != 0 ||
+	    expect_ok(gfx_sync_destroy(render, bin2), "destroy") != 0)
 		goto out;
 	bin1 = 0;
 	bin2 = 0;
@@ -237,24 +237,24 @@ main(int argc, char *argv[])
 	/*
 	 * 5. Rights: missing SIGNAL or WAIT rights are rejected with EACCES.
 	 */
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_BINARY, 0,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_BINARY, 0,
 	    GDI_EXPORT_RIGHT_WAIT | GDI_EXPORT_RIGHT_EXPORT |
 	    GDI_EXPORT_RIGHT_IMPORT, 0, &cre), "create norights") != 0)
 		goto out;
 	norights = cre.gsc_handle;
-	if (expect_errno(gdi_sync_signal(render, norights, 0), EACCES,
+	if (expect_errno(gfx_sync_signal(render, norights, 0), EACCES,
 	    "signal without right") != 0)
 		goto out;
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_BINARY, 0,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_BINARY, 0,
 	    GDI_EXPORT_RIGHT_SIGNAL | GDI_EXPORT_RIGHT_EXPORT |
 	    GDI_EXPORT_RIGHT_IMPORT, 0, &cre), "create nowait") != 0)
 		goto out;
 	nowait = cre.gsc_handle;
-	if (expect_errno(gdi_sync_wait_one(render, nowait, 0, 0), EACCES,
+	if (expect_errno(gfx_sync_wait_one(render, nowait, 0, 0), EACCES,
 	    "wait without right") != 0)
 		goto out;
-	if (expect_ok(gdi_sync_destroy(render, norights), "destroy") != 0 ||
-	    expect_ok(gdi_sync_destroy(render, nowait), "destroy") != 0)
+	if (expect_ok(gfx_sync_destroy(render, norights), "destroy") != 0 ||
+	    expect_ok(gfx_sync_destroy(render, nowait), "destroy") != 0)
 		goto out;
 	norights = 0;
 	nowait = 0;
@@ -280,21 +280,21 @@ main(int argc, char *argv[])
 	/*
 	 * 7. Timelines: monotonically increasing points.
 	 */
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_TIMELINE, 0, 0, 0,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_TIMELINE, 0, 0, 0,
 	    &cre), "create timeline") != 0)
 		goto out;
 	timeline = cre.gsc_handle;
-	if (expect_ok(gdi_sync_signal(render, timeline, 5), "signal point 5") !=
-	    0 || expect_errno(gdi_sync_signal(render, timeline, 5), EINVAL,
+	if (expect_ok(gfx_sync_signal(render, timeline, 5), "signal point 5") !=
+	    0 || expect_errno(gfx_sync_signal(render, timeline, 5), EINVAL,
 	    "re-signal point 5") != 0 ||
-	    expect_errno(gdi_sync_signal(render, timeline, 3), EINVAL,
+	    expect_errno(gfx_sync_signal(render, timeline, 3), EINVAL,
 	    "signal stale point") != 0 ||
-	    expect_ok(gdi_sync_wait_one(render, timeline, 5, 0),
+	    expect_ok(gfx_sync_wait_one(render, timeline, 5, 0),
 	    "wait point 5") != 0 ||
-	    expect_errno(gdi_sync_wait_one(render, timeline, 6, ms(100)),
+	    expect_errno(gfx_sync_wait_one(render, timeline, 6, ms(100)),
 	    ETIME, "wait future point") != 0 ||
-	    expect_ok(gdi_sync_signal(render, timeline, 7), "signal point 7") !=
-	    0 || expect_ok(gdi_sync_query(render, timeline, &query),
+	    expect_ok(gfx_sync_signal(render, timeline, 7), "signal point 7") !=
+	    0 || expect_ok(gfx_sync_query(render, timeline, &query),
 	    "query timeline") != 0)
 		goto out;
 	if (query.gsq_point != 7 || query.gsq_pending != 7 ||
@@ -302,7 +302,7 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "timeline query mismatch\n");
 		goto out;
 	}
-	if (expect_ok(gdi_sync_destroy(render, timeline), "destroy") != 0)
+	if (expect_ok(gfx_sync_destroy(render, timeline), "destroy") != 0)
 		goto out;
 	timeline = 0;
 
@@ -310,32 +310,32 @@ main(int argc, char *argv[])
 	 * 8. Canonical identity: the same sync object imported through a
 	 * second node observes signals made through the first.
 	 */
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &cre), "create shared binary") != 0)
 		goto out;
 	shared = cre.gsc_handle;
-	if (expect_ok(gdi_sync_export(render, shared,
+	if (expect_ok(gfx_sync_export(render, shared,
 	    GDI_EXPORT_FENCE_RIGHTS, &objid, &export_fd), "sync export") != 0 ||
-	    expect_ok(gdi_sync_import(display, 0, export_fd, &childobj,
+	    expect_ok(gfx_sync_import(display, 0, export_fd, &childobj,
 	    &rights, &imported), "sync import") != 0 ||
 	    objid != childobj) {
 		(void) fprintf(stderr, "sync identity mismatch\n");
 		goto out;
 	}
-	if (expect_ok(gdi_sync_signal(render, shared, 0), "signal shared") !=
-	    0 || expect_ok(gdi_sync_query(display, imported, &query),
+	if (expect_ok(gfx_sync_signal(render, shared, 0), "signal shared") !=
+	    0 || expect_ok(gfx_sync_query(display, imported, &query),
 	    "query imported") != 0 ||
 	    query.gsq_status != GDI_SYNC_STATUS_SIGNALED) {
 			(void) fprintf(stderr,
 		    "imported sync did not observe signal\n");
 		goto out;
 	}
-	if (expect_ok(gdi_sync_destroy(render, shared), "destroy") != 0)
+	if (expect_ok(gfx_sync_destroy(render, shared), "destroy") != 0)
 		goto out;
 	shared = 0;
 	(void) close(export_fd);
 	export_fd = -1;
-	(void) gdi_sync_destroy(display, imported);
+	(void) gfx_sync_destroy(display, imported);
 	imported = 0;
 
 	/*
@@ -343,12 +343,12 @@ main(int argc, char *argv[])
 	 * descriptor reports readable only after completion, and errors
 	 * surface as POLLERR.
 	 */
-	if (expect_ok(gdi_sync_create(display, GDI_SYNC_KIND_FENCE,
+	if (expect_ok(gfx_sync_create(display, GDI_SYNC_KIND_FENCE,
 	    GDI_SYNC_FLAG_TEST_DELAYED, 0, ms(800), &cre),
 	    "create poll fence") != 0)
 		goto out;
 	fence = cre.gsc_handle;
-	if (expect_ok(gdi_sync_export(display, fence, GDI_EXPORT_FENCE_RIGHTS,
+	if (expect_ok(gfx_sync_export(display, fence, GDI_EXPORT_FENCE_RIGHTS,
 	    &objid, &export_fd), "export poll fence") != 0)
 		goto out;
 	{
@@ -370,7 +370,7 @@ main(int argc, char *argv[])
 			goto out;
 		}
 	}
-	if (expect_ok(gdi_sync_destroy(display, fence), "destroy") != 0)
+	if (expect_ok(gfx_sync_destroy(display, fence), "destroy") != 0)
 		goto out;
 	fence = 0;
 	(void) close(export_fd);
@@ -380,21 +380,21 @@ main(int argc, char *argv[])
 	 * 10. Render-completion-to-display flow: a completion fence created
 	 * on the accelerator node is waited on the display node.
 	 */
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_FENCE,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_FENCE,
 	    GDI_SYNC_FLAG_TEST_DELAYED, 0, ms(100), &cre),
 	    "create render fence") != 0)
 		goto out;
 	fence = cre.gsc_handle;
-	if (expect_ok(gdi_sync_export(render, fence, GDI_EXPORT_FENCE_RIGHTS,
+	if (expect_ok(gfx_sync_export(render, fence, GDI_EXPORT_FENCE_RIGHTS,
 	    &objid, &export_fd), "export") != 0 ||
-	    expect_ok(gdi_sync_import(display, 0, export_fd, &childobj,
+	    expect_ok(gfx_sync_import(display, 0, export_fd, &childobj,
 	    &rights, &imported), "import") != 0 ||
-	    expect_ok(gdi_sync_wait_one(display, imported, 0, ms(3000)),
+	    expect_ok(gfx_sync_wait_one(display, imported, 0, ms(3000)),
 	    "display waits for render completion") != 0)
 		goto out;
-	(void) gdi_sync_destroy(display, imported);
+	(void) gfx_sync_destroy(display, imported);
 	imported = 0;
-	if (expect_ok(gdi_sync_destroy(render, fence), "destroy") != 0)
+	if (expect_ok(gfx_sync_destroy(render, fence), "destroy") != 0)
 		goto out;
 	fence = 0;
 	(void) close(export_fd);
@@ -404,24 +404,24 @@ main(int argc, char *argv[])
 	 * 11. Display-release-to-accelerator flow: the accelerator node
 	 * waits on a release object owned by the display node.
 	 */
-	if (expect_ok(gdi_sync_create(display, GDI_SYNC_KIND_BINARY, 0, 0, 0,
+	if (expect_ok(gfx_sync_create(display, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &cre), "create release object") != 0)
 		goto out;
 	shared = cre.gsc_handle;
-	if (expect_ok(gdi_sync_export(display, shared, GDI_EXPORT_FENCE_RIGHTS,
+	if (expect_ok(gfx_sync_export(display, shared, GDI_EXPORT_FENCE_RIGHTS,
 	    &objid, &export_fd), "export") != 0 ||
-	    expect_ok(gdi_sync_import(render, 0, export_fd, &childobj, &rights,
+	    expect_ok(gfx_sync_import(render, 0, export_fd, &childobj, &rights,
 	    &imported), "import") != 0 ||
-	    expect_errno(gdi_sync_wait_one(render, imported, 0, ms(100)),
+	    expect_errno(gfx_sync_wait_one(render, imported, 0, ms(100)),
 	    ETIME, "accelerator wait before release") != 0)
 		goto out;
-	if (expect_ok(gdi_sync_signal(display, shared, 0), "display release") !=
-	    0 || expect_ok(gdi_sync_wait_one(render, imported, 0, ms(3000)),
+	if (expect_ok(gfx_sync_signal(display, shared, 0), "display release") !=
+	    0 || expect_ok(gfx_sync_wait_one(render, imported, 0, ms(3000)),
 	    "accelerator wait after release") != 0)
 		goto out;
-	(void) gdi_sync_destroy(render, imported);
+	(void) gfx_sync_destroy(render, imported);
 	imported = 0;
-	(void) gdi_sync_destroy(display, shared);
+	(void) gfx_sync_destroy(display, shared);
 	shared = 0;
 	(void) close(export_fd);
 	export_fd = -1;
@@ -430,11 +430,11 @@ main(int argc, char *argv[])
 	 * 12. Wait-before-signal and interruption: a forked waiter blocks
 	 * until signaled, and a second forked waiter returns EINTR.
 	 */
-	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
+	if (expect_ok(gfx_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &cre), "create fork binary") != 0)
 		goto out;
 	shared = cre.gsc_handle;
-	if (expect_ok(gdi_sync_export(render, shared, GDI_EXPORT_FENCE_RIGHTS,
+	if (expect_ok(gfx_sync_export(render, shared, GDI_EXPORT_FENCE_RIGHTS,
 	    &objid, &export_fd), "export") != 0)
 		goto out;
 
@@ -446,14 +446,14 @@ main(int argc, char *argv[])
 	if (pid == 0) {
 		uint32_t h;
 
-		if (gdi_sync_import(render, 0, export_fd, &childobj, &rights,
-		    &h) != 0 || expect_ok(gdi_sync_wait_one(render, h, 0,
+		if (gfx_sync_import(render, 0, export_fd, &childobj, &rights,
+		    &h) != 0 || expect_ok(gfx_sync_wait_one(render, h, 0,
 		    GDI_SYNC_WAIT_INFINITE), "child wait") != 0)
 			_exit(EXIT_FAILURE);
 		_exit(EXIT_SUCCESS);
 	}
 	(void) usleep(300 * 1000);
-	if (expect_ok(gdi_sync_signal(render, shared, 0), "signal waiter") !=
+	if (expect_ok(gfx_sync_signal(render, shared, 0), "signal waiter") !=
 	    0)
 		goto out;
 	if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) ||
@@ -465,7 +465,7 @@ main(int argc, char *argv[])
 	 * Reset so the interruption waiter below blocks on an unsignaled
 	 * object; a caught SIGINT must make the wait return EINTR.
 	 */
-	if (expect_ok(gdi_sync_reset(render, shared), "reset") != 0)
+	if (expect_ok(gfx_sync_reset(render, shared), "reset") != 0)
 		goto out;
 
 	pid = fork();
@@ -481,11 +481,11 @@ main(int argc, char *argv[])
 		(void) memset(&sa, 0, sizeof (sa));
 		sa.sa_handler = noop_handler;
 		(void) sigaction(SIGINT, &sa, NULL);
-		if (gdi_sync_import(render, 0, export_fd, &childobj, &rights,
+		if (gfx_sync_import(render, 0, export_fd, &childobj, &rights,
 		    &h) != 0)
 			_exit(EXIT_FAILURE);
 		errno = 0;
-		wrv = gdi_sync_wait_one(render, h, 0, GDI_SYNC_WAIT_INFINITE);
+		wrv = gfx_sync_wait_one(render, h, 0, GDI_SYNC_WAIT_INFINITE);
 		_exit(wrv == -1 && errno == EINTR ? 42 : EXIT_FAILURE);
 	}
 	(void) usleep(300 * 1000);
@@ -501,7 +501,7 @@ main(int argc, char *argv[])
 	}
 	pid = -1;
 
-	if (expect_ok(gdi_sync_destroy(render, shared), "destroy") != 0)
+	if (expect_ok(gfx_sync_destroy(render, shared), "destroy") != 0)
 		goto out;
 	shared = 0;
 	(void) close(export_fd);
@@ -514,25 +514,25 @@ out:
 	if (export_fd >= 0)
 		(void) close(export_fd);
 	if (fastfence != 0)
-		(void) gdi_sync_destroy(render, fastfence);
+		(void) gfx_sync_destroy(render, fastfence);
 	if (slowfence != 0)
-		(void) gdi_sync_destroy(render, slowfence);
+		(void) gfx_sync_destroy(render, slowfence);
 	if (timeline != 0)
-		(void) gdi_sync_destroy(render, timeline);
+		(void) gfx_sync_destroy(render, timeline);
 	if (nowait != 0)
-		(void) gdi_sync_destroy(render, nowait);
+		(void) gfx_sync_destroy(render, nowait);
 	if (norights != 0)
-		(void) gdi_sync_destroy(render, norights);
+		(void) gfx_sync_destroy(render, norights);
 	if (bin2 != 0)
-		(void) gdi_sync_destroy(render, bin2);
+		(void) gfx_sync_destroy(render, bin2);
 	if (bin1 != 0)
-		(void) gdi_sync_destroy(render, bin1);
+		(void) gfx_sync_destroy(render, bin1);
 	if (shared != 0)
-		(void) gdi_sync_destroy(render, shared);
+		(void) gfx_sync_destroy(render, shared);
 	if (fence != 0)
-		(void) gdi_sync_destroy(render, fence);
+		(void) gfx_sync_destroy(render, fence);
 	if (imported != 0)
-		(void) gdi_sync_destroy(display, imported);
+		(void) gfx_sync_destroy(display, imported);
 	if (pid > 0)
 		(void) waitpid(pid, &status, 0);
 	if (render >= 0)

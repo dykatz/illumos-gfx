@@ -93,7 +93,7 @@ submit_job(int fd, uint32_t vm, uint32_t bo, uint32_t flags, uint64_t token,
 	js->gjs_bo_handle = bo;
 	js->gjs_flags = flags;
 	js->gjs_token = token;
-	return (expect_ok(gdi_job_submit(fd, js), "job submit"));
+	return (expect_ok(gfx_job_submit(fd, js), "job submit"));
 }
 
 static int
@@ -102,7 +102,7 @@ wait_job(int fd, gdi_ioc_job_submit_t *js, int expect_error)
 	gdi_ioc_job_query_t jq;
 	int rv;
 
-	rv = gdi_sync_wait_one(fd, js->gjs_fence_handle, 0,
+	rv = gfx_sync_wait_one(fd, js->gjs_fence_handle, 0,
 	    IGFX_ISO_TIMEOUT_NS);
 	if (expect_error) {
 		if (expect_errno(rv, EIO, "fault job fence") != 0)
@@ -110,7 +110,7 @@ wait_job(int fd, gdi_ioc_job_submit_t *js, int expect_error)
 	} else if (expect_ok(rv, "job fence wait") != 0) {
 		return (-1);
 	}
-	if (expect_ok(gdi_job_query(fd, js->gjs_job_handle, &jq),
+	if (expect_ok(gfx_job_query(fd, js->gjs_job_handle, &jq),
 	    "job query") != 0)
 		return (-1);
 	if (expect_error) {
@@ -131,8 +131,8 @@ wait_job(int fd, gdi_ioc_job_submit_t *js, int expect_error)
 static void
 finish_job(int fd, gdi_ioc_job_submit_t *js)
 {
-	(void) gdi_job_destroy(fd, js->gjs_job_handle);
-	(void) gdi_sync_destroy(fd, js->gjs_fence_handle);
+	(void) gfx_job_destroy(fd, js->gjs_job_handle);
+	(void) gfx_sync_destroy(fd, js->gjs_fence_handle);
 }
 
 static int
@@ -184,7 +184,7 @@ pending_handle_destroy_test(int fd, uint32_t vm, uint32_t bo,
 
 	(void) memset(&sc, 0, sizeof (sc));
 	(void) memset(&js, 0, sizeof (js));
-	if (expect_ok(gdi_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0, 0,
+	if (expect_ok(gfx_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0, 0,
 	    &sc), "create pending dependency") != 0)
 		return (-1);
 	dep = sc.gsc_handle;
@@ -196,7 +196,7 @@ pending_handle_destroy_test(int fd, uint32_t vm, uint32_t bo,
 	js.gjs_token = token;
 	js.gjs_dep_count = 1;
 	js.gjs_dep_handles[0] = dep;
-	if (expect_ok(gdi_job_submit(fd, &js), "pending job submit") != 0)
+	if (expect_ok(gfx_job_submit(fd, &js), "pending job submit") != 0)
 		goto out_dep;
 	if (js.gjs_state != GDI_JOB_STATE_PENDING) {
 		(void) fprintf(stderr, "pending job state %u\n",
@@ -204,16 +204,16 @@ pending_handle_destroy_test(int fd, uint32_t vm, uint32_t bo,
 		goto out_job;
 	}
 	old_handle = js.gjs_job_handle;
-	if (expect_ok(gdi_job_destroy(fd, old_handle),
+	if (expect_ok(gfx_job_destroy(fd, old_handle),
 	    "destroy pending job handle") != 0)
 		goto out_fence;
-	if (expect_errno(gdi_job_query(fd, old_handle, &jq), EBADF,
+	if (expect_errno(gfx_job_query(fd, old_handle, &jq), EBADF,
 	    "query destroyed job handle") != 0)
 		goto out_fence;
-	if (expect_ok(gdi_sync_signal(fd, dep, 0),
+	if (expect_ok(gfx_sync_signal(fd, dep, 0),
 	    "signal pending dependency") != 0)
 		goto out_fence;
-	if (expect_ok(gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	if (expect_ok(gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
 	    IGFX_ISO_TIMEOUT_NS), "pending fence wait") != 0)
 		goto out_fence;
 	if (words[1] != 0x2468ace0U) {
@@ -227,10 +227,10 @@ pending_handle_destroy_test(int fd, uint32_t vm, uint32_t bo,
 	rc = 0;
 
 out_fence:
-	(void) gdi_sync_destroy(fd, js.gjs_fence_handle);
+	(void) gfx_sync_destroy(fd, js.gjs_fence_handle);
 out_job:
 out_dep:
-	(void) gdi_sync_destroy(fd, dep);
+	(void) gfx_sync_destroy(fd, dep);
 	return (rc);
 }
 
@@ -255,7 +255,7 @@ unprivileged_child(const char *render_path)
 	fd = open_node(render_path);
 	if (fd < 0)
 		goto out;
-	if (expect_ok(gdi_bo_create(fd, IGFX_ISO_BO_BYTES, NULL, 0, &bo),
+	if (expect_ok(gfx_bo_create(fd, IGFX_ISO_BO_BYTES, NULL, 0, &bo),
 	    "unpriv bo create") != 0)
 		goto out;
 	map = mmap(NULL, (size_t)bo.gbc_alloc_size,
@@ -267,21 +267,21 @@ unprivileged_child(const char *render_path)
 	words[0] = 0x5a5a1234U;
 	words[1] = 0;
 	__sync_synchronize();
-	if (expect_ok(gdi_vm_create(fd, IGFX_ISO_VM_BYTES, &vmc),
+	if (expect_ok(gfx_vm_create(fd, IGFX_ISO_VM_BYTES, &vmc),
 	    "unpriv vm create") != 0)
 		goto out;
 	vm = vmc.gvc_handle;
-	if (expect_ok(gdi_vm_bind(fd, vm, bo.gbc_handle, IGFX_ISO_VA,
+	if (expect_ok(gfx_vm_bind(fd, vm, bo.gbc_handle, IGFX_ISO_VA,
 	    IGFX_ISO_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0,
 	    &vmap), "unpriv vm bind") != 0)
 		goto out;
 	if (submit_job(fd, vm, bo.gbc_handle, GDI_JOB_FLAG_NONE, 77,
 	    &js) != 0)
 		goto out;
-	if (expect_ok(gdi_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	if (expect_ok(gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
 	    IGFX_ISO_TIMEOUT_NS), "unpriv fence wait") != 0)
 		goto out;
-	if (expect_ok(gdi_job_query(fd, js.gjs_job_handle, &jq),
+	if (expect_ok(gfx_job_query(fd, js.gjs_job_handle, &jq),
 	    "unpriv job query") != 0)
 		goto out;
 	if (jq.gjq_state != GDI_JOB_STATE_COMPLETED ||
@@ -294,15 +294,15 @@ unprivileged_child(const char *render_path)
 	rc = 0;
 out:
 	if (js.gjs_job_handle != 0)
-		(void) gdi_job_destroy(fd, js.gjs_job_handle);
+		(void) gfx_job_destroy(fd, js.gjs_job_handle);
 	if (js.gjs_fence_handle != 0)
-		(void) gdi_sync_destroy(fd, js.gjs_fence_handle);
+		(void) gfx_sync_destroy(fd, js.gjs_fence_handle);
 	if (vm != 0)
-		(void) gdi_vm_destroy(fd, vm);
+		(void) gfx_vm_destroy(fd, vm);
 	if (map != MAP_FAILED)
 		(void) munmap(map, (size_t)bo.gbc_alloc_size);
 	if (bo.gbc_handle != 0)
-		(void) gdi_bo_destroy(fd, bo.gbc_handle);
+		(void) gfx_bo_destroy(fd, bo.gbc_handle);
 	if (fd >= 0)
 		(void) close(fd);
 	return (rc);
@@ -363,7 +363,7 @@ main(int argc, char *argv[])
 		iso_vm_t *iv = &vms[i];
 		gdi_ioc_vm_create_t vmc;
 
-		if (expect_ok(gdi_bo_create(render, IGFX_ISO_BO_BYTES,
+		if (expect_ok(gfx_bo_create(render, IGFX_ISO_BO_BYTES,
 		    NULL, 0, &iv->iv_bo), "isolation bo create") != 0)
 			goto out;
 		iv->iv_map = mmap(NULL, (size_t)iv->iv_bo.gbc_alloc_size,
@@ -380,11 +380,11 @@ main(int argc, char *argv[])
 		iv->iv_words[0] = 0;
 		iv->iv_words[1] = 0;
 		(void) memset(&vmc, 0, sizeof (vmc));
-		if (expect_ok(gdi_vm_create(render, IGFX_ISO_VM_BYTES,
+		if (expect_ok(gfx_vm_create(render, IGFX_ISO_VM_BYTES,
 		    &vmc), "isolation vm create") != 0)
 			goto out;
 		iv->iv_vm = vmc.gvc_handle;
-		if (expect_ok(gdi_vm_bind(render, iv->iv_vm,
+		if (expect_ok(gfx_vm_bind(render, iv->iv_vm,
 		    iv->iv_bo.gbc_handle, IGFX_ISO_VA, IGFX_ISO_BO_BYTES,
 		    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0,
 		    &iv->iv_mapping), "isolation vm bind") != 0)
@@ -431,7 +431,7 @@ main(int argc, char *argv[])
 	 * Alias VM 0's BO into VM 1 at a second VA.  A job through VM 1 must
 	 * write only that BO, not VM 1's own BO.
 	 */
-	if (expect_ok(gdi_vm_bind(render, vms[1].iv_vm,
+	if (expect_ok(gfx_vm_bind(render, vms[1].iv_vm,
 	    vms[0].iv_bo.gbc_handle, IGFX_ISO_ALIAS_VA, IGFX_ISO_BO_BYTES,
 	    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0,
 	    &alias_mapping), "alias vm bind") != 0)
@@ -446,7 +446,7 @@ main(int argc, char *argv[])
 		    vms[1].iv_words[1], expected[1]);
 		goto out;
 	}
-	if (expect_ok(gdi_vm_unbind(render, vms[1].iv_vm,
+	if (expect_ok(gfx_vm_unbind(render, vms[1].iv_vm,
 	    IGFX_ISO_ALIAS_VA, IGFX_ISO_BO_BYTES), "alias vm unbind") != 0)
 		goto out;
 	alias_mapping = 0;
@@ -477,19 +477,19 @@ main(int argc, char *argv[])
 
 out:
 	if (render >= 0 && alias_mapping != 0 && vms[1].iv_vm != 0)
-		(void) gdi_vm_unbind(render, vms[1].iv_vm,
+		(void) gfx_vm_unbind(render, vms[1].iv_vm,
 		    IGFX_ISO_ALIAS_VA, IGFX_ISO_BO_BYTES);
 	for (i = 0; i < IGFX_ISO_VMS; i++) {
 		if (render >= 0 && vms[i].iv_vm != 0) {
 			if (vms[i].iv_mapping != 0)
-				(void) gdi_vm_unbind(render, vms[i].iv_vm,
+				(void) gfx_vm_unbind(render, vms[i].iv_vm,
 				    IGFX_ISO_VA, IGFX_ISO_BO_BYTES);
-			(void) gdi_vm_destroy(render, vms[i].iv_vm);
+			(void) gfx_vm_destroy(render, vms[i].iv_vm);
 		}
 		if (vms[i].iv_map != NULL)
 			(void) munmap(vms[i].iv_map, vms[i].iv_map_len);
 		if (render >= 0 && vms[i].iv_bo.gbc_handle != 0)
-			(void) gdi_bo_destroy(render,
+			(void) gfx_bo_destroy(render,
 			    vms[i].iv_bo.gbc_handle);
 	}
 	if (render >= 0)

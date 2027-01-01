@@ -470,7 +470,7 @@ and reset cycles, lease-mediated ownership handoff with active scanout followed
 by creator revocation, owner close with active scanout, event queue overflow
 and recovery, fail-closed unsupported-format/connector checks, controlled
 failed-commit completion, and `GDI_IOC_DISPLAY_STATS` counters through
-`gdi_display_stats()`. Requires hardware and `bringup_display=1`.
+`gfx_display_stats()`. Requires hardware and `bringup_display=1`.
 
 ### Gate F igfx BO job execution
 
