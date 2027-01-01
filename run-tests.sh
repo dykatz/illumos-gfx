@@ -1004,10 +1004,19 @@ run_igfx_tests()
 	reset_fail_before=$(igfx_audio_log_count \
 	    'igfx: injected blitter reset failure')
 	"$TESTDIR/gate_f_igfx_fault_matrix" "$IGFX_RENDER_NODE"
-	stop_fail_after=$(igfx_audio_log_count \
-	    'igfx: accelerator wedged: injected engine stop failure')
-	reset_fail_after=$(igfx_audio_log_count \
-	    'igfx: injected blitter reset failure')
+	tries=0
+	while [ "$tries" -lt 20 ]; do
+		stop_fail_after=$(igfx_audio_log_count \
+		    'igfx: accelerator wedged: injected engine stop failure')
+		reset_fail_after=$(igfx_audio_log_count \
+		    'igfx: injected blitter reset failure')
+		if [ "$stop_fail_after" -gt "$stop_fail_before" ] &&
+		    [ "$reset_fail_after" -gt "$reset_fail_before" ]; then
+			break
+		fi
+		sleep 0.1
+		tries=$((tries + 1))
+	done
 	if [ "$stop_fail_after" -le "$stop_fail_before" ] ||
 	    [ "$reset_fail_after" -le "$reset_fail_before" ]; then
 		print -u2 "igfx fault matrix did not log injected faults."
