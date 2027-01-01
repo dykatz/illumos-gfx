@@ -792,6 +792,17 @@ HDMI path to the full-display-breadth implementation:
   overlay/cursor commit, scaling, alpha/z-order, 10-bit validation and
   VRR/HDR capability gating.
 
-This work is statically validated (`cstyle`, `smatch`, kernel/test builds) but
-**not yet runtime-validated on hardware**. Features whose sink/hardware is not
-present remain capability-gated and must not be claimed as hardware-validated.
+This work passed an approved `./run-tests.sh --igfx` runtime validation run
+(`rc=0`): `gate-f-igfx-display-features: ok planes=15 commit=1920x1080`,
+`gate-f-igfx-display-full: ok connectors=5 modes=9 commit=1920x1080`,
+`gate-f-igfx-display-stress: ok cycles=4 commits=15 resets=5
+events_dropped=86`, and all synthetic and existing igfx tests passed across
+full, repeated-full and display-only cycles. The run completed 58 display
+restores with zero restore failures/mismatches, zero pipe-off timeouts, three
+successful audio selftests, one injected engine fault with accelerator reset
+recovery, and clean host teardown (only product `gfx`/`gdi` remained loaded).
+The expanded EDID parser now reports 9 modes for the test sink. This is
+commit/register/lifecycle evidence for the new multi-plane/overlay/cursor and
+scaling/alpha/z-order path; visual output for those planes and
+sink-dependent HDR/VRR/DP/MST/DSC behavior remain unvalidated or
+capability-gated.

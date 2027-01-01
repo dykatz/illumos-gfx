@@ -275,7 +275,13 @@ universal-plane/cursor/scaler/rotation/alpha/z-order programming, extended
 RGB/YCbCr format encodings, expanded EDID/CEA/DisplayID capability discovery,
 generalized AVI/GCP/HDR DIP generation, VRR gating and DP/eDP/MST/DSC
 capability-gated helpers. `gate_f_igfx_display_features` exercises the new
-topology and multi-plane commit path. Static validation passed; hardware
-runtime validation of the expanded display breadth is pending and is not yet
-`I02`/`C10` evidence. The T24C550 1366x768 visual artifact and HDMI
-audio/audiohd playback remain open.
+topology and multi-plane commit path. An approved `./run-tests.sh --igfx` runtime run passed (`rc=0`) with
+`gate-f-igfx-display-features: ok planes=15 commit=1920x1080`,
+`gate-f-igfx-display-full: ok connectors=5 modes=9 commit=1920x1080`,
+`gate-f-igfx-display-stress: ok cycles=4 commits=15 resets=5
+events_dropped=86`, 58 display restores with zero failures/mismatches and zero
+pipe-off timeouts, three audio selftests, one injected engine fault with reset
+recovery and clean host teardown. This is commit/register/lifecycle evidence
+for the new multi-plane and scaling/alpha/z-order paths, not visual or full
+`I02`/`C10` evidence. The T24C550 1366x768 visual artifact, sink-dependent
+HDR/VRR/DP/MST/DSC behavior and HDMI audio/audiohd playback remain open.

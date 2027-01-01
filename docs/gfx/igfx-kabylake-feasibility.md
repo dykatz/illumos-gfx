@@ -1023,6 +1023,9 @@ Gen9.5 universal-plane and cursor programming, scaler/rotation/alpha/z-order,
 extended RGB/YCbCr formats, generalized HDMI AVI/GCP/HDR DIP generation,
 expanded EDID/CEA/DisplayID capability parsing, VRR capability gating and
 DP/eDP/MST/DSC programming helpers. `gate_f_igfx_display_features` was added
-for runtime validation of the new topology and multi-plane path. Static
-validation passed (`cstyle`, `smatch`, kernel install and test builds); hardware
-runtime validation is pending.
+for runtime validation of the new topology and multi-plane path. An approved `./run-tests.sh --igfx` runtime run passed (`rc=0`) with
+`gate-f-igfx-display-features: ok planes=15 commit=1920x1080`,
+`gate-f-igfx-display-full: ok connectors=5 modes=9 commit=1920x1080`, 58
+display restores with zero failures/mismatches, zero pipe-off timeouts, three
+audio selftests and clean host teardown. Visual/sink-dependent HDR/VRR/DP/MST/
+DSC validation remains pending or capability-gated.

@@ -782,7 +782,14 @@ capability gating and DP/eDP/MST/DSC programming helpers. `igfx` derives
 connector/head/plane capabilities from parsed EDID and DPCD and fails closed
 for unsupported combinations. `gate_f_igfx_display_features` was added to the
 hardware suite and the existing topology expectations were updated for the
-three-planes-per-head model. This checkpoint is statically validated
-(`cstyle`, `smatch`, kernel install and test builds) but runtime validation has
-not been run yet; hardware breadth beyond the previously validated primary
-HDMI path is unvalidated and must not be claimed as `I02`/`C10` evidence.
+three-planes-per-head model. This checkpoint passed an approved `./run-tests.sh --igfx` runtime run
+(`rc=0`): `gate-f-igfx-display-features: ok planes=15 commit=1920x1080`,
+`gate-f-igfx-display-full: ok connectors=5 modes=9 commit=1920x1080`,
+`gate-f-igfx-display-stress: ok cycles=4 commits=15 resets=5
+events_dropped=86`, all synthetic and existing igfx tests passed across full,
+repeated-full and display-only cycles, 58 display restores succeeded with zero
+failures/mismatches, zero pipe-off timeouts, three audio selftests passed and
+host cleanup was clean. The run is commit/register/lifecycle evidence for the
+multi-plane/overlay/cursor and scaling/alpha/z-order paths; visual output and
+sink-dependent HDR/VRR/DP/MST/DSC behavior remain unvalidated or
+capability-gated and are not full `I02`/`C10` evidence.

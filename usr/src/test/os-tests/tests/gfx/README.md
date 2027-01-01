@@ -417,8 +417,12 @@ unsupported format and scaling/mode mismatch, then performs a primary-plane
 commit on a dynamically selected HDMI connector/DDI and verifies completion,
 active scanout, release-fence signaling and disable. `gate_f_igfx_display_features`
 exercises overlay/cursor multi-plane commits, scaling, alpha/z-order, 10-bit
-format validation, and VRR/HDR capability gating. Runtime validation of the
-expanded display breadth is pending. It requires hardware and
+format validation, and VRR/HDR capability gating. An approved `./run-tests.sh --igfx` run passed with
+`gate-f-igfx-display-features: ok planes=15 commit=1920x1080`,
+`gate-f-igfx-display-full: ok connectors=5 modes=9 commit=1920x1080` and
+`gate-f-igfx-display-stress: ok cycles=4 commits=15 resets=5
+events_dropped=86`, with 58 display restores, zero failures/mismatches, zero
+pipe-off timeouts and clean host teardown. It requires hardware and
 `bringup_display=1`; an approved `./run-tests.sh --igfx` run passed with
 `gate-f-igfx-display-full: ok connectors=5 modes=2 commit=1920x1080`.
 
