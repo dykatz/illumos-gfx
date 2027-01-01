@@ -471,3 +471,11 @@ execution after each failure path.
 `gate_f_igfx_lifecycle` covers closing a client with active/queued stuck jobs
 followed by reset recovery, destroying VM/BO/dependency handles while a job is
 pending, concurrent client open/job/close cycles, and BO accounting cleanup.
+
+An approved `./run-tests.sh --igfx` runtime validation run passed with
+`gate-d-limits: ok sync vm queue job submitfail stale`,
+`gate-d-lifecycle: ok close pending reset clients`,
+`gate-f-igfx-gpuvm-matrix: ok boundary fault limit stale`,
+`gate-f-igfx-fault-matrix: ok submit stop irq reset wedged` and
+`gate-f-igfx-lifecycle: ok close pending clients accounting`, with all existing
+tests passing and clean host teardown.

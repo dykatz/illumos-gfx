@@ -84,8 +84,8 @@ and accelerator operation must not depend on a display role being active.
    injection and active-scanout reset/fault stress. Extended hardening adds
    sync/VM/queue/job limits, provider submit-failure handling, GPUVM
    boundary/allocation-failure coverage, fault-injection matrix and lifecycle
-   stress; it is statically validated and pending hardware runtime validation.
-   Contract and error matrix: `docs/gfx/accelerator-hardening.md`. Broader
+   stress; it is statically validated and hardware runtime-validated. Contract
+   and error matrix: `docs/gfx/accelerator-hardening.md`. Broader
    command-stream conformance and hostile-client/cross-zone coverage remain
    open (see below).
 4. **Display bring-up:** canonical full display contract implemented and
@@ -120,8 +120,7 @@ and accelerator operation must not depend on a display role being active.
   `0x8086280b` recognition, pin/converter mapping, HDA DMA, ELD/jack/DIP
   handling, `/dev/sound` HDMI enumeration and real playback; optional
   test-only GDI consumer on `igfx`.
-- **Accelerator follow-on:** hardware runtime validation of the extended
-  limits/fault/lifecycle tests; hostile-client/zone-boundary testing;
+- **Accelerator follow-on:** hostile-client/zone-boundary testing;
   command/path conformance beyond the fixed kernel-built blitter stream;
   optional second fixed engine/render-engine work; GuC/HuC, power and
   suspend/resume evaluation.

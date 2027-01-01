@@ -479,11 +479,11 @@ Remaining work:
 3. **Accelerator `I01` follow-on conformance:** extended hardening
    (sync/VM/queue/job limits, provider submit-failure hook, GPUVM
    boundary/allocation-failure matrix, engine-stop/interrupt/reset fault
-   matrix and close/pending-job lifecycle stress) is implemented and statically
-   validated; hardware runtime validation is pending explicit approval. After
-   that: hostile-client/cross-zone matrix, broader command/path conformance
-   beyond the fixed kernel-built blitter stream, optional second fixed engine
-   or render-engine work, and GuC/HuC/power/suspend-resume evaluation.
+   matrix and close/pending-job lifecycle stress) is implemented, statically
+   validated and hardware runtime-validated. Remaining: hostile-client/
+   cross-zone matrix, broader command/path conformance beyond the fixed
+   kernel-built blitter stream, optional second fixed engine or render-engine
+   work, and GuC/HuC/power/suspend-resume evaluation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.
 5. **Gate G:** pin external userspace integration repositories and validate a

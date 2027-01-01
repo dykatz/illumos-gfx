@@ -116,6 +116,24 @@ small in-memory dmesg ring before the end-of-cycle check.
 The extended hardening pass (sync admission limits, provider submit-failure
 hook, GPUVM boundary/allocation-failure matrix, fault-injection matrix and
 lifecycle stress tests) passed static validation (`cstyle`, `smatch`, kernel
-and test builds, `ksh93 -n run-tests.sh`). Its hardware runtime validation is
-pending explicit approval; the new hardware tests and magic fault hooks have
-not yet been run on the device.
+and test builds, `ksh93 -n run-tests.sh`). An approved `./run-tests.sh --igfx`
+runtime validation run then passed (`rc=0`) with:
+
+- `gate-d-limits: ok sync vm queue job submitfail stale`
+- `gate-d-lifecycle: ok close pending reset clients`
+- `gate-f-igfx-gpuvm-matrix: ok boundary fault limit stale`
+- `gate-f-igfx-fault-matrix: ok submit stop irq reset wedged`
+- `gate-f-igfx-lifecycle: ok close pending clients accounting`
+
+All existing synthetic and hardware tests passed across full, repeated-full and
+display-only cycles. The run completed 59 display restores with zero restore
+failures/mismatches and zero pipe-off timeouts, three audio selftests, 24
+engine-fault events, 37 accelerator resets, and the injected engine-stop and
+reset-failure logs were observed. Host cleanup left only product `gfx`/`gdi`
+loaded with no `igfx`/`vgfx*` artifacts or `/dev/gfx` nodes.
+
+Runtime validation exposed and fixed only test harness/test issues: stale
+handle reuse ordering in `gate_d_limits`, missing VM mappings/out-of-range VA
+in `gate_d_lifecycle`, out-of-range/overlapping VA in
+`gate_f_igfx_gpuvm_matrix`, and a syslog-flush race in the fault-matrix log
+check.
