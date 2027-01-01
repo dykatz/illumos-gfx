@@ -1,5 +1,6 @@
 PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault gate_c_baseline \
-	gate_d_sync gate_d_withdraw gate_d_vm gate_d_job gate_d_job_cancel gate_d_sched \
+	gate_d_sync gate_d_withdraw gate_d_vm gate_d_job gate_d_job_cancel gate_d_limits \
+	gate_d_lifecycle gate_d_sched \
 	gate_d_race \
 	gate_e_display \
 	gate_e_display_full \
@@ -10,6 +11,9 @@ PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault gate_c_baseline \
 	gate_f_igfx_job \
 	gate_f_igfx_cancel \
 	gate_f_igfx_gpuvm \
+	gate_f_igfx_gpuvm_matrix \
+	gate_f_igfx_fault_matrix \
+	gate_f_igfx_lifecycle \
 	gate_f_igfx_fault_scanout \
 	gate_f_igfx_reset_stress \
 	gate_f_igfx_isolation \
@@ -28,12 +32,15 @@ PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault gate_c_baseline \
 	gate_f_igfx_visual
 OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o \
 	gate_c_baseline.o gate_d_sync.o gate_d_withdraw.o gate_d_vm.o \
-	gate_d_job.o gate_d_job_cancel.o gate_d_sched.o gate_d_race.o \
+	gate_d_job.o gate_d_job_cancel.o gate_d_limits.o \
+	gate_d_lifecycle.o gate_d_sched.o gate_d_race.o \
 	gate_e_display.o gate_e_display_full.o gate_e_split.o \
 	gate_e_leases.o \
 	gate_e_authority.o gate_f_igfx_provider.o \
 	gate_f_igfx_job.o gate_f_igfx_cancel.o gate_f_igfx_gpuvm.o \
-	gate_f_igfx_fault_scanout.o gate_f_igfx_reset_stress.o \
+	gate_f_igfx_gpuvm_matrix.o gate_f_igfx_fault_matrix.o \
+	gate_f_igfx_lifecycle.o gate_f_igfx_fault_scanout.o \
+	gate_f_igfx_reset_stress.o \
 	gate_f_igfx_isolation.o \
 	gate_f_igfx_display.o gate_f_igfx_display_full.o \
 	gate_f_igfx_display_stress.o \
@@ -88,6 +95,12 @@ gate_d_job: gate_d_job.o
 gate_d_job_cancel: gate_d_job_cancel.o
 	$(LINK.c) -o $@ gate_d_job_cancel.o $(LDLIBS)
 
+gate_d_limits: gate_d_limits.o
+	$(LINK.c) -o $@ gate_d_limits.o $(LDLIBS)
+
+gate_d_lifecycle: gate_d_lifecycle.o
+	$(LINK.c) -o $@ gate_d_lifecycle.o $(LDLIBS)
+
 gate_d_sched: gate_d_sched.o
 	$(LINK.c) -o $@ gate_d_sched.o $(LDLIBS)
 
@@ -120,6 +133,15 @@ gate_f_igfx_cancel: gate_f_igfx_cancel.o
 
 gate_f_igfx_gpuvm: gate_f_igfx_gpuvm.o
 	$(LINK.c) -o $@ gate_f_igfx_gpuvm.o $(LDLIBS)
+
+gate_f_igfx_gpuvm_matrix: gate_f_igfx_gpuvm_matrix.o
+	$(LINK.c) -o $@ gate_f_igfx_gpuvm_matrix.o $(LDLIBS)
+
+gate_f_igfx_fault_matrix: gate_f_igfx_fault_matrix.o
+	$(LINK.c) -o $@ gate_f_igfx_fault_matrix.o $(LDLIBS)
+
+gate_f_igfx_lifecycle: gate_f_igfx_lifecycle.o
+	$(LINK.c) -o $@ gate_f_igfx_lifecycle.o $(LDLIBS)
 
 gate_f_igfx_fault_scanout: gate_f_igfx_fault_scanout.o
 	$(LINK.c) -o $@ gate_f_igfx_fault_scanout.o $(LDLIBS)

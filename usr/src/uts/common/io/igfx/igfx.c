@@ -25,10 +25,10 @@
  * RGB/YCbCr formats, HDMI AVI/GCP/HDR DIP programming, capability-gated
  * VRR/DP/eDP/MST/DSC paths, hotplug polling and connector display-audio/ELD
  * queries.  Visual console observation, HDMI audio playback/audiohd
- * integration and broader hardware validation remain incomplete.  Accelerator
- * hardening runtime evidence is pending; unprivileged submission is
- * advertised only for the kernel-built blitter command path with validated
- * BO/VM mappings.
+ * integration and broader hardware validation remain incomplete.  Extended
+ * accelerator hardening runtime validation is pending; unprivileged
+ * submission is advertised only for the kernel-built blitter command path
+ * with validated BO/VM mappings.
  */
 
 #include <sys/types.h>
@@ -86,6 +86,11 @@
 #define	IGFX_PLANE_SPRITE	1U
 #define	IGFX_PLANE_CURSOR	2U
 #define	IGFX_VM_FAIL_MAGIC	0x1f2e3d4cU
+#define	IGFX_JOB_STOP_FAIL_MAGIC	0x1f2e3d4dU
+#define	IGFX_JOB_IRQ_LOSS_MAGIC	0x1f2e3d4eU
+#define	IGFX_JOB_RESET_FAIL_MAGIC	0x1f2e3d4fU
+#define	IGFX_VM_FAIL_DMA_MAGIC	0x1f2e3d50U
+#define	IGFX_VM_FAIL_PTE_MAGIC	0x1f2e3d51U
 
 typedef struct igfx_state igfx_state_t;
 typedef struct igfx_vm igfx_vm_t;
@@ -364,6 +369,7 @@ struct igfx_state {
 	uint32_t	is_scanout_frame_usecs;
 	boolean_t	is_bringup_audio;
 	boolean_t	is_bringup_fault_inject;
+	boolean_t	is_fault_reset_once;
 	boolean_t	is_audio_selftest;
 	boolean_t	is_audio_selftest_done;
 	boolean_t	is_audio_enabled;
@@ -1113,8 +1119,18 @@ igfx_blitter_reset(igfx_state_t *st)
 {
 	uint32_t base = IGFX_BLT_MMIO_BASE;
 	uint32_t val;
+	boolean_t fail_once;
 	int i;
 
+	mutex_enter(&st->is_job_lock);
+	fail_once = st->is_fault_reset_once;
+	if (fail_once)
+		st->is_fault_reset_once = B_FALSE;
+	mutex_exit(&st->is_job_lock);
+	if (fail_once) {
+		cmn_err(CE_WARN, "igfx: injected blitter reset failure");
+		return (-1);
+	}
 	igfx_mmio_write32(st, IGFX_GEN6_GDRST, IGFX_GEN6_GRDOM_BLT);
 	for (i = 0; i < 1000; i++) {
 		val = igfx_mmio_read32(st, IGFX_GEN6_GDRST);
@@ -1837,6 +1853,7 @@ igfx_accel_vm_bind(void *arg, uint64_t vm_id, uint64_t mapping_id,
 	uint32_t new_pdes[4];
 	uint32_t new_pde_count = 0;
 	boolean_t fail_inject = B_FALSE;
+	boolean_t fail_pte = B_FALSE;
 	uint64_t pva;
 	uint64_t end;
 	int rc = 0;
@@ -1889,9 +1906,19 @@ igfx_accel_vm_bind(void *arg, uint64_t vm_id, uint64_t mapping_id,
 			return (EEXIST);
 		}
 	}
-	if (st->is_bringup_fault_inject &&
-	    *(volatile uint32_t *)bo_kvaddr == IGFX_VM_FAIL_MAGIC)
-		fail_inject = B_TRUE;
+	if (st->is_bringup_fault_inject) {
+		uint32_t magic = *(volatile uint32_t *)bo_kvaddr;
+
+		if (magic == IGFX_VM_FAIL_MAGIC)
+			fail_inject = B_TRUE;
+		else if (magic == IGFX_VM_FAIL_PTE_MAGIC)
+			fail_pte = B_TRUE;
+		else if (magic == IGFX_VM_FAIL_DMA_MAGIC) {
+			mutex_exit(&st->is_vm_lock);
+			kmem_free(map, sizeof (*map));
+			return (ENOMEM);
+		}
+	}
 	if (igfx_dma_bind_pages_flags(st, bo_kvaddr, length,
 	    &map->ivm_dma, pages, &page_count, B_FALSE) != 0) {
 		mutex_exit(&st->is_vm_lock);
@@ -1910,6 +1937,10 @@ igfx_accel_vm_bind(void *arg, uint64_t vm_id, uint64_t mapping_id,
 		if (created && new_pde_count <
 		    sizeof (new_pdes) / sizeof (new_pdes[0]))
 			new_pdes[new_pde_count++] = pde;
+		if (fail_pte) {
+			rc = ENOMEM;
+			goto fail_bind;
+		}
 		if (fail_inject && new_pde_count > 0) {
 			rc = ENOMEM;
 			goto fail_bind;
@@ -2027,10 +2058,27 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 	boolean_t got_irq;
 	boolean_t canceled;
 	boolean_t fault_inject;
+	boolean_t irq_loss;
+	boolean_t reset_fail_once;
 	int attempt;
 
 	fault_inject = (job != NULL &&
 	    (job->ij_flags & GDI_JOB_FLAG_TEST_FAULT) != 0);
+	irq_loss = (job != NULL && st->is_bringup_fault_inject &&
+	    pattern == IGFX_JOB_IRQ_LOSS_MAGIC);
+	reset_fail_once = (job != NULL && st->is_bringup_fault_inject &&
+	    pattern == IGFX_JOB_RESET_FAIL_MAGIC);
+	if (reset_fail_once) {
+		mutex_enter(&st->is_job_lock);
+		st->is_fault_reset_once = B_TRUE;
+		mutex_exit(&st->is_job_lock);
+		fault_inject = B_TRUE;
+	}
+	if (job != NULL && st->is_bringup_fault_inject &&
+	    pattern == IGFX_JOB_STOP_FAIL_MAGIC) {
+		igfx_mark_wedged(st, "injected engine stop failure");
+		return (-1);
+	}
 	mutex_enter(&st->is_job_lock);
 	canceled = (job != NULL && job->ij_canceled);
 	mutex_exit(&st->is_job_lock);
@@ -2195,24 +2243,34 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 			ticks = drv_usectohz(1000000);
 			got_irq = B_FALSE;
 			canceled = B_FALSE;
-			mutex_enter(&st->is_job_lock);
-			while (st->is_irq_seq == irq_seq) {
-				if (job != NULL && job->ij_canceled) {
+			if (irq_loss) {
+				drv_usecwait(1000);
+				mutex_enter(&st->is_job_lock);
+				if (job != NULL && job->ij_canceled)
 					canceled = B_TRUE;
-					break;
+				mutex_exit(&st->is_job_lock);
+			} else {
+				mutex_enter(&st->is_job_lock);
+				while (st->is_irq_seq == irq_seq) {
+					if (job != NULL && job->ij_canceled) {
+						canceled = B_TRUE;
+						break;
+					}
+					if (ticks <= 0)
+						break;
+					ticks = cv_reltimedwait(
+					    &st->is_job_cv,
+					    &st->is_job_lock, ticks,
+					    TR_CLOCK_TICK);
+					if (ticks < 0)
+						break;
 				}
-				if (ticks <= 0)
-					break;
-				ticks = cv_reltimedwait(&st->is_job_cv,
-				    &st->is_job_lock, ticks, TR_CLOCK_TICK);
-				if (ticks < 0)
-					break;
+				if (st->is_irq_seq != irq_seq)
+					got_irq = B_TRUE;
+				if (job != NULL && job->ij_canceled)
+					canceled = B_TRUE;
+				mutex_exit(&st->is_job_lock);
 			}
-			if (st->is_irq_seq != irq_seq)
-				got_irq = B_TRUE;
-			if (job != NULL && job->ij_canceled)
-				canceled = B_TRUE;
-			mutex_exit(&st->is_job_lock);
 			if (canceled)
 				return (-1);
 			if (dest_dma != NULL) {
@@ -2596,9 +2654,12 @@ igfx_accel_submit_job(void *arg, const gdi_accel_job_desc_t *desc)
 	}
 	if (desc->gajd_engine != 0 ||
 	    (desc->gajd_flags & ~(GDI_JOB_FLAG_TEST_FAULT |
-	    GDI_JOB_FLAG_TEST_STUCK)) != 0 ||
+	    GDI_JOB_FLAG_TEST_STUCK |
+	    GDI_JOB_FLAG_TEST_SUBMIT_FAIL)) != 0 ||
 	    ((desc->gajd_flags & GDI_JOB_FLAG_TEST_FAULT) != 0 &&
-	    (desc->gajd_flags & GDI_JOB_FLAG_TEST_STUCK) != 0)) {
+	    (desc->gajd_flags & GDI_JOB_FLAG_TEST_STUCK) != 0) ||
+	    ((desc->gajd_flags & GDI_JOB_FLAG_TEST_SUBMIT_FAIL) != 0 &&
+	    (desc->gajd_flags & ~GDI_JOB_FLAG_TEST_SUBMIT_FAIL) != 0)) {
 		cmn_err(CE_WARN,
 		    "igfx: job submit unsupported engine=%u flags=0x%x",
 		    desc->gajd_engine, desc->gajd_flags);
@@ -2642,6 +2703,8 @@ igfx_accel_submit_job(void *arg, const gdi_accel_job_desc_t *desc)
 		    desc->gajd_vm_prot);
 		return (EINVAL);
 	}
+	if ((desc->gajd_flags & GDI_JOB_FLAG_TEST_SUBMIT_FAIL) != 0)
+		return (EIO);
 	if (st->is_taskq == NULL)
 		return (ENXIO);
 	mutex_enter(&st->is_job_lock);
@@ -2771,6 +2834,7 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_scanout_frame_usecs = 0;
 	st->is_bringup_audio = B_FALSE;
 	st->is_bringup_fault_inject = B_FALSE;
+	st->is_fault_reset_once = B_FALSE;
 	st->is_audio_selftest = B_FALSE;
 	st->is_audio_selftest_done = B_FALSE;
 	st->is_audio_enabled = B_FALSE;

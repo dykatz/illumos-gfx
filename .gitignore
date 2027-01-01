@@ -57,3 +57,8 @@ pics/
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_display_features
 /usr/src/test/os-tests/tests/gfx/*.d
 /usr/src/test/os-tests/tests/gfx/.deps.mk
+/usr/src/test/os-tests/tests/gfx/gate_d_limits
+/usr/src/test/os-tests/tests/gfx/gate_d_lifecycle
+/usr/src/test/os-tests/tests/gfx/gate_f_igfx_gpuvm_matrix
+/usr/src/test/os-tests/tests/gfx/gate_f_igfx_fault_matrix
+/usr/src/test/os-tests/tests/gfx/gate_f_igfx_lifecycle

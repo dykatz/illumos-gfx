@@ -81,9 +81,13 @@ and accelerator operation must not depend on a display role being active.
    validated for the fixed blitter path: persistent per-VM PPGTT,
    bind/replace/unbind, provider reset/wedged handling, explicit job cancel and
    timeout, unprivileged submission gating, multi-VM/alias isolation, fault
-   injection and active-scanout reset/fault stress. Contract and error matrix:
-   `docs/gfx/accelerator-hardening.md`. Broader conformance/security matrix
-   remains open (see below).
+   injection and active-scanout reset/fault stress. Extended hardening adds
+   sync/VM/queue/job limits, provider submit-failure handling, GPUVM
+   boundary/allocation-failure coverage, fault-injection matrix and lifecycle
+   stress; it is statically validated and pending hardware runtime validation.
+   Contract and error matrix: `docs/gfx/accelerator-hardening.md`. Broader
+   command-stream conformance and hostile-client/cross-zone coverage remain
+   open (see below).
 4. **Display bring-up:** canonical full display contract implemented and
    hardware-validated for topology/modes, DPLL/DDI/pipe modesetting, hotplug
    including physical disconnect/reconnect, scanout commit/restore, display
@@ -116,10 +120,11 @@ and accelerator operation must not depend on a display role being active.
   `0x8086280b` recognition, pin/converter mapping, HDA DMA, ELD/jack/DIP
   handling, `/dev/sound` HDMI enumeration and real playback; optional
   test-only GDI consumer on `igfx`.
-- **Accelerator follow-on:** broader GPUVM isolation/security matrix and
-  hostile-client/zone-boundary testing, max VM/mapping limits and
-  allocation-failure paths, deeper timeout/wedged/withdrawal/close race stress,
-  and command/path conformance beyond the fixed kernel-built blitter stream.
+- **Accelerator follow-on:** hardware runtime validation of the extended
+  limits/fault/lifecycle tests; hostile-client/zone-boundary testing;
+  command/path conformance beyond the fixed kernel-built blitter stream;
+  optional second fixed engine/render-engine work; GuC/HuC, power and
+  suspend/resume evaluation.
 - **Operational/Gate H:** zone delegation/accounting, independent suspend/
   resume, FMA/wedged reporting, console recovery, mdb diagnostics, DTrace,
   performance baselines and broader stress/hostile-client acceptance.

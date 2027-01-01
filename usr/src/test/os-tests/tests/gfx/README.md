@@ -83,7 +83,8 @@ make
 ```
 
 Accelerator hardware tests (`gate_f_igfx_provider`, `gate_f_igfx_job`,
-`gate_f_igfx_cancel`, `gate_f_igfx_gpuvm`, `gate_f_igfx_isolation`,
+`gate_f_igfx_cancel`, `gate_f_igfx_gpuvm`, `gate_f_igfx_gpuvm_matrix`,
+`gate_f_igfx_fault_matrix`, `gate_f_igfx_lifecycle`, `gate_f_igfx_isolation`,
 `gate_f_igfx_fault_scanout` and `gate_f_igfx_reset_stress`) require an attached
 `igfx` device with `bringup_provider=1`; `gate_f_igfx_gpuvm` also requires
 `bringup_fault_inject=1`. Display tests require `bringup_display=1` (combined
@@ -98,7 +99,10 @@ display node explicitly:
 ./gate_f_igfx_job /dev/gfx/render0
 ./gate_f_igfx_cancel /dev/gfx/render0
 ./gate_f_igfx_gpuvm /dev/gfx/render0
+./gate_f_igfx_gpuvm_matrix /dev/gfx/render0
+./gate_f_igfx_fault_matrix /dev/gfx/render0
 ./gate_f_igfx_isolation /dev/gfx/render0
+./gate_f_igfx_lifecycle /dev/gfx/render0
 ./gate_f_igfx_reset_stress /dev/gfx/render0
 ./gate_f_igfx_display /dev/gfx/display0
 ./gate_f_igfx_display_full /dev/gfx/display0
@@ -438,3 +442,32 @@ cancel rejection and mapping replacement at the mapping limit. The hardware
 tests require `bringup_provider=1`; `gate_f_igfx_gpuvm` also requires
 `bringup_fault_inject=1`; `gate_f_igfx_fault_scanout` also requires
 `bringup_display=1`.
+
+
+### Gate D accelerator limits and lifecycle hardening
+
+`gate_d_limits` exercises per-client sync/VM/queue/job admission limits, stale
+handle rejection after destroy, invalid test-flag combinations, and provider
+submit failure (`GDI_JOB_FLAG_TEST_SUBMIT_FAIL`) terminalizing the job and
+fence with `ERROR`/`EIO`.
+
+`gate_d_lifecycle` exercises closing a client with active jobs followed by
+provider reset recovery, destroying VM/BO/dependency handles while a job is
+pending, concurrent client open/job/close cycles, and BO accounting return to
+baseline.
+
+### Gate F igfx GPUVM matrix, fault matrix and lifecycle stress
+
+`gate_f_igfx_gpuvm_matrix` requires `bringup_fault_inject=1` and covers
+provider DMA and PTE allocation-failure rollback, a 9-page mapping crossing a
+2 MiB PDE boundary, a high-VA mapping near the 1 GiB PPGTT limit, the per-VM
+mapping limit and replace-at-limit, and cross-open/stale handle rejection.
+
+`gate_f_igfx_fault_matrix` requires `bringup_fault_inject=1` and covers
+provider submit failure, injected engine-stop failure, lost-interrupt timeout,
+injected engine-reset failure, failed-reset wedging/recovery, and normal job
+execution after each failure path.
+
+`gate_f_igfx_lifecycle` covers closing a client with active/queued stuck jobs
+followed by reset recovery, destroying VM/BO/dependency handles while a job is
+pending, concurrent client open/job/close cycles, and BO accounting cleanup.

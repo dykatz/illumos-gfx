@@ -15,6 +15,9 @@ BO/VM mappings; userspace still supplies no GPU command buffers.
 | Display node receives accel-only ioctl | `ENOTTY` |
 | Unprivileged submit without provider opt-in | `EACCES` |
 | VM/mapping/job/queue admission limit | `ENOSPC`/`EMFILE` |
+| Sync object per-client/global limit | `ENOSPC` |
+| Provider submit failure (`TEST_SUBMIT_FAIL`) | job `ERROR`, fence error, handles retained |
+| Provider VM DMA/PTE allocation failure | provider errno (`ENOMEM`), core mapping state unchanged |
 | Provider VM mapping bind failure | provider errno, core state unchanged |
 | Active-job provider mapping bind/unbind | `EBUSY` from provider |
 | VM handle destroy while a job is active | handle removed; job keeps VM/BO refs pinned until release |
@@ -36,14 +39,21 @@ BO/VM mappings; userspace still supplies no GPU command buffers.
   both data models).
 - Core job timeout timers for pending and active jobs; timeout/cancel invokes
   provider `gao_cancel` once and terminalizes fences safely.
+- Core synchronization object admission limits (`GDI_SYNC_MAX_PER_CLIENT`,
+  `GDI_SYNC_MAX_GLOBAL`) with global accounting on create/free.
+- Controlled provider submit-failure hook `GDI_JOB_FLAG_TEST_SUBMIT_FAIL` for
+  exercising core submit-error terminalization without changing production
+  flags.
 - Core VM bind mapping-limit accounting now allows replacement at the limit;
   job submission prefers a writable mapping when a BO is mapped more than once.
 - Provider `igfx` supports controlled `GDI_JOB_FLAG_TEST_STUCK` jobs for
   cancel/timeout/reset testing, wakes stuck workers on cancel/reset, and
   preserves late-completion suppression.
 - Provider `igfx` PPGTT bind allocation rollback drops newly created page
-  tables on failure; controlled `bringup_fault_inject` magic-BO hook exercises
-  this path without production UAPI.
+  tables on failure; controlled `bringup_fault_inject` magic-BO hooks exercise
+  DMA-bind failure, PTE-allocation failure, injected engine-stop failure,
+  lost-interrupt timeout, and injected engine-reset failure without production
+  UAPI. Normal BOs are unaffected when the property is enabled.
 - Provider `igfx` VM teardown keeps VM/page-table storage pinned while active
   jobs hold references, and cleanup releases any remaining VM references.
 - New tests:
@@ -62,6 +72,22 @@ BO/VM mappings; userspace still supplies no GPU command buffers.
     scanout remains valid, followed by a fresh scanout commit and disable.
   - `gate_f_igfx_reset_stress` (hardware): repeated fault/timeout/reset cycles,
     concurrent child jobs during reset, and open-close with an active stuck job.
+  - `gate_d_limits` (synthetic): sync/VM/queue/job per-client admission limits,
+    stale handle rejection, invalid flag combinations and provider submit
+    failure terminalization.
+  - `gate_d_lifecycle` (synthetic): close with active jobs, reset recovery,
+    pending-job handle destruction, concurrent client open/job/close cycles and
+    accounting cleanup.
+  - `gate_f_igfx_gpuvm_matrix` (hardware): provider DMA/PTE allocation-failure
+    rollback, 9-page mapping across a 2 MiB PDE boundary, high-VA mapping near
+    the 1 GiB PPGTT limit, mapping limit and replace-at-limit, cross-open and
+    stale handle rejection.
+  - `gate_f_igfx_fault_matrix` (hardware): provider submit failure, injected
+    engine-stop failure, lost-interrupt timeout, injected reset failure,
+    failed-reset wedging/recovery and normal execution after each failure.
+  - `gate_f_igfx_lifecycle` (hardware): close with active/queued stuck jobs,
+    reset recovery, pending-job handle destruction, concurrent client cycles
+    and BO accounting cleanup.
 
 ## Validation status
 
@@ -86,3 +112,10 @@ loaded; no `igfx`/`vgfx*` artifacts or `/dev/gfx` nodes remained).
 The harness audio-selftest log check was moved to baseline-counted
 `/var/adm/messages` inspection because the new stress tests can wrap the
 small in-memory dmesg ring before the end-of-cycle check.
+
+The extended hardening pass (sync admission limits, provider submit-failure
+hook, GPUVM boundary/allocation-failure matrix, fault-injection matrix and
+lifecycle stress tests) passed static validation (`cstyle`, `smatch`, kernel
+and test builds, `ksh93 -n run-tests.sh`). Its hardware runtime validation is
+pending explicit approval; the new hardware tests and magic fault hooks have
+not yet been run on the device.

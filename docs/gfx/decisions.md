@@ -511,6 +511,12 @@ Explicit job cancellation (`GDI_IOC_JOB_CANCEL`), per-job timeout
 (`gjs_timeout_ns`, `GDI_JOB_VERSION 3`), provider cancel/timeout integration,
 stuck-job support, active-job mapping mutation protection, PPGTT allocation
 rollback and controlled fault-injection hooks are implemented and
-hardware-validated for the fixed blitter path. The state/error matrix and test
-coverage are maintained in `docs/gfx/accelerator-hardening.md`; broader
-conformance/security work remains in the handoff remaining-work list.
+hardware-validated for the fixed blitter path. The extended hardening pass
+adds synchronization-object admission limits, `GDI_JOB_FLAG_TEST_SUBMIT_FAIL`,
+provider VM DMA/PTE allocation-failure and engine-stop/lost-interrupt/reset
+failure magic hooks, and GPUVM boundary/lifecycle stress coverage; these are
+statically validated and pending hardware runtime validation. The state/error
+matrix and test coverage are maintained in
+`docs/gfx/accelerator-hardening.md`; broader command-stream conformance,
+cross-zone/hostile-client hardening and Gate H operational work remain in the
+handoff remaining-work list.

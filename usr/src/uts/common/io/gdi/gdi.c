@@ -488,6 +488,7 @@ static uint64_t gdi_next_job_seq = 1;
 static uint64_t gdi_sched_dispatch_seq;
 static boolean_t gdi_scheduler_active;
 static boolean_t gdi_scheduler_rerun;
+static uint32_t gdi_sync_count;
 static uint32_t gdi_vm_count;
 static uint32_t gdi_job_count;
 static uint32_t gdi_queue_count;
@@ -2602,6 +2603,8 @@ gdi_sync_free_locked(gdi_sync_t *s)
 
 	ASSERT(!s->gsy_timer_pending);
 	list_remove(&gdi_syncs, s);
+	if (gdi_sync_count > 0)
+		gdi_sync_count--;
 	if (provider != NULL) {
 		if (provider->gpi_sync_count > 0)
 			provider->gpi_sync_count--;
@@ -2679,6 +2682,18 @@ gdi_sync_handle_alloc_locked(gdi_open_t *op)
 			return (handle);
 	}
 	return (0);
+}
+
+static uint32_t
+gdi_sync_handle_count_locked(gdi_open_t *op)
+{
+	gdi_sync_handle_t *gsh;
+	uint32_t count = 0;
+
+	for (gsh = list_head(&op->go_sync_handles); gsh != NULL;
+	    gsh = list_next(&op->go_sync_handles, gsh))
+		count++;
+	return (count);
 }
 
 static uint32_t
@@ -2795,6 +2810,12 @@ gdi_ioc_sync_create(dev_t dev, intptr_t arg, int mode)
 		error = ENXIO;
 		goto fail;
 	}
+	if (gdi_sync_handle_count_locked(op) >= GDI_SYNC_MAX_PER_CLIENT ||
+	    gdi_sync_count >= GDI_SYNC_MAX_GLOBAL) {
+		mutex_exit(&gdi_lock);
+		error = ENOSPC;
+		goto fail;
+	}
 	handle = gdi_sync_handle_alloc_locked(op);
 	if (handle == 0) {
 		mutex_exit(&gdi_lock);
@@ -2812,6 +2833,7 @@ gdi_ioc_sync_create(dev_t dev, intptr_t arg, int mode)
 	s->gsy_provider->gpi_sync_count++;
 	gdi_provider_hold_locked(s->gsy_provider);
 	list_insert_tail(&gdi_syncs, s);
+	gdi_sync_count++;
 
 	gsh->gsh_sync = s;
 	gsh->gsh_open = op;
@@ -4643,10 +4665,14 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 		return (EINVAL);
 	if ((ent.gjs_flags & GDI_JOB_FLAG_TEST_STUCK) != 0 &&
 	    (ent.gjs_flags & (GDI_JOB_FLAG_TEST_DELAYED |
-	    GDI_JOB_FLAG_TEST_FAIL | GDI_JOB_FLAG_TEST_FAULT)) != 0)
+	    GDI_JOB_FLAG_TEST_FAIL | GDI_JOB_FLAG_TEST_FAULT |
+	    GDI_JOB_FLAG_TEST_SUBMIT_FAIL)) != 0)
 		return (EINVAL);
 	if ((ent.gjs_flags & GDI_JOB_FLAG_TEST_FAULT) != 0 &&
 	    (ent.gjs_flags & ~GDI_JOB_FLAG_TEST_FAULT) != 0)
+		return (EINVAL);
+	if ((ent.gjs_flags & GDI_JOB_FLAG_TEST_SUBMIT_FAIL) != 0 &&
+	    (ent.gjs_flags & ~GDI_JOB_FLAG_TEST_SUBMIT_FAIL) != 0)
 		return (EINVAL);
 	if ((ent.gjs_flags & GDI_JOB_FLAG_TEST_DELAYED) != 0) {
 		if (ent.gjs_signal_delay_ns == 0 ||

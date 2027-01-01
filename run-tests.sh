@@ -169,6 +169,12 @@ cleanup()
 		rm -f "$TESTDIR/gate_d_job_cancel" \
 		    "$TESTDIR/gate_d_job_cancel.o" \
 		    "$TESTDIR/gate_d_job_cancel.d" \
+		    "$TESTDIR/gate_d_limits" \
+		    "$TESTDIR/gate_d_limits.o" \
+		    "$TESTDIR/gate_d_limits.d" \
+		    "$TESTDIR/gate_d_lifecycle" \
+		    "$TESTDIR/gate_d_lifecycle.o" \
+		    "$TESTDIR/gate_d_lifecycle.d" \
 		    "$TESTDIR/gate_f_igfx_provider" \
 		    "$TESTDIR/gate_f_igfx_provider.o" \
 		    "$TESTDIR/gate_f_igfx_provider.d" \
@@ -184,6 +190,15 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_gpuvm" \
 		    "$TESTDIR/gate_f_igfx_gpuvm.o" \
 		    "$TESTDIR/gate_f_igfx_gpuvm.d" \
+		    "$TESTDIR/gate_f_igfx_gpuvm_matrix" \
+		    "$TESTDIR/gate_f_igfx_gpuvm_matrix.o" \
+		    "$TESTDIR/gate_f_igfx_gpuvm_matrix.d" \
+		    "$TESTDIR/gate_f_igfx_fault_matrix" \
+		    "$TESTDIR/gate_f_igfx_fault_matrix.o" \
+		    "$TESTDIR/gate_f_igfx_fault_matrix.d" \
+		    "$TESTDIR/gate_f_igfx_lifecycle" \
+		    "$TESTDIR/gate_f_igfx_lifecycle.o" \
+		    "$TESTDIR/gate_f_igfx_lifecycle.d" \
 		    "$TESTDIR/gate_f_igfx_fault_scanout" \
 		    "$TESTDIR/gate_f_igfx_fault_scanout.o" \
 		    "$TESTDIR/gate_f_igfx_fault_scanout.d" \
@@ -499,6 +514,8 @@ run_synthetic_tests()
 	"$TESTDIR/gate_d_vm" "$@"
 	"$TESTDIR/gate_d_job" "$@"
 	"$TESTDIR/gate_d_job_cancel" "$@"
+	"$TESTDIR/gate_d_limits" "$@"
+	"$TESTDIR/gate_d_lifecycle" "$@"
 	"$TESTDIR/gate_d_sched" "$@"
 	"$TESTDIR/gate_d_race" "$@"
 	"$TESTDIR/gate_e_display" "$@"
@@ -981,6 +998,21 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_cancel" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_gpuvm" "$IGFX_RENDER_NODE"
+	"$TESTDIR/gate_f_igfx_gpuvm_matrix" "$IGFX_RENDER_NODE"
+	stop_fail_before=$(igfx_audio_log_count \
+	    'igfx: accelerator wedged: injected engine stop failure')
+	reset_fail_before=$(igfx_audio_log_count \
+	    'igfx: injected blitter reset failure')
+	"$TESTDIR/gate_f_igfx_fault_matrix" "$IGFX_RENDER_NODE"
+	stop_fail_after=$(igfx_audio_log_count \
+	    'igfx: accelerator wedged: injected engine stop failure')
+	reset_fail_after=$(igfx_audio_log_count \
+	    'igfx: injected blitter reset failure')
+	if [ "$stop_fail_after" -le "$stop_fail_before" ] ||
+	    [ "$reset_fail_after" -le "$reset_fail_before" ]; then
+		print -u2 "igfx fault matrix did not log injected faults."
+		return 1
+	fi
 	iso_fault_before=$(dmesg 2>/dev/null |
 	    grep -c 'igfx: job engine fault' || true)
 	"$TESTDIR/gate_f_igfx_isolation" "$IGFX_RENDER_NODE"
@@ -1003,6 +1035,7 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_fault_scanout" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_reset_stress" "$IGFX_RENDER_NODE"
+	"$TESTDIR/gate_f_igfx_lifecycle" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
 	igfx_recovery_withdrawal

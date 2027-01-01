@@ -476,10 +476,14 @@ Remaining work:
 2. **Gate F `igfx` HDMI audio playback:** `audiohd` consumer, Intel HDMI codec
    `0x8086280b`, pin/converter mapping, HDA DMA, ELD/jack/DIP and real
    playback in `illumos-gate`; optional test-only consumer on `igfx`.
-3. **Accelerator `I01` follow-on conformance:** full GPUVM isolation/security
-   and hostile-client/zone matrix, max limits/allocation-failure coverage,
-   deeper fault/timeout/reset/withdrawal/close race stress, and broader
-   command/path conformance.
+3. **Accelerator `I01` follow-on conformance:** extended hardening
+   (sync/VM/queue/job limits, provider submit-failure hook, GPUVM
+   boundary/allocation-failure matrix, engine-stop/interrupt/reset fault
+   matrix and close/pending-job lifecycle stress) is implemented and statically
+   validated; hardware runtime validation is pending explicit approval. After
+   that: hostile-client/cross-zone matrix, broader command/path conformance
+   beyond the fixed kernel-built blitter stream, optional second fixed engine
+   or render-engine work, and GuC/HuC/power/suspend-resume evaluation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.
 5. **Gate G:** pin external userspace integration repositories and validate a

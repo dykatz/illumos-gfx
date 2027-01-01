@@ -201,6 +201,8 @@ vgfx_job_submit(void *arg, uint64_t job_id, uint32_t engine,
 	clock_t ticks;
 
 	(void) engine;
+	if ((flags & GDI_JOB_FLAG_TEST_SUBMIT_FAIL) != 0)
+		return (EIO);
 	mutex_enter(&st->vs_lock);
 	vc = NULL;
 	for (i = 0; i < VGFX_MAX_COMPLETIONS; i++) {
