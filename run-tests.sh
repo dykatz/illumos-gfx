@@ -943,6 +943,7 @@ run_igfx_tests()
 		return 1
 	fi
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_display_stress" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_audio" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modeset" "$IGFX_DISPLAY_NODE"

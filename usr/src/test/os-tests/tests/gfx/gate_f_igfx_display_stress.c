@@ -235,6 +235,7 @@ main(int argc, char *argv[])
 	gdi_ioc_display_owner_t owner;
 	gdi_ioc_display_modes_t modes;
 	gdi_ioc_display_commit_t cm;
+	gdi_ioc_display_commit_query_t cq;
 	gdi_ioc_display_stats_t st;
 	gdi_ioc_bo_create_t bo;
 	gdi_ioc_display_lease_t lease;
@@ -336,6 +337,25 @@ main(int argc, char *argv[])
 		    "stress non-selected connector") != 0)
 			goto out;
 	}
+
+	/* Controlled commit failure increments the failed counter. */
+	set_plane(&cm, selected, bo.gbc_handle, first);
+	cm.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL;
+	if (expect_ok(gdi_display_commit(d, &cm), "stress fail commit") != 0)
+		goto out;
+	h.commit = cm.gdc_handle;
+	h.cfence = cm.gdc_completion_fence_handle;
+	h.rfence = cm.gdc_release_fence_handle;
+	(void) memset(&cq, 0, sizeof (cq));
+	if (expect_errno(gdi_sync_wait_one(d, h.cfence, 0,
+	    IGFX_STRESS_TIMEOUT_NS), EIO, "stress fail completion") != 0 ||
+	    expect_ok(gdi_display_commit_query(d, h.commit, &cq),
+	    "stress fail query") != 0 ||
+	    cq.gdcq_state != GDI_DISPLAY_STATE_ERROR) {
+		destroy_handles(d, &h);
+		goto out;
+	}
+	destroy_handles(d, &h);
 
 	/* Repeated modeset/disable, power and reset cycles. */
 	for (i = 0; i < IGFX_STRESS_CYCLES; i++) {
