@@ -88,6 +88,7 @@ usage()
 	print "       $0 --igfx-hotplug-wait [seconds]"
 	print "       $0 --igfx-visual"
 	print "       $0 --igfx-firmware"
+	print "       $0 --igfx-power"
 	print ""
 	print "Without --igfx, build the tree, load synthetic modules and run the"
 	print "synthetic conformance suite."
