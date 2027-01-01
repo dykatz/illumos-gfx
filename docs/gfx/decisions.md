@@ -753,5 +753,13 @@ training remain follow-up work before full `I02`/`C10` claims.
 
 `gate_f_igfx_display_v2` is the hardware test for the igfx v2 query and
 dynamic primary commit path. Static validation (`cstyle`, `smatch`, kernel
-module builds, libgfx and test builds) passed; runtime validation awaits
-explicit approval for module loading/hardware execution.
+module builds, libgfx and test builds) passed. An approved
+`./run-tests.sh --igfx` runtime run then passed all synthetic and hardware
+tests: `gate-e-display-v2: ok connectors=2 heads=2 planes=3 modes=3
+commits=4` and `gate-f-igfx-display-v2: ok connectors=4 modes=2
+commit=1920x1080`. The run completed 56 display restores with zero restore
+failures/mismatches, zero pipe-off timeouts and zero audio readback/selftest
+failures; host cleanup left only product `gfx`/`gdi` loaded. Runtime
+validation also exposed and fixed an ILP32/LP64 layout difference in the v2
+plane-state/commit structures (explicit alignment padding added so 32-bit and
+64-bit UAPI sizes and ioctl numbers match).

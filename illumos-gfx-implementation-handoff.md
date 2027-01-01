@@ -761,5 +761,11 @@ contract rather than changing the v1 compatibility subset in place:
   multi-plane/scaling/HDR/VRR, DP link training and broader connector/clock
   support remain follow-up work before retiring the v1 compatibility subset
   and claiming full `I02`/`C10`.
-- Static validation (`cstyle`, `smatch`, kernel/libgfx/test builds) passed;
-  runtime validation is pending explicit approval.
+- Static validation (`cstyle`, `smatch`, kernel/libgfx/test builds) passed.
+  An approved `./run-tests.sh --igfx` run passed with
+  `gate-e-display-v2: ok connectors=2 heads=2 planes=3 modes=3 commits=4`
+  and `gate-f-igfx-display-v2: ok connectors=4 modes=2 commit=1920x1080`,
+  56 successful display restores, zero restore failures/mismatches, zero
+  pipe-off timeouts and zero audio readback/selftest failures; host cleanup
+  left only product `gfx`/`gdi` loaded. The run also caught and fixed an
+  ILP32/LP64 v2 commit-structure alignment mismatch.
