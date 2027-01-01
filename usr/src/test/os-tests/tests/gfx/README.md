@@ -286,7 +286,12 @@ display-side capability/ELD evidence only; it does not open an audio device,
 program GPU audio registers or prove HDMI playback. It requires hardware and
 `bringup_display=1`. An approved `./run-tests.sh --igfx` run reported
 `gate-f-igfx-audio: ok connectors=4 audio=1 sads=1 eld=32` in full and
-display-only cycles (HDMIB log `audio=present sads=1 eld=32`).
+display-only cycles (HDMIB log `audio=present sads=1 eld=32`). With
+`bringup_audio=1` and `bringup_audio_selftest=1` enabled by `run-tests.sh`,
+the first successful scanout commit runs a one-shot 48 kHz stereo GPU
+audio-register enable/disable probe and logs `igfx: audio selftest ok
+count=...`; this is a bring-up test hook, not playback evidence, and its
+hardware validation is pending.
 
 ### Gate F igfx EDID mode discovery
 

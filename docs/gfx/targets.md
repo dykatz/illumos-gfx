@@ -146,8 +146,11 @@ display-only cycles; GDI audio consumer registration/binding and provider
 enable/disable callbacks are implemented with a synthetic `vgfx` self-test
 that passed an approved runtime validation (`rc=0`, all synthetic and `igfx`
 tests passing, 43 restores, zero failures/mismatches, zero pipe-off timeouts,
-two accelerator resets), while `igfx` GPU display-audio register programming,
-`igfx` audio enable/disable callbacks and `audiohd` playback remain pending. P0.3 display-lifecycle
+two accelerator resets); `igfx` GPU display-audio register programming and
+`igfx` audio enable/disable callbacks are implemented behind `bringup_audio=1`
+with display snapshot/restore/rollback coverage and a one-shot
+`bringup_audio_selftest=1` hardware register probe (runtime validation
+pending), while `audiohd` consumer integration and playback remain pending. P0.3 display-lifecycle
 hardening is hardware-validated: a display-only attach cycle without
 accelerator setup (no render node or accelerator setup in dmesg), repeated
 enable/disable recovery cycles, controlled replacement-failure rollback

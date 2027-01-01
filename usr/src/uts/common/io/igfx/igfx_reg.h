@@ -348,4 +348,34 @@
 #define	IGFX_DSPCNTR_FORMAT_XBGR8888	(5U << 24)
 #define	IGFX_DSPSTRIDE_SHIFT		6U
 
+/*
+ * Display audio registers for the restricted HDMIB/DDI B/transcoder A path.
+ * Register layout and programming semantics are cross-checked against the
+ * Linux i915 Gen9.5 HSW audio path; transcoder A uses the A register bank.
+ */
+#define	IGFX_HSW_AUD_CFG_A		0x65000U
+#define	IGFX_AUD_CFG_N_VALUE_INDEX	(1U << 29)
+#define	IGFX_AUD_CFG_N_PROG_ENABLE	(1U << 28)
+#define	IGFX_AUD_CFG_UPPER_N_MASK	(0xffU << 20)
+#define	IGFX_AUD_CFG_LOWER_N_MASK	(0xfffU << 4)
+#define	IGFX_AUD_CFG_N_MASK		\
+	(IGFX_AUD_CFG_UPPER_N_MASK | IGFX_AUD_CFG_LOWER_N_MASK)
+#define	IGFX_AUD_CFG_N(n)		\
+	((((uint32_t)(n) >> 12) << 20) | \
+	(((uint32_t)(n) & 0xfffU) << 4))
+#define	IGFX_AUD_CFG_PIXEL_CLOCK_MASK	(0xfU << 16)
+#define	IGFX_AUD_CFG_PIXEL_CLOCK(code)	((uint32_t)(code) << 16)
+#define	IGFX_AUD_CFG_DISABLE_NCTS	(1U << 3)
+#define	IGFX_HSW_AUD_M_CTS_ENABLE_A	0x65028U
+#define	IGFX_AUD_M_CTS_M_VALUE_INDEX	(1U << 21)
+#define	IGFX_AUD_M_CTS_M_PROG_ENABLE	(1U << 20)
+#define	IGFX_AUD_M_CTS_M_MASK		0xfffffU
+#define	IGFX_HSW_AUD_PIN_ELD_CP_VLD	0x650c0U
+#define	IGFX_AUDIO_INACTIVE(trans)	(1U << (3U + (trans) * 4U))
+#define	IGFX_AUDIO_OUTPUT_ENABLE(trans)	(1U << (2U + (trans) * 4U))
+#define	IGFX_AUDIO_CP_READY(trans)	(1U << (1U + (trans) * 4U))
+#define	IGFX_AUDIO_ELD_VALID(trans)	(1U << ((trans) * 4U))
+#define	IGFX_AUD_FREQ_CNTRL		0x65900U
+#define	IGFX_AUDIO_TRANS_A		0U
+
 #endif /* _IGFX_REG_H */

@@ -183,6 +183,9 @@ typedef struct igfx_display_regs {
 	uint32_t	idr_dip_ctl;
 	uint32_t	idr_dip_avi[IGFX_HDMI_DIP_FIELDS];
 	uint32_t	idr_dip_gcp;
+	uint32_t	idr_aud_cfg;
+	uint32_t	idr_aud_m_cts;
+	uint32_t	idr_aud_pin_eld;
 } igfx_display_regs_t;
 
 struct igfx_state {
@@ -263,10 +266,27 @@ struct igfx_state {
 	uint32_t	is_display_dip_ctl;
 	uint32_t	is_display_dip_avi[IGFX_HDMI_DIP_FIELDS];
 	uint32_t	is_display_dip_gcp;
+	uint32_t	is_display_aud_cfg;
+	uint32_t	is_display_aud_m_cts;
+	uint32_t	is_display_aud_pin_eld;
 	uint64_t	*is_display_orig_ptes;
 	kmutex_t	is_display_lock;
 	boolean_t	is_scanout_active;
 	uint64_t	is_scanout_commit;
+	uint32_t	is_scanout_pixel_clock_khz;
+	uint32_t	is_scanout_htotal;
+	uint32_t	is_scanout_vtotal;
+	uint32_t	is_scanout_frame_usecs;
+	boolean_t	is_bringup_audio;
+	boolean_t	is_audio_selftest;
+	boolean_t	is_audio_selftest_done;
+	boolean_t	is_audio_enabled;
+	boolean_t	is_audio_regs_dirty;
+	gdi_audio_config_t is_audio_config;
+	uint32_t	is_audio_enable_count;
+	uint32_t	is_audio_disable_count;
+	uint32_t	is_audio_selftest_count;
+	uint32_t	is_audio_selftest_fail_count;
 	igfx_display_work_t *is_display_pending;
 	ddi_taskq_t	*is_display_taskq;
 	ddi_taskq_t	*is_hotplug_taskq;
@@ -2460,6 +2480,20 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_display_path_ready = B_FALSE;
 	st->is_scanout_active = B_FALSE;
 	st->is_scanout_commit = 0;
+	st->is_scanout_pixel_clock_khz = 0;
+	st->is_scanout_htotal = 0;
+	st->is_scanout_vtotal = 0;
+	st->is_scanout_frame_usecs = 0;
+	st->is_bringup_audio = B_FALSE;
+	st->is_audio_selftest = B_FALSE;
+	st->is_audio_selftest_done = B_FALSE;
+	st->is_audio_enabled = B_FALSE;
+	st->is_audio_regs_dirty = B_FALSE;
+	(void) memset(&st->is_audio_config, 0, sizeof (st->is_audio_config));
+	st->is_audio_enable_count = 0;
+	st->is_audio_disable_count = 0;
+	st->is_audio_selftest_count = 0;
+	st->is_audio_selftest_fail_count = 0;
 	st->is_display_surf = 0;
 	st->is_display_surf_pages = 0;
 	st->is_display_gamma_mode = 0;
@@ -2746,6 +2780,286 @@ igfx_display_regs_read(igfx_state_t *st, igfx_display_regs_t *r)
 		    IGFX_HSW_VIDEO_DIP_AVI_DATA_A + i * 4U);
 	}
 	r->idr_dip_gcp = igfx_mmio_read32(st, IGFX_HSW_VIDEO_DIP_GCP_A);
+	if (st->is_bringup_audio) {
+		r->idr_aud_cfg = igfx_mmio_read32(st, IGFX_HSW_AUD_CFG_A);
+		r->idr_aud_m_cts = igfx_mmio_read32(st,
+		    IGFX_HSW_AUD_M_CTS_ENABLE_A);
+		r->idr_aud_pin_eld = igfx_mmio_read32(st,
+		    IGFX_HSW_AUD_PIN_ELD_CP_VLD);
+	} else {
+		r->idr_aud_cfg = 0;
+		r->idr_aud_m_cts = 0;
+		r->idr_aud_pin_eld = 0;
+	}
+}
+
+static uint32_t
+igfx_hdmi_audio_clock_code(uint32_t pixel_clock_khz)
+{
+	static const uint32_t clocks[] = {
+		25175, 25200, 27000, 27027, 54000, 54054, 74176, 74250,
+		148352, 148500, 296703, 297000, 593407, 594000
+	};
+	uint32_t i;
+
+	for (i = 0; i < sizeof (clocks) / sizeof (clocks[0]); i++) {
+		if (clocks[i] == pixel_clock_khz)
+			return (i);
+	}
+	/* Gen9.5 falls back to the 25.2 MHz default for unknown clocks. */
+	return (1);
+}
+
+typedef struct igfx_hdmi_audio_n {
+	uint32_t	ihan_rate_hz;
+	uint32_t	ihan_clock_khz;
+	uint32_t	ihan_n;
+} igfx_hdmi_audio_n_t;
+
+static uint32_t
+igfx_hdmi_audio_n(uint32_t rate_hz, uint32_t pixel_clock_khz)
+{
+	static const igfx_hdmi_audio_n_t table[] = {
+		{ 32000, 296703, 5824 }, { 32000, 297000, 3072 },
+		{ 32000, 593407, 5824 }, { 32000, 594000, 3072 },
+		{ 44100, 296703, 4459 }, { 44100, 297000, 4704 },
+		{ 44100, 593407, 8918 }, { 44100, 594000, 9408 },
+		{ 88200, 296703, 8918 }, { 88200, 297000, 9408 },
+		{ 88200, 593407, 17836 }, { 88200, 594000, 18816 },
+		{ 176400, 296703, 17836 }, { 176400, 297000, 18816 },
+		{ 176400, 593407, 35672 }, { 176400, 594000, 37632 },
+		{ 48000, 296703, 5824 }, { 48000, 297000, 5120 },
+		{ 48000, 593407, 5824 }, { 48000, 594000, 6144 },
+		{ 96000, 296703, 11648 }, { 96000, 297000, 10240 },
+		{ 96000, 593407, 11648 }, { 96000, 594000, 12288 },
+		{ 192000, 296703, 23296 }, { 192000, 297000, 20480 },
+		{ 192000, 593407, 23296 }, { 192000, 594000, 24576 }
+	};
+	uint32_t i;
+
+	for (i = 0; i < sizeof (table) / sizeof (table[0]); i++) {
+		if (table[i].ihan_rate_hz == rate_hz &&
+		    table[i].ihan_clock_khz == pixel_clock_khz)
+			return (table[i].ihan_n);
+	}
+	return (0);
+}
+
+static void
+igfx_display_audio_quiesce(igfx_state_t *st, boolean_t wait)
+{
+	uint32_t cfg;
+	uint32_t pin;
+
+	if (!st->is_bringup_audio)
+		return;
+	cfg = igfx_mmio_read32(st, IGFX_HSW_AUD_CFG_A);
+	cfg &= ~(IGFX_AUD_CFG_N_VALUE_INDEX |
+	    IGFX_AUD_CFG_N_PROG_ENABLE | IGFX_AUD_CFG_N_MASK);
+	igfx_mmio_write32(st, IGFX_HSW_AUD_CFG_A, cfg);
+	pin = igfx_mmio_read32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD);
+	pin &= ~IGFX_AUDIO_ELD_VALID(IGFX_AUDIO_TRANS_A);
+	igfx_mmio_write32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD, pin);
+	if (wait && st->is_scanout_frame_usecs != 0) {
+		drv_usecwait(st->is_scanout_frame_usecs);
+		drv_usecwait(st->is_scanout_frame_usecs);
+	}
+	pin = igfx_mmio_read32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD);
+	pin &= ~IGFX_AUDIO_OUTPUT_ENABLE(IGFX_AUDIO_TRANS_A);
+	igfx_mmio_write32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD, pin);
+	(void) igfx_mmio_read32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD);
+}
+
+static int
+igfx_display_audio_enable_locked(igfx_state_t *st,
+    const gdi_audio_config_t *config)
+{
+	const gdi_display_audio_desc_t *desc;
+	uint32_t pin;
+	uint32_t cfg;
+	uint32_t mcts;
+	uint32_t n;
+	uint32_t clock_code;
+	uint32_t connector;
+
+	if (st == NULL || config == NULL || !st->is_bringup_audio)
+		return (ENOTSUP);
+	if (config->gac_format != GDI_AUDIO_FORMAT_LPCM ||
+	    config->gac_sample_rate_hz == 0 || config->gac_channels == 0)
+		return (EINVAL);
+	if (!st->is_scanout_active || st->is_selected_connector < 0 ||
+	    st->is_selected_connector >= (int)st->is_connector_count ||
+	    st->is_selected_ddi != 1 || !st->is_display_path_ready)
+		return (ENXIO);
+	connector = (uint32_t)st->is_selected_connector;
+	if (st->is_connectors[connector].gdcd_status !=
+	    GDI_DISPLAY_CONNECTOR_CONNECTED)
+		return (ENXIO);
+	desc = &st->is_connector_audio[connector];
+	if ((desc->gdad_flags & GDI_DISPLAY_AUDIO_FLAG_ELD_VALID) == 0)
+		return (ENOTSUP);
+	if (st->is_audio_enabled)
+		return (EBUSY);
+	st->is_audio_regs_dirty = B_TRUE;
+	/* Enable audio presence detect. */
+	pin = igfx_mmio_read32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD);
+	pin |= IGFX_AUDIO_OUTPUT_ENABLE(IGFX_AUDIO_TRANS_A);
+	igfx_mmio_write32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD, pin);
+	(void) igfx_mmio_read32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD);
+	if (st->is_scanout_frame_usecs != 0)
+		drv_usecwait(st->is_scanout_frame_usecs);
+
+	/* ELD is conveyed by the core endpoint, not the hardware ELD buffer. */
+	pin = igfx_mmio_read32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD);
+	pin &= ~IGFX_AUDIO_ELD_VALID(IGFX_AUDIO_TRANS_A);
+	igfx_mmio_write32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD, pin);
+
+	clock_code = igfx_hdmi_audio_clock_code(st->is_scanout_pixel_clock_khz);
+	cfg = igfx_mmio_read32(st, IGFX_HSW_AUD_CFG_A);
+	cfg &= ~(IGFX_AUD_CFG_N_VALUE_INDEX | IGFX_AUD_CFG_N_PROG_ENABLE |
+	    IGFX_AUD_CFG_N_MASK | IGFX_AUD_CFG_PIXEL_CLOCK_MASK);
+	cfg |= IGFX_AUD_CFG_PIXEL_CLOCK(clock_code);
+	n = igfx_hdmi_audio_n(config->gac_sample_rate_hz,
+	    st->is_scanout_pixel_clock_khz);
+	if (n != 0) {
+		cfg &= ~IGFX_AUD_CFG_N_MASK;
+		cfg |= IGFX_AUD_CFG_N(n) | IGFX_AUD_CFG_N_PROG_ENABLE;
+	}
+	igfx_mmio_write32(st, IGFX_HSW_AUD_CFG_A, cfg);
+	mcts = igfx_mmio_read32(st, IGFX_HSW_AUD_M_CTS_ENABLE_A);
+	mcts &= ~(IGFX_AUD_M_CTS_M_PROG_ENABLE |
+	    IGFX_AUD_M_CTS_M_VALUE_INDEX);
+	igfx_mmio_write32(st, IGFX_HSW_AUD_M_CTS_ENABLE_A, mcts);
+	(void) igfx_mmio_read32(st, IGFX_HSW_AUD_CFG_A);
+	(void) igfx_mmio_read32(st, IGFX_HSW_AUD_M_CTS_ENABLE_A);
+	pin = igfx_mmio_read32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD);
+	if (pin == 0xffffffffU ||
+	    (pin & IGFX_AUDIO_OUTPUT_ENABLE(IGFX_AUDIO_TRANS_A)) == 0) {
+		cmn_err(CE_WARN, "igfx: audio enable readback failed pin=0x%x",
+		    pin);
+		igfx_display_audio_quiesce(st, B_FALSE);
+		return (EIO);
+	}
+	st->is_audio_enabled = B_TRUE;
+	st->is_audio_config = *config;
+	st->is_audio_enable_count++;
+	cmn_err(CE_NOTE,
+	    "igfx: audio enable count=%u rate=%u channels=%u "
+	    "aud_cfg=0x%x mcts=0x%x pin=0x%x",
+	    st->is_audio_enable_count, config->gac_sample_rate_hz,
+	    config->gac_channels, igfx_mmio_read32(st, IGFX_HSW_AUD_CFG_A),
+	    igfx_mmio_read32(st, IGFX_HSW_AUD_M_CTS_ENABLE_A), pin);
+	return (0);
+}
+
+static int
+igfx_display_audio_disable_locked(igfx_state_t *st, boolean_t wait)
+{
+	uint32_t pin;
+
+	if (st == NULL || !st->is_bringup_audio)
+		return (ENOTSUP);
+	if (!st->is_audio_enabled)
+		return (0);
+	igfx_display_audio_quiesce(st, wait);
+	pin = igfx_mmio_read32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD);
+	if (pin == 0xffffffffU ||
+	    (pin & IGFX_AUDIO_OUTPUT_ENABLE(IGFX_AUDIO_TRANS_A)) != 0) {
+		cmn_err(CE_WARN, "igfx: audio disable readback failed pin=0x%x",
+		    pin);
+		return (EIO);
+	}
+	st->is_audio_enabled = B_FALSE;
+	(void) memset(&st->is_audio_config, 0, sizeof (st->is_audio_config));
+	st->is_audio_disable_count++;
+	cmn_err(CE_NOTE,
+	    "igfx: audio disable count=%u aud_cfg=0x%x pin=0x%x",
+	    st->is_audio_disable_count,
+	    igfx_mmio_read32(st, IGFX_HSW_AUD_CFG_A), pin);
+	return (0);
+}
+
+static int
+igfx_display_audio_enable(void *priv, uint32_t connector_id,
+    const gdi_audio_config_t *config)
+{
+	igfx_state_t *st = priv;
+	int rc;
+
+	if (st == NULL || config == NULL)
+		return (EINVAL);
+	mutex_enter(&st->is_display_lock);
+	if (!st->is_bringup_audio) {
+		mutex_exit(&st->is_display_lock);
+		return (ENOTSUP);
+	}
+	if (st->is_selected_connector < 0 ||
+	    connector_id != (uint32_t)st->is_selected_connector) {
+		mutex_exit(&st->is_display_lock);
+		return (ENOENT);
+	}
+	rc = igfx_display_audio_enable_locked(st, config);
+	mutex_exit(&st->is_display_lock);
+	return (rc);
+}
+
+static int
+igfx_display_audio_disable(void *priv, uint32_t connector_id, uint32_t flags)
+{
+	igfx_state_t *st = priv;
+	int rc;
+
+	(void) flags;
+	if (st == NULL)
+		return (EINVAL);
+	mutex_enter(&st->is_display_lock);
+	if (!st->is_bringup_audio) {
+		mutex_exit(&st->is_display_lock);
+		return (ENOTSUP);
+	}
+	if (st->is_selected_connector < 0 ||
+	    connector_id != (uint32_t)st->is_selected_connector) {
+		mutex_exit(&st->is_display_lock);
+		return (ENOENT);
+	}
+	rc = igfx_display_audio_disable_locked(st, B_TRUE);
+	mutex_exit(&st->is_display_lock);
+	return (rc);
+}
+
+static void
+igfx_display_audio_selftest_locked(igfx_state_t *st)
+{
+	gdi_audio_config_t cfg;
+	int rc;
+
+	if (st == NULL || !st->is_bringup_audio || !st->is_audio_selftest ||
+	    st->is_audio_selftest_done)
+		return;
+	st->is_audio_selftest_done = B_TRUE;
+	(void) memset(&cfg, 0, sizeof (cfg));
+	cfg.gac_size = sizeof (cfg);
+	cfg.gac_version = GDI_AUDIO_CONFIG_VERSION;
+	cfg.gac_sample_rate_hz = 48000;
+	cfg.gac_channels = 2;
+	cfg.gac_format = GDI_AUDIO_FORMAT_LPCM;
+	rc = igfx_display_audio_enable_locked(st, &cfg);
+	if (rc != 0) {
+		st->is_audio_selftest_fail_count++;
+		cmn_err(CE_WARN, "igfx: audio selftest enable failed rc=%d",
+		    rc);
+		return;
+	}
+	rc = igfx_display_audio_disable_locked(st, B_TRUE);
+	if (rc != 0) {
+		st->is_audio_selftest_fail_count++;
+		cmn_err(CE_WARN, "igfx: audio selftest disable failed rc=%d",
+		    rc);
+		return;
+	}
+	st->is_audio_selftest_count++;
+	cmn_err(CE_NOTE, "igfx: audio selftest ok count=%u",
+	    st->is_audio_selftest_count);
 }
 
 /*
@@ -2760,6 +3074,8 @@ igfx_display_regs_write(igfx_state_t *st, const igfx_display_regs_t *r,
 	uint32_t v;
 	uint32_t i;
 
+	if (st->is_audio_enabled)
+		igfx_display_audio_quiesce(st, wait);
 	igfx_mmio_write32(st, IGFX_DSPCNTR_A, 0);
 	(void) igfx_mmio_read32(st, IGFX_DSPCNTR_A);
 	(void) igfx_display_pipe_off(st, wait);
@@ -2821,6 +3137,14 @@ igfx_display_regs_write(igfx_state_t *st, const igfx_display_regs_t *r,
 	igfx_mmio_write32(st, IGFX_DSPSURF_A, r->idr_dspsurf);
 	igfx_mmio_write32(st, IGFX_DSPCNTR_A, r->idr_dspcntr);
 	(void) igfx_mmio_read32(st, IGFX_DSPCNTR_A);
+	if (st->is_bringup_audio && st->is_audio_regs_dirty) {
+		igfx_mmio_write32(st, IGFX_HSW_AUD_CFG_A, r->idr_aud_cfg);
+		igfx_mmio_write32(st, IGFX_HSW_AUD_M_CTS_ENABLE_A,
+		    r->idr_aud_m_cts);
+		igfx_mmio_write32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD,
+		    r->idr_aud_pin_eld);
+		(void) igfx_mmio_read32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD);
+	}
 }
 
 static void
@@ -2860,6 +3184,9 @@ igfx_display_saved_regs(igfx_state_t *st, igfx_display_regs_t *r)
 	for (i = 0; i < IGFX_HDMI_DIP_FIELDS; i++)
 		r->idr_dip_avi[i] = st->is_display_dip_avi[i];
 	r->idr_dip_gcp = st->is_display_dip_gcp;
+	r->idr_aud_cfg = st->is_display_aud_cfg;
+	r->idr_aud_m_cts = st->is_display_aud_m_cts;
+	r->idr_aud_pin_eld = st->is_display_aud_pin_eld;
 }
 
 static int
@@ -3015,8 +3342,26 @@ igfx_display_restore_state_locked(igfx_state_t *st)
 	if (igfx_display_check_reg(st, "DSPCNTR_A", IGFX_DSPCNTR_A,
 	    st->is_display_dspcntr, 0xffffffffU) != 0)
 		rc = EIO;
+	if (st->is_bringup_audio) {
+		if (igfx_display_check_reg(st, "AUD_CFG_A",
+		    IGFX_HSW_AUD_CFG_A, st->is_display_aud_cfg,
+		    IGFX_AUD_CFG_N_VALUE_INDEX | IGFX_AUD_CFG_N_PROG_ENABLE |
+		    IGFX_AUD_CFG_N_MASK | IGFX_AUD_CFG_PIXEL_CLOCK_MASK) != 0)
+			rc = EIO;
+		if (igfx_display_check_reg(st, "AUD_M_CTS_ENABLE_A",
+		    IGFX_HSW_AUD_M_CTS_ENABLE_A, st->is_display_aud_m_cts,
+		    IGFX_AUD_M_CTS_M_PROG_ENABLE |
+		    IGFX_AUD_M_CTS_M_VALUE_INDEX |
+		    IGFX_AUD_M_CTS_M_MASK) != 0)
+			rc = EIO;
+		if (igfx_display_check_reg(st, "AUD_PIN_ELD_CP_VLD",
+		    IGFX_HSW_AUD_PIN_ELD_CP_VLD, st->is_display_aud_pin_eld,
+		    0x0fU) != 0)
+			rc = EIO;
+	}
 
 	if (rc == 0) {
+		st->is_audio_regs_dirty = B_FALSE;
 		st->is_display_restore_count++;
 		cmn_err(CE_NOTE,
 		    "igfx: display restore ok count=%u dspcntr=0x%x "
@@ -3038,6 +3383,11 @@ igfx_display_disable_locked(igfx_state_t *st)
 
 	if (!st->is_scanout_active)
 		return (0);
+	if (st->is_audio_enabled) {
+		rc = igfx_display_audio_disable_locked(st, B_TRUE);
+		if (rc != 0)
+			return (rc);
+	}
 	rc = igfx_display_restore_state_locked(st);
 	if (rc != 0)
 		return (rc);
@@ -3349,6 +3699,11 @@ igfx_display_program_locked(igfx_state_t *st,
 	    mode->gdmd_height != work->idw_height ||
 	    igfx_display_wrpll_params(work->idw_pixel_clock_khz, &pll) != 0)
 		return (-1);
+	if (st->is_audio_enabled) {
+		cmn_err(CE_WARN,
+		    "igfx: scanout commit rejected while audio active");
+		return (-1);
+	}
 
 	cfgcr1 = IGFX_DPLL_CFGCR1_FREQ_ENABLE |
 	    (pll.iwp_dco_fraction << IGFX_DPLL_CFGCR1_DCO_FRACTION_SHIFT) |
@@ -3608,7 +3963,26 @@ igfx_display_commit_worker(void *arg)
 	if (rc == 0) {
 		st->is_scanout_active = B_TRUE;
 		st->is_scanout_commit = work->idw_commit_id;
+		st->is_scanout_pixel_clock_khz =
+		    work->idw_pixel_clock_khz;
+		st->is_scanout_htotal = work->idw_htotal;
+		st->is_scanout_vtotal = work->idw_vtotal;
+		if (work->idw_pixel_clock_khz != 0) {
+			uint64_t usecs = ((uint64_t)work->idw_htotal *
+			    work->idw_vtotal * 1000ULL +
+			    work->idw_pixel_clock_khz / 2U) /
+			    work->idw_pixel_clock_khz;
+
+			if (usecs < 1000)
+				usecs = 1000;
+			if (usecs > 100000)
+				usecs = 100000;
+			st->is_scanout_frame_usecs = (uint32_t)usecs;
+		} else {
+			st->is_scanout_frame_usecs = 0;
+		}
 		active = B_TRUE;
+		igfx_display_audio_selftest_locked(st);
 	} else {
 		if (programmed)
 			igfx_display_regs_write(st, &saved_regs, B_TRUE);
@@ -4221,6 +4595,19 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		}
 		st->is_display_dip_gcp = igfx_mmio_read32(st,
 		    IGFX_HSW_VIDEO_DIP_GCP_A);
+		if (st->is_bringup_audio) {
+			st->is_display_aud_cfg = igfx_mmio_read32(st,
+			    IGFX_HSW_AUD_CFG_A);
+			st->is_display_aud_m_cts = igfx_mmio_read32(st,
+			    IGFX_HSW_AUD_M_CTS_ENABLE_A);
+			st->is_display_aud_pin_eld = igfx_mmio_read32(st,
+			    IGFX_HSW_AUD_PIN_ELD_CP_VLD);
+			cmn_err(CE_NOTE,
+			    "igfx: display audio regs cfg=0x%x mcts=0x%x "
+			    "pin=0x%x", st->is_display_aud_cfg,
+			    st->is_display_aud_m_cts,
+			    st->is_display_aud_pin_eld);
+		}
 		cmn_err(CE_NOTE,
 		    "igfx: display clocks ctrl1=0x%x ctrl2=0x%x lcpll2=0x%x "
 		    "cfgcr=0x%x/0x%x chicken=0x%x dip=0x%x trans=0x%x/0x%x "
@@ -4335,6 +4722,12 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	st->is_display_ops.gdo_reset = igfx_display_reset;
 	st->is_display_ops.gdo_get_modes = igfx_display_get_modes;
 	st->is_display_ops.gdo_get_audio = igfx_display_get_audio;
+	if (st->is_bringup_audio) {
+		st->is_display_ops.gdo_audio_enable =
+		    igfx_display_audio_enable;
+		st->is_display_ops.gdo_audio_disable =
+		    igfx_display_audio_disable;
+	}
 	(void) memset(&st->is_display_provider, 0,
 	    sizeof (st->is_display_provider));
 	st->is_display_provider.gdp_size = sizeof (gdi_display_provider_t);
@@ -4704,7 +5097,11 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_provider", 0) != 0 ||
 	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
-	    "bringup_display", 0) != 0)) {
+	    "bringup_display", 0) != 0 ||
+	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "bringup_audio", 0) != 0 ||
+	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "bringup_audio_selftest", 0) != 0)) {
 		cmn_err(CE_WARN,
 		    "igfx: refusing bring-up attach during early boot");
 		return (DDI_FAILURE);
@@ -4721,6 +5118,11 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	st->is_dip = dip;
 	igfx_init_provider(st, instance);
 	igfx_init_jobs(st);
+	st->is_bringup_audio = ddi_prop_get_int(DDI_DEV_T_ANY, dip,
+	    DDI_PROP_DONTPASS, "bringup_audio", 0) != 0;
+	st->is_audio_selftest = st->is_bringup_audio &&
+	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "bringup_audio_selftest", 0) != 0;
 
 	if (pci_config_setup(dip, &st->is_cfg) != DDI_SUCCESS) {
 		cmn_err(CE_WARN, "igfx: pci_config_setup failed");

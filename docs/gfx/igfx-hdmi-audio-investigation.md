@@ -197,15 +197,36 @@ pipe-off timeouts, two accelerator resets).  Host cleanup left only product
 `gfx`/`gdi` loaded with no `igfx`/`vgfx*` artifacts, aliases, `display@2`
 path entry or `/dev/gfx` nodes.
 
+`igfx` GPU display-audio register programming is now implemented behind the
+opt-in `bringup_audio` property:
+
+- `gdo_audio_enable`/`gdo_audio_disable` are exposed only when
+  `bringup_audio=1`; enable requires an active restricted HDMIB scanout,
+  connected selected connector and valid ELD endpoint.  It programs
+  `HSW_AUD_PIN_ELD_CP_VLD` output enable, clears ELD-valid (ELD is conveyed
+  through the GDI endpoint), programs `HSW_AUD_CFG_A` HDMI pixel-clock code
+  and optional N value, and clears M/CTS program bits for automatic CTS.
+  Disable quiesces timestamps/ELD-valid, waits frame intervals and clears
+  output enable, preserving state on readback failure.
+- The display register snapshot/restore and modeset rollback paths include
+  `HSW_AUD_CFG_A`, `HSW_AUD_M_CTS_ENABLE_A` and
+  `HSW_AUD_PIN_ELD_CP_VLD` when `bringup_audio=1`; audio registers are not
+  written when the property is off or when audio was never enabled.  Display
+  commit is rejected while audio is active; display disable/reset/power-off
+  disables audio before restoring firmware display/audio state.
+- `bringup_audio_selftest=1` (requiring `bringup_audio=1`) runs a one-shot
+  48 kHz stereo enable/disable register probe after the first successful
+  scanout commit, logs `igfx: audio selftest ok count=...` or failure, and is
+  a hardware bring-up test hook, not playback evidence.  `run-tests.sh --igfx`
+  enables both properties and checks for selftest success/failure logs.
+  Hardware validation of this programming is pending explicit approval.
+
 Still pending:
 
-- `igfx` GPU display-audio register programming (`AUD_*`, N/CTS, ELD
-  valid/output enable, audio clock/power sequencing), its snapshot/restore
-  integration and `igfx` audio enable/disable callbacks.
 - `audiohd` consumer implementation using this API, Intel HDMI codec/pin/DMA
   integration and actual HDMI playback.
-- An opt-in `bringup_audio` property once audio register programming is
-  wired; no GPU audio registers are written yet.
+- Audio clock/power sequencing beyond the restricted active-scanout path
+  (codec wake override, audio power domain reference management, DP audio).
 
 ## Recommendation
 

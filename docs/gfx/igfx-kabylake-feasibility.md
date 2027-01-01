@@ -875,8 +875,14 @@ run passed (`rc=0`) with the synthetic consumer self-test executing during
 `gate-f-igfx-audio: ok connectors=4 audio=1 sads=1 eld=32` in full and
 display-only cycles (43 restores, zero failures/mismatches, zero pipe-off
 timeouts, two accelerator resets).  `igfx` GPU display-audio register
-programming, `igfx` audio enable/disable callbacks and actual `audiohd`
-playback remain unimplemented.
+programming and `igfx` audio enable/disable callbacks are implemented behind
+`bringup_audio=1` with
+`HSW_AUD_PIN_ELD_CP_VLD`/`HSW_AUD_CFG_A`/`HSW_AUD_M_CTS_ENABLE_A`
+programming, display snapshot/restore/rollback coverage and a one-shot
+`bringup_audio_selftest=1` 48 kHz stereo probe after the first successful
+scanout commit; `run-tests.sh --igfx` enables the properties and checks
+selftest logs, with hardware validation pending approval.  Actual `audiohd`
+consumer integration and HDMI playback remain unimplemented.
 
 P0.3 display lifecycle hardening is implemented and hardware-validated:
 `run-tests.sh --igfx` runs a second display-only attach (`bringup_display=1`

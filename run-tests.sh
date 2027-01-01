@@ -604,10 +604,10 @@ igfx_setup()
 	$PRIV cp -f "$ROOT/kernel/drv/$MACH64/igfx" \
 	    "/kernel/drv/$MACH64/igfx"
 	if [ "$setup_mode" = display-only ]; then
-		$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\n" \
+		$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\n" \
 		    > /kernel/drv/igfx.conf'
 	else
-		$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\n" \
+		$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\n" \
 		    > /kernel/drv/igfx.conf'
 	fi
 	$PRIV /usr/sbin/add_drv -i "$IGFX_PCI_ALIAS" \
@@ -903,8 +903,27 @@ igfx_visual_run()
 	return 0
 }
 
+igfx_audio_selftest_check()
+{
+	ok_after=0
+	fail_after=0
+
+	ok_after=$(dmesg 2>/dev/null | grep -c 'igfx: audio selftest ok count=' || true)
+	fail_after=$(dmesg 2>/dev/null | grep -Ec 'igfx: audio (selftest (enable|disable) failed|enable readback failed|disable readback failed)' || true)
+	if [ "$ok_after" -eq 0 ]; then
+		print -u2 "igfx audio selftest did not log success."
+		return 1
+	fi
+	if [ "$fail_after" -gt "${1:-0}" ]; then
+		print -u2 "igfx audio selftest logged failure."
+		return 1
+	fi
+	return 0
+}
+
 run_igfx_tests()
 {
+	audio_fail_before=$(dmesg 2>/dev/null | grep -Ec 'igfx: audio (selftest (enable|disable) failed|enable readback failed|disable readback failed)' || true)
 	igfx_setup
 	"$TESTDIR/gate_f_igfx_provider" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
@@ -918,6 +937,7 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
 	igfx_recovery_withdrawal
+	igfx_audio_selftest_check "$audio_fail_before"
 	igfx_cleanup
 
 	#
@@ -939,6 +959,7 @@ run_igfx_tests()
 	#
 	IGFX_RENDER_NODE=
 	IGFX_DISPLAY_NODE=
+	audio_fail_before=$(dmesg 2>/dev/null | grep -Ec 'igfx: audio (selftest (enable|disable) failed|enable readback failed|disable readback failed)' || true)
 	igfx_setup display-only
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
@@ -948,6 +969,7 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
 	igfx_recovery_withdrawal
+	igfx_audio_selftest_check "$audio_fail_before"
 }
 
 while [ "$#" -gt 0 ]; do

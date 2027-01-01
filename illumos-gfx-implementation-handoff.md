@@ -617,8 +617,14 @@ run passed (`rc=0`) with the self-test executing during module load, all
 existing tests passing, and `gate-f-igfx-audio: ok connectors=4 audio=1
 sads=1 eld=32` in full and display-only cycles (43 restores, zero
 failures/mismatches, zero pipe-off timeouts, two accelerator resets).
-`igfx` GPU display-audio register programming, `igfx` audio enable/disable
-callbacks and actual `audiohd` playback remain pending. P0.3 display-lifecycle hardening is hardware-validated: an approved
+`igfx` GPU display-audio register programming and `igfx` audio enable/disable
+callbacks are implemented behind `bringup_audio=1` with
+`HSW_AUD_PIN_ELD_CP_VLD`/`HSW_AUD_CFG_A`/`HSW_AUD_M_CTS_ENABLE_A`
+programming, display snapshot/restore/rollback coverage and a one-shot
+`bringup_audio_selftest=1` 48 kHz stereo probe after the first successful
+scanout commit; `run-tests.sh --igfx` enables the properties and checks
+selftest logs, with hardware validation pending approval.  Actual `audiohd`
+consumer integration and HDMI playback remain pending. P0.3 display-lifecycle hardening is hardware-validated: an approved
 `./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only
 cycles, with no render node or accelerator setup in display-only mode,
 repeated enable/disable cycles, controlled replacement-failure rollback

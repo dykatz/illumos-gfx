@@ -500,8 +500,16 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   display-audio query reported `gate-f-igfx-audio: ok connectors=4 audio=1
   sads=1 eld=32` in full and display-only cycles (43 restores, zero
   failures/mismatches, zero pipe-off timeouts, two accelerator resets).
-  `igfx` GPU `AUD_*` register programming, `igfx` audio enable/disable
-  callbacks and actual `audiohd` playback remain unimplemented.
+  `igfx` GPU display-audio register programming and `igfx` audio
+  enable/disable callbacks are now implemented behind `bringup_audio=1`,
+  including `HSW_AUD_PIN_ELD_CP_VLD`/`HSW_AUD_CFG_A`/`HSW_AUD_M_CTS_ENABLE_A`
+  programming, display snapshot/restore and rollback coverage, rejection of
+  scanout commits while audio is active, and a one-shot
+  `bringup_audio_selftest=1` 48 kHz stereo enable/disable probe after the
+  first successful scanout commit.  `run-tests.sh --igfx` enables the
+  properties and checks selftest logs; hardware validation is pending
+  approval.  Actual `audiohd` consumer integration and HDMI playback remain
+  unimplemented.
   An approved
   `./run-tests.sh --igfx` run passed (`rc=0`) with
   `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB
