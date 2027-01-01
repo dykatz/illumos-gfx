@@ -38,7 +38,11 @@ repeats a full combined attach/lifecycle cycle and unloads igfx while active
 scanout and a pending accelerator job are held, then runs a display-only
 attach (`bringup_display=1` only, plus `bringup_hotplug=1`) with the display,
 mode, modeset, hotplug, scanout and recovery tests and verifies no render node
-is published.
+is published. `--igfx-visual` attaches igfx display-only and runs the
+operator-driven visual/console observation phases (`preferred`, `alternate`,
+`disabled`, `reset-active`, `reset-done`, `unload`) using ready/advance files
+so an operator can inspect the physical display and confirm console
+restoration.
 It requires root or `pfexec` authority and loads kernel modules/runs hardware
 tests:
 
@@ -47,6 +51,9 @@ tests:
 
 # Operator physical hotplug check (default timeout 120s):
 ./run-tests.sh --igfx-hotplug-wait 120
+
+# Operator visual/console observation phases:
+./run-tests.sh --igfx-visual
 ```
 
 `IGFX_DEV_PATH`, `IGFX_PCI_ALIAS`, `IGFX_RENDER_NODE` and
@@ -290,6 +297,16 @@ accounting returns to baseline. `--withdraw <ready-file>` holds active scanout
 and a pending job while the harness unloads igfx and verifies release-fence
 signaling and `EIO` job terminalization. It requires hardware with
 `bringup_provider=1` and `bringup_display=1`.
+
+### Gate F igfx visual/console observation
+
+`gate_f_igfx_visual` is an operator-driven manual observation helper. It
+holds the preferred and alternate EDID modes with distinct solid colors,
+disables and resets scanout for console-restoration checks, and finally holds
+an active scanout for live unload while using ready/advance files to pause
+between phases. It is not an automated visual pass: the operator must observe
+the physical display and report the result. `run-tests.sh --igfx-visual`
+wraps attach, phase coordination and cleanup.
 
 ### Gate D jobs and reset
 

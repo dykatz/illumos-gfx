@@ -127,9 +127,11 @@ the operator physical disconnect/reconnect path is hardware-validated with
 display + accelerator lifecycle coverage is hardware-validated by
 `gate_f_igfx_combined` (`gate-f-igfx-combined: ok scanout jobs fences reset
 close` in full/repeated full cycles and `gate-f-igfx-combined: ok withdrawal`
-during live combined unload); visual console observation remains a manual
-check, and HDMI audio is explicitly unsupported in this restricted
-display-only path. P0.3 display-lifecycle
+during live combined unload); manual visual observation confirmed preferred
+1920x1080 scanout and console restoration after disable/reset/unload but found
+a 1366x768 alternate-mode stripe artifact, with pipe sequencing and
+Linux-matching AVI/DIP fixes implemented pending hardware revalidation; HDMI
+audio is explicitly unsupported in this restricted display-only path. P0.3 display-lifecycle
 hardening is hardware-validated: a display-only attach cycle without
 accelerator setup (no render node or accelerator setup in dmesg), repeated
 enable/disable recovery cycles, controlled replacement-failure rollback

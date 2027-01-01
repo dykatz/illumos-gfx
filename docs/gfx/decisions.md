@@ -461,9 +461,16 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   repeated full cycles and `gate-f-igfx-combined: ok withdrawal` during live
   combined unload; the run logged 43 successful display restores with zero
   failures/mismatches and two successful accelerator resets. The first attempt
-  exposed a test provider-name expectation bug fixed in `7a7a2fd`. HDMI audio
-  is explicitly unsupported in this restricted display-only path (no HDA
-  integration), and visual console/panel observation remains a manual check.
+  exposed a test provider-name expectation bug fixed in `7a7a2fd`. Manual
+  visual observation with an operator at the physical display (Samsung
+  T24C550, `--igfx-visual`) confirmed preferred 1920x1080 solid-color scanout
+  and console restoration after disable, reset and live unload, but exposed an
+  alternate 1366x768 visual artifact (green/black stripes while the monitor
+  OSD correctly reported 1366x768@60). Investigation fixed pipe disable/enable
+  sequencing and matched Linux AVI InfoFrame checksum/VIC/aspect/scan fields
+  and full 32-byte DIP payload programming; hardware revalidation of the
+  alternate mode is still pending. HDMI audio is explicitly unsupported in
+  this restricted display-only path (no HDA integration).
   An approved
   `./run-tests.sh --igfx` run passed (`rc=0`) with
   `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB

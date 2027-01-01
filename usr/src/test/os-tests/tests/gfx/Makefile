@@ -13,7 +13,8 @@ PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault gate_c_baseline \
 	gate_f_igfx_modes \
 	gate_f_igfx_modeset \
 	gate_f_igfx_hotplug \
-	gate_f_igfx_combined
+	gate_f_igfx_combined \
+	gate_f_igfx_visual
 OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o \
 	gate_c_baseline.o gate_d_sync.o gate_d_withdraw.o gate_d_vm.o \
 	gate_d_job.o gate_d_sched.o gate_d_race.o \
@@ -21,7 +22,8 @@ OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o \
 	gate_e_authority.o gate_f_igfx_provider.o \
 	gate_f_igfx_job.o gate_f_igfx_display.o gate_f_igfx_scanout.o \
 	gate_f_igfx_recovery.o gate_f_igfx_modes.o gate_f_igfx_modeset.o \
-	gate_f_igfx_hotplug.o gate_f_igfx_combined.o
+	gate_f_igfx_hotplug.o gate_f_igfx_combined.o \
+	gate_f_igfx_visual.o
 SRCS = $(OBJS:%.o=%.c)
 DEPFILES = $(OBJS:%.o=%.d)
 
@@ -108,6 +110,9 @@ gate_f_igfx_hotplug: gate_f_igfx_hotplug.o
 
 gate_f_igfx_combined: gate_f_igfx_combined.o
 	$(LINK.c) -o $@ gate_f_igfx_combined.o $(LDLIBS)
+
+gate_f_igfx_visual: gate_f_igfx_visual.o
+	$(LINK.c) -o $@ gate_f_igfx_visual.o $(LDLIBS)
 
 install: all $(ROOTPROG)
 

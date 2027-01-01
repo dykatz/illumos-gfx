@@ -26,10 +26,14 @@
 # gate_f_igfx_hotplug --wait for an operator physical disconnect/reconnect
 # check, then clean up.
 #
+# With --igfx-visual, attach igfx in display-only mode and run the
+# operator-driven visual/console observation test, then clean up.
+#
 # Usage:
 #   ./run-tests.sh [/dev/gfx/displayN /dev/gfx/renderN]
 #   ./run-tests.sh --igfx [--] [/dev/gfx/displayN /dev/gfx/renderN]
 #   ./run-tests.sh --igfx-hotplug-wait [seconds]
+#   ./run-tests.sh --igfx-visual
 #
 
 set -eu
@@ -47,6 +51,7 @@ SYSEVENTD_PRIV=
 IGFX_MODE=0
 IGFX_HOTPLUG_WAIT=0
 IGFX_HOTPLUG_TIMEOUT=120
+IGFX_VISUAL=0
 IGFX_DEV_PATH=${IGFX_DEV_PATH:-/devices/pci@0,0/display@2}
 IGFX_PCI_ALIAS=${IGFX_PCI_ALIAS:-pci8086,5912}
 IGFX_RENDER_NODE=${IGFX_RENDER_NODE:-}
@@ -60,6 +65,7 @@ usage()
 {
 	print "Usage: $0 [--igfx] [--help] [/dev/gfx/displayN /dev/gfx/renderN]"
 	print "       $0 --igfx-hotplug-wait [seconds]"
+	print "       $0 --igfx-visual"
 	print ""
 	print "Without --igfx, build the tree, load synthetic modules and run the"
 	print "synthetic conformance suite."
@@ -186,7 +192,10 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_hotplug.d" \
 		    "$TESTDIR/gate_f_igfx_combined" \
 		    "$TESTDIR/gate_f_igfx_combined.o" \
-		    "$TESTDIR/gate_f_igfx_combined.d"
+		    "$TESTDIR/gate_f_igfx_combined.d" \
+		    "$TESTDIR/gate_f_igfx_visual" \
+		    "$TESTDIR/gate_f_igfx_visual.o" \
+		    "$TESTDIR/gate_f_igfx_visual.d"
 	fi
 	if [ -n "$IGFX_TMPDIR" ]; then
 		rm -rf "$IGFX_TMPDIR"
@@ -805,6 +814,91 @@ igfx_combined_withdrawal()
 	return 0
 }
 
+igfx_visual_run()
+{
+	ready=
+	advance=
+	pid=
+	ok_before=0
+	ok_after=0
+	fail_before=0
+	fail_after=0
+
+	igfx_setup display-only
+	ready="$IGFX_TMPDIR/visual.ready"
+	advance="$IGFX_TMPDIR/visual.advance"
+	rm -f "$ready" "$advance"
+	print "igfx visual ready: $ready"
+	print "igfx visual advance: $advance"
+	ok_before=$(dmesg 2>/dev/null | awk '
+	    /igfx: display restore ok/ {
+	        c = $0
+	        sub(/.*display restore ok count=/, "", c)
+	        split(c, a, " ")
+	        last = a[1]
+	    }
+	    END { print last + 0 }')
+	fail_before=$(dmesg 2>/dev/null | awk '
+	    /igfx: display restore failed/ ||
+	    /igfx: display restore mismatch/ { n++ }
+	    END { print n + 0 }')
+	"$TESTDIR/gate_f_igfx_visual" "$IGFX_DISPLAY_NODE" "$ready" \
+	    "$advance" &
+	pid=$!
+	while kill -0 "$pid" 2>/dev/null; do
+		if [ -f "$ready" ] && grep -qx "unload" "$ready"; then
+			break
+		fi
+		sleep 1
+	done
+	if ! kill -0 "$pid" 2>/dev/null; then
+		if ! wait "$pid"; then
+			print -u2 "igfx visual observation test failed early."
+			return 1
+		fi
+		print -u2 "igfx visual test exited before unload phase."
+		return 1
+	fi
+	$PRIV "$IGFX_TMPDIR/devctl" offline "$IGFX_DEV_PATH" \
+	    >/dev/null 2>&1 || true
+	id=$(/usr/sbin/modinfo 2>/dev/null |
+	    awk '$6 == "igfx" {print $1; exit}')
+	if [ -n "$id" ]; then
+		$PRIV /usr/sbin/modunload -i "$id" >/dev/null 2>&1 || {
+			print -u2 "Could not unload igfx during visual test."
+			kill "$pid" 2>/dev/null || true
+			wait "$pid" 2>/dev/null || true
+			return 1
+		}
+	fi
+	if ! wait "$pid"; then
+		print -u2 "igfx visual observation test failed."
+		return 1
+	fi
+	ok_after=$(dmesg 2>/dev/null | awk '
+	    /igfx: display restore ok/ {
+	        c = $0
+	        sub(/.*display restore ok count=/, "", c)
+	        split(c, a, " ")
+	        last = a[1]
+	    }
+	    END { print last + 0 }')
+	fail_after=$(dmesg 2>/dev/null | awk '
+	    /igfx: display restore failed/ ||
+	    /igfx: display restore mismatch/ { n++ }
+	    END { print n + 0 }')
+	if [ "$fail_after" -gt "$fail_before" ]; then
+		print -u2 "igfx display restore failure logged during visual test."
+		return 1
+	fi
+	if [ "$ok_after" -eq 0 ]; then
+		print -u2 "igfx display restore success not logged during visual test."
+		return 1
+	fi
+	igfx_cleanup
+	return 0
+}
+
 run_igfx_tests()
 {
 	igfx_setup
@@ -856,6 +950,11 @@ while [ "$#" -gt 0 ]; do
 		IGFX_MODE=1
 		shift
 		;;
+	--igfx-visual)
+		IGFX_MODE=1
+		IGFX_VISUAL=1
+		shift
+		;;
 	--igfx-hotplug-wait)
 		IGFX_MODE=1
 		IGFX_HOTPLUG_WAIT=1
@@ -892,7 +991,13 @@ build_tree
 setup_runtime_env
 load_modules
 
-if [ "$IGFX_HOTPLUG_WAIT" -eq 1 ]; then
+if [ "$IGFX_VISUAL" -eq 1 ]; then
+	if [ "$HAVE_PRIV" -ne 1 ]; then
+		print -u2 "Root or pfexec authority is required for --igfx-visual."
+		exit 1
+	fi
+	igfx_visual_run
+elif [ "$IGFX_HOTPLUG_WAIT" -eq 1 ]; then
 	if [ "$HAVE_PRIV" -ne 1 ]; then
 		print -u2 "Root or pfexec authority is required for --igfx-hotplug-wait."
 		exit 1

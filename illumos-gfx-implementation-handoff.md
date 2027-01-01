@@ -583,9 +583,15 @@ full and repeated full cycles and `gate-f-igfx-combined: ok withdrawal` during
 live combined unload; 43 display restores succeeded with zero
 failures/mismatches and two accelerator resets succeeded (`faults=0`). The
 first attempt exposed a test provider-name expectation bug fixed in
-`7a7a2fd`. HDMI audio is explicitly outside the restricted display-only path
-(no HDA integration); visual console/panel observation remains a manual check.
-P0.3 display-lifecycle hardening is hardware-validated: an approved
+`7a7a2fd`. Manual visual observation with an operator at the physical display
+(Samsung T24C550) confirmed preferred 1920x1080 solid-color scanout and
+console restoration after disable, reset and live unload, but exposed an
+alternate 1366x768 artifact (green/black stripes while the monitor OSD
+reported 1366x768@60). Pipe disable/enable sequencing and Linux-matching AVI
+InfoFrame checksum/VIC/aspect/scan fields plus full 32-byte DIP payload
+programming were implemented; hardware revalidation of the alternate mode is
+pending. HDMI audio is explicitly outside the restricted display-only path
+(no HDA integration). P0.3 display-lifecycle hardening is hardware-validated: an approved
 `./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only
 cycles, with no render node or accelerator setup in display-only mode,
 repeated enable/disable cycles, controlled replacement-failure rollback
