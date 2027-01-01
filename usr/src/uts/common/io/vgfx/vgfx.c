@@ -211,7 +211,8 @@ vgfx_job_submit(void *arg, uint64_t job_id, uint32_t engine,
 		return (ENOSPC);
 	}
 	vc->vc_state = VGFX_SLOT_PENDING;
-	vc->vc_fail = (flags & GDI_JOB_FLAG_TEST_FAIL) != 0;
+	vc->vc_fail = (flags & (GDI_JOB_FLAG_TEST_FAIL |
+	    GDI_JOB_FLAG_TEST_FAULT)) != 0;
 	vc->vc_job_id = job_id;
 	vc->vc_timer = NULL;
 	vc->vc_statep = st;
@@ -792,6 +793,8 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_accel_provider.gac_version = GDI_ACCEL_PROVIDER_VERSION;
 	st->vs_accel_provider.gac_name = st->vs_name;
 	st->vs_accel_provider.gac_capabilities = GDI_CAP_RENDER;
+	st->vs_accel_provider.gac_flags =
+	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT;
 	st->vs_accel_provider.gac_engine_count = 1;
 	st->vs_accel_provider.gac_engines = &st->vs_engine;
 	st->vs_accel_provider.gac_ops = &st->vs_ops;

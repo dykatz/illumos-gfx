@@ -23,7 +23,8 @@ temporarily binds the Intel `igfx` driver with `bringup_selftest=1`,
 `bringup_provider=1` and `bringup_display=1` (VBT/OpRegion discovery,
 restricted display-provider topology and restricted HDMIB scanout commit
 path), runs `gate_f_igfx_provider`, `gate_f_igfx_job`,
-`gate_f_igfx_display`, `gate_f_igfx_modes`, `gate_f_igfx_modeset`,
+`gate_f_igfx_isolation`, `gate_f_igfx_display`, `gate_f_igfx_modes`,
+`gate_f_igfx_modeset`,
 `gate_f_igfx_hotplug`, `gate_f_igfx_scanout`, `gate_f_igfx_recovery` and
 `gate_f_igfx_combined` on the
 newly attached render/display nodes, removes
@@ -83,8 +84,8 @@ make
 ./gate_e_authority /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/render1
 ```
 
-`gate_f_igfx_provider` and `gate_f_igfx_job` require an attached igfx device
-with `bringup_provider=1`; `gate_f_igfx_display`,
+`gate_f_igfx_provider`, `gate_f_igfx_job` and `gate_f_igfx_isolation` require
+an attached igfx device with `bringup_provider=1`; `gate_f_igfx_display`,
 `gate_f_igfx_modes`, `gate_f_igfx_audio`, `gate_f_igfx_modeset`,
 `gate_f_igfx_hotplug`, `gate_f_igfx_scanout`, `gate_f_igfx_recovery` and
 `gate_f_igfx_combined` require `bringup_display=1` (combined also requires
@@ -97,6 +98,7 @@ individually by passing their render or display node explicitly:
 ```sh
 ./gate_f_igfx_provider /dev/gfx/render0
 ./gate_f_igfx_job /dev/gfx/render0
+./gate_f_igfx_isolation /dev/gfx/render0
 ./gate_f_igfx_display /dev/gfx/display0
 ./gate_f_igfx_modes /dev/gfx/display0
 ./gate_f_igfx_audio /dev/gfx/display0
@@ -408,3 +410,14 @@ allows a post-reset job to complete with correct CPU readback. With the provider
 interrupt path enabled, jobs wait for the BCS user interrupt before completion.
 It requires hardware and `bringup_provider=1`; it does not test full GPUVM
 isolation/fault containment, display or unprivileged submission.
+
+### Gate F igfx accelerator isolation and fault containment
+
+`gate_f_igfx_isolation` exercises four persistent VMs mapping distinct BOs at
+the same VA over three concurrent job rounds, verifies a BO aliased into a
+second VM does not corrupt that VM's own BO, injects a controlled engine fault
+via `GDI_JOB_FLAG_TEST_FAULT` and verifies only that job fails before a normal
+job succeeds, destroys a pending job handle while retaining completion/storage,
+and runs a job from an unprivileged child process through the provider's
+`GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` path. It requires hardware and
+`bringup_provider=1`; runtime validation is pending explicit approval.

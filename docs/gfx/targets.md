@@ -235,7 +235,14 @@ runtime-validated: simulated reset
 failure marks the role wedged and rejects new work while preserving pending
 jobs/storage, and successful reset terminalizes work and allows a post-reset
 job to complete. This is not yet a full registered core accelerator-role
-`I01` result without full GPUVM isolation/fault-containment evidence. The host
+`I01` result without full GPUVM isolation/fault-containment evidence.
+Accelerator isolation/gating hardening is implemented pending hardware
+validation: provider descriptor version 5 gates unprivileged job submission on
+`GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` or `drv_priv(9F)`, `igfx`
+advertises the fixed kernel-built blitter path, reset is serialized with the
+job worker, and `gate_f_igfx_isolation` covers four-VM same-VA isolation,
+same-BO aliasing, controlled engine-fault recovery, pending handle destruction
+and unprivileged child submission. The host
 was left unbound with `igfx` unloaded and no alias; the script removes its
 temporary artifacts and Gate F test binaries on exit. `./run-tests.sh` remains
 synthetic evidence only unless run with `--igfx` under explicit approval.

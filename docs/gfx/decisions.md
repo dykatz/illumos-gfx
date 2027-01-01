@@ -354,8 +354,13 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   role has real operations. It must not publish placeholder roles/nodes.
 - Initial restricted accelerator bring-up assumes no GuC/HuC firmware and uses
   system-memory UMA storage; if firmware becomes necessary its version and
-  redistribution terms must be pinned first. Unprivileged render submission
-  remains gated on GPUVM isolation and command validation evidence.
+  redistribution terms must be pinned first. Unprivileged render submission is
+  gated by an explicit accelerator-provider flag
+  (`GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT`, provider descriptor version
+  5) and otherwise requires `drv_priv(9F)` credentials. `vgfx` and `igfx` opt
+  in: the restricted `igfx` job path accepts no userspace command stream and
+  builds only a fixed kernel blitter store bounded to the caller's validated
+  BO/VM mapping.
 - Read-only VBT/OpRegion discovery is implemented: the probe maps the ACPI
   OpRegion using the raw ASLS offset, marks the synthetic PCI regspec
   relocatable so the PCI nexus does not substitute the device's BAR address,
@@ -594,8 +599,18 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   A follow-up hardening test also validated aliased mappings, rejected
   oversized-mapping rollback, independent multi-VM lifecycle, and VM handle
   destruction while a dependent job is pending so provider VM teardown waits
-  for final job release. Full GPUVM isolation/security, full fault-containment
-  matrix and unprivileged submission remain deferred.
+  for final job release. Accelerator isolation/gating hardening is now
+  implemented pending hardware validation: core rejects unprivileged job
+  submission unless the provider sets `GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT`
+  (provider descriptor version 5); `igfx` validates job ids, BO/VM mapping
+  invariants and only permits the controlled `GDI_JOB_FLAG_TEST_FAULT` hook;
+  reset is serialized against the job worker with `is_engine_lock`, and an
+  unsafe engine-stop failure marks the role wedged. `gate_f_igfx_isolation`
+  adds four-VM same-VA isolation, concurrent multi-VM rounds, same-BO alias,
+  controlled engine-fault recovery, pending-job-handle destruction and
+  unprivileged child submission checks. Full GPUVM isolation/security
+  evidence, full fault-containment matrix and Gate H hostile-client/zone
+  hardening remain future work.
 - Driver recovery is external, not an in-driver self-unload timer: module
   unload requires userland `modunload` and cannot help if attach wedges the
   kernel or loses the console. Approved hardware probes must be loaded/bound

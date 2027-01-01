@@ -34,8 +34,15 @@ cancels jobs, resets the blitter, and reports failure without terminalizing
 core jobs; failed reset marks the role wedged and rejects new work until a
 successful reset. Read-only VBT discovery now maps the ACPI OpRegion
 physical page (honoring the ASLS offset), parses VBT/BDB headers and logs
-the child-device topology without programming display registers. Full GPUVM
-isolation/security and full fault-containment matrices are not implemented.
+the child-device topology without programming display registers. Accelerator
+isolation/gating hardening is implemented pending hardware validation:
+provider descriptor version 5 gates unprivileged submission on
+`GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` or `drv_priv(9F)`, `igfx`
+advertises the fixed kernel-built blitter path, reset is serialized with the
+job worker, and `gate_f_igfx_isolation` covers multi-VM same-VA isolation,
+BO aliasing, controlled engine-fault recovery, pending handle destruction and
+unprivileged child submission. Full GPUVM isolation/security and full
+fault-containment matrices remain to be validated.
 Restricted real HDMI modesetting is implemented and hardware-validated;
 visual console/panel recovery remains a manual open item.
 Restricted display-provider registration is implemented and
@@ -201,9 +208,10 @@ provider/register programming and console recovery.
    clearing, fault containment and reset/timeout handling. Only then advertise
    unprivileged accelerator submission. Progress: restricted per-job and
    persistent per-VM 3-level PPGTT execution, blitter reset fallback, and
-   provider reset/wedged-role handling are runtime-validated; full
-   isolation/fault-containment matrices and unprivileged submission remain
-   unimplemented.
+   provider reset/wedged-role handling are runtime-validated; isolation
+   gating, controlled fault injection and a multi-VM/alias/unprivileged
+   test are implemented pending hardware validation, while the full
+   isolation/fault-containment matrix remains pending.
 5. **Display bring-up (`I02`, `C10`):** enumerate VBT/connectors, select one
    real output, implement atomic plane validation/commit/disable/reset,
    scanout release fences and console recovery. Display-only operation must
@@ -933,6 +941,16 @@ objects. Both cycles logged 16 successful display restores with matching
   per-VM PPGTT execution and provider reset/wedged-role handling are
   validated, while full GPUVM isolation/security, command validation, full
   fault containment and display programming remain for later stages.
+  Accelerator isolation/gating hardening is implemented pending hardware
+  validation: provider descriptor version 5 adds an explicit
+  `GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` opt-in checked against
+  `drv_priv(9F)` by core; `igfx` advertises it for the fixed kernel-built
+  blitter path, validates job/BO/VM descriptor invariants, supports a
+  controlled `GDI_JOB_FLAG_TEST_FAULT` engine-fault injection, serializes reset
+  against the job worker, and marks the role wedged on unsafe engine-stop
+  failure. `gate_f_igfx_isolation` covers multi-VM same-VA isolation, BO
+  aliasing, fault recovery, pending handle destruction and unprivileged
+  submission.
 - **Display output path:** VBT/BDB child topology is recorded from the
   OpRegion and the restricted display provider exposes it on hardware. After
   correcting GMBUS to PCH offsets, a valid EDID was detected on HDMIB (DPA

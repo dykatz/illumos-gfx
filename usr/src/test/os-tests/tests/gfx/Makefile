@@ -7,6 +7,7 @@ PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault gate_c_baseline \
 	gate_e_authority \
 	gate_f_igfx_provider \
 	gate_f_igfx_job \
+	gate_f_igfx_isolation \
 	gate_f_igfx_display \
 	gate_f_igfx_scanout \
 	gate_f_igfx_recovery \
@@ -22,7 +23,8 @@ OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o \
 	gate_d_job.o gate_d_sched.o gate_d_race.o \
 	gate_e_display.o gate_e_split.o gate_e_leases.o \
 	gate_e_authority.o gate_f_igfx_provider.o \
-	gate_f_igfx_job.o gate_f_igfx_display.o gate_f_igfx_scanout.o \
+	gate_f_igfx_job.o gate_f_igfx_isolation.o \
+	gate_f_igfx_display.o gate_f_igfx_scanout.o \
 	gate_f_igfx_recovery.o gate_f_igfx_modes.o gate_f_igfx_edid.o \
 	gate_f_igfx_audio.o gate_f_igfx_modeset.o \
 	gate_f_igfx_hotplug.o gate_f_igfx_combined.o \
@@ -92,6 +94,9 @@ gate_f_igfx_provider: gate_f_igfx_provider.o
 
 gate_f_igfx_job: gate_f_igfx_job.o
 	$(LINK.c) -o $@ gate_f_igfx_job.o $(LDLIBS)
+
+gate_f_igfx_isolation: gate_f_igfx_isolation.o
+	$(LINK.c) -o $@ gate_f_igfx_isolation.o $(LDLIBS)
 
 gate_f_igfx_display: gate_f_igfx_display.o
 	$(LINK.c) -o $@ gate_f_igfx_display.o $(LDLIBS)

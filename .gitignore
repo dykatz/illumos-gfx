@@ -45,5 +45,6 @@ pics/
 /usr/src/test/os-tests/tests/gfx/gate_e_leases
 /usr/src/test/os-tests/tests/gfx/gate_e_authority
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_edid
+/usr/src/test/os-tests/tests/gfx/gate_f_igfx_isolation
 /usr/src/test/os-tests/tests/gfx/*.d
 /usr/src/test/os-tests/tests/gfx/.deps.mk

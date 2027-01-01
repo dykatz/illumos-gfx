@@ -88,6 +88,7 @@ typedef struct gdi_provider_inst {
 	char gpi_name[GDI_PROVIDER_NAME_MAX];
 	char gpi_node_name[GDI_NODE_NAME_MAX];
 	uint32_t gpi_capabilities;
+	uint32_t gpi_accel_flags;
 	uint32_t gpi_instance;
 	minor_t gpi_minor;
 	uint32_t gpi_open_count;
@@ -488,8 +489,8 @@ int gdi_core_detach(void);
 int gdi_core_getinfo(ddi_info_cmd_t, void *, void **);
 static int gdi_provider_register_common(gdi_provider_role_t, const void *,
     uint32_t, uint32_t, uint32_t, uint32_t, const char *, uint32_t,
-    const gdi_engine_desc_t *, uint32_t, const gdi_accel_ops_t *, void *,
-    const gdi_display_provider_t *);
+    uint32_t, const gdi_engine_desc_t *, uint32_t,
+    const gdi_accel_ops_t *, void *, const gdi_display_provider_t *);
 static int gdi_provider_unregister_common(gdi_provider_role_t, const void *);
 static int gdi_export_vop_open(vnode_t **, int, cred_t *, caller_context_t *);
 static int gdi_export_vop_close(vnode_t *, int, int, offset_t, cred_t *,
@@ -608,7 +609,7 @@ static int gdi_ioc_vm_bind(dev_t, intptr_t, int);
 static int gdi_ioc_vm_unbind(dev_t, intptr_t, int);
 static int gdi_ioc_vm_query(dev_t, intptr_t, int);
 static int gdi_ioc_vm_destroy(dev_t, intptr_t, int);
-static int gdi_ioc_job_submit(dev_t, intptr_t, int);
+static int gdi_ioc_job_submit(dev_t, intptr_t, int, cred_t *);
 static int gdi_ioc_job_query(dev_t, intptr_t, int);
 static int gdi_ioc_job_destroy(dev_t, intptr_t, int);
 static int gdi_ioc_accel_reset(dev_t, intptr_t, int);
@@ -1095,8 +1096,8 @@ static int
 gdi_provider_register_common(gdi_provider_role_t role, const void *desc,
     uint32_t size, uint32_t version, uint32_t expected_size,
     uint32_t expected_version, const char *name, uint32_t capabilities,
-    const gdi_engine_desc_t *engines, uint32_t engine_count,
-    const gdi_accel_ops_t *ops, void *priv,
+    uint32_t accel_flags, const gdi_engine_desc_t *engines,
+    uint32_t engine_count, const gdi_accel_ops_t *ops, void *priv,
     const gdi_display_provider_t *dprov)
 {
 	gdi_provider_inst_t *p;
@@ -1156,6 +1157,7 @@ gdi_provider_register_common(gdi_provider_role_t role, const void *desc,
 	p->gpi_desc = desc;
 	p->gpi_role = role;
 	p->gpi_capabilities = capabilities;
+	p->gpi_accel_flags = accel_flags;
 	p->gpi_instance = instance;
 	p->gpi_minor = minor;
 	p->gpi_open_count = 0;
@@ -1324,8 +1326,8 @@ gdi_display_provider_register(const gdi_display_provider_t *provider)
 	return (gdi_provider_register_common(GDI_PROVIDER_ROLE_DISPLAY,
 	    provider, provider->gdp_size, provider->gdp_version,
 	    sizeof (gdi_display_provider_t), GDI_DISPLAY_PROVIDER_VERSION,
-	    provider->gdp_name, provider->gdp_capabilities, NULL, 0, NULL,
-	    NULL, provider));
+	    provider->gdp_name, provider->gdp_capabilities, 0, NULL, 0,
+	    NULL, NULL, provider));
 }
 
 int
@@ -1542,12 +1544,15 @@ gdi_accel_provider_register(const gdi_accel_provider_t *provider)
 {
 	if (provider == NULL)
 		return (EINVAL);
+	if ((provider->gac_flags & ~GDI_ACCEL_PROVIDER_FLAGS_MASK) != 0)
+		return (EINVAL);
 	return (gdi_provider_register_common(GDI_PROVIDER_ROLE_ACCEL,
 	    provider, provider->gac_size, provider->gac_version,
 	    sizeof (gdi_accel_provider_t), GDI_ACCEL_PROVIDER_VERSION,
 	    provider->gac_name, provider->gac_capabilities,
-	    provider->gac_engines, provider->gac_engine_count,
-	    provider->gac_ops, provider->gac_priv, NULL));
+	    provider->gac_flags, provider->gac_engines,
+	    provider->gac_engine_count, provider->gac_ops,
+	    provider->gac_priv, NULL));
 }
 
 int
@@ -4076,7 +4081,8 @@ gdi_job_timer(void *arg)
 		job->gjb_timer_pending = B_FALSE;
 		if (job->gjb_state == GDI_JOB_STATE_ACTIVE) {
 			gdi_job_terminalize_locked(job,
-			    (job->gjb_flags & GDI_JOB_FLAG_TEST_FAIL) != 0);
+			    (job->gjb_flags & (GDI_JOB_FLAG_TEST_FAIL |
+			    GDI_JOB_FLAG_TEST_FAULT)) != 0);
 		}
 		gdi_job_release_locked(job);
 	}
@@ -4152,7 +4158,8 @@ gdi_job_activate_locked(gdi_job_t *job)
 		return;
 	}
 	gdi_job_terminalize_locked(job,
-	    (job->gjb_flags & GDI_JOB_FLAG_TEST_FAIL) != 0);
+	    (job->gjb_flags & (GDI_JOB_FLAG_TEST_FAIL |
+	    GDI_JOB_FLAG_TEST_FAULT)) != 0);
 }
 
 static boolean_t
@@ -4458,7 +4465,7 @@ gdi_job_handle_remove_locked(gdi_job_handle_t *gjh)
 }
 
 static int
-gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode)
+gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 {
 	gdi_ioc_job_submit_t ent;
 	gdi_open_t *op;
@@ -4489,7 +4496,10 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode)
 		return (EINVAL);
 	if ((ent.gjs_flags & GDI_JOB_FLAG_TEST_STUCK) != 0 &&
 	    (ent.gjs_flags & (GDI_JOB_FLAG_TEST_DELAYED |
-	    GDI_JOB_FLAG_TEST_FAIL)) != 0)
+	    GDI_JOB_FLAG_TEST_FAIL | GDI_JOB_FLAG_TEST_FAULT)) != 0)
+		return (EINVAL);
+	if ((ent.gjs_flags & GDI_JOB_FLAG_TEST_FAULT) != 0 &&
+	    (ent.gjs_flags & ~GDI_JOB_FLAG_TEST_FAULT) != 0)
 		return (EINVAL);
 	if ((ent.gjs_flags & GDI_JOB_FLAG_TEST_DELAYED) != 0) {
 		if (ent.gjs_signal_delay_ns == 0 ||
@@ -4526,6 +4536,12 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode)
 		goto fail;
 	if (op->go_provider->gpi_withdrawn) {
 		error = ENXIO;
+		goto fail;
+	}
+	if ((op->go_provider->gpi_accel_flags &
+	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT) == 0 &&
+	    drv_priv(cr) != 0) {
+		error = EACCES;
 		goto fail;
 	}
 
@@ -8950,7 +8966,7 @@ gdi_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 	if (cmd == GDI_IOC_VM_DESTROY)
 		return (gdi_ioc_vm_destroy(dev, arg, mode));
 	if (cmd == GDI_IOC_JOB_SUBMIT)
-		return (gdi_ioc_job_submit(dev, arg, mode));
+		return (gdi_ioc_job_submit(dev, arg, mode, cr));
 	if (cmd == GDI_IOC_JOB_QUERY)
 		return (gdi_ioc_job_query(dev, arg, mode));
 	if (cmd == GDI_IOC_JOB_DESTROY)

@@ -13,10 +13,21 @@
 #include <sys/gdi/gdi_provider.h>
 #include <sys/gdi/gdi_accel.h>
 
-#define	GDI_ACCEL_PROVIDER_VERSION	4
+#define	GDI_ACCEL_PROVIDER_VERSION	5
 #define	GDI_ACCEL_MAX_ENGINES		4
 #define	GDI_ENGINE_DESC_VERSION		1
 #define	GDI_ACCEL_OPS_VERSION		4
+
+/*
+ * Provider flags.  A provider may advertise UNPRIVILEGED_SUBMIT only when
+ * its job path enforces an isolation boundary (for example, kernel-built
+ * command streams restricted to the caller's validated BO/VM mappings).
+ * Without this flag, job submission requires drv_priv(9F) credentials.
+ */
+#define	GDI_ACCEL_PROVIDER_FLAG_NONE			0U
+#define	GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT	0x00000001U
+#define	GDI_ACCEL_PROVIDER_FLAGS_MASK			\
+	GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT
 
 #define	GDI_ACCEL_COMPLETE_OK		0U
 #define	GDI_ACCEL_COMPLETE_ERROR	1U
@@ -112,6 +123,7 @@ typedef struct gdi_accel_provider {
 	uint32_t gac_size;
 	uint32_t gac_version;
 	uint32_t gac_capabilities;
+	uint32_t gac_flags;
 	uint32_t gac_engine_count;
 	const char *gac_name;
 	const gdi_engine_desc_t *gac_engines;

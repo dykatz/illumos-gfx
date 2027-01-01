@@ -25,7 +25,8 @@
  * notifications are implemented, and connector display-audio/ELD capability
  * queries are exposed through gdi.  Visual console observation, HDMI audio
  * playback/audiohd integration and full GPUVM isolation/security remain
- * incomplete.  Unprivileged submission is not implemented.
+ * incomplete.  Unprivileged submission is advertised only for the restricted
+ * kernel-built blitter command path with validated BO/VM mappings.
  */
 
 #include <sys/types.h>
@@ -302,6 +303,7 @@ struct igfx_state {
 	ddi_taskq_t	*is_taskq;
 	ddi_taskq_t	*is_irq_taskq;
 	kmutex_t	is_job_lock;
+	kmutex_t	is_engine_lock;
 	kcondvar_t	is_job_cv;
 	list_t		is_jobs;
 	boolean_t	is_wedged;
@@ -979,12 +981,19 @@ igfx_accel_reset(void *arg, uint32_t flags)
 		igfx_mark_wedged(st, "test reset failure");
 		return (EIO);
 	}
+	/*
+	 * Serialize reset against the job worker.  Cancellation above wakes
+	 * an active blitter wait so the worker releases is_engine_lock before
+	 * this reset touches the engine.
+	 */
+	mutex_enter(&st->is_engine_lock);
 	for (i = 0; i < (uint32_t)IGFX_FW_DOMAIN_COUNT; i++) {
 		if (igfx_fw_get(st, (int)i) != 0) {
 			while (i > 0) {
 				i--;
 				igfx_fw_put(st, (int)i);
 			}
+			mutex_exit(&st->is_engine_lock);
 			igfx_mark_wedged(st, "forcewake failed during reset");
 			return (EIO);
 		}
@@ -992,6 +1001,7 @@ igfx_accel_reset(void *arg, uint32_t flags)
 	rc = igfx_blitter_reset(st);
 	for (i = 0; i < (uint32_t)IGFX_FW_DOMAIN_COUNT; i++)
 		igfx_fw_put(st, (int)i);
+	mutex_exit(&st->is_engine_lock);
 	if (rc != 0) {
 		igfx_mark_wedged(st, "blitter reset failed");
 		return (EIO);
@@ -1768,8 +1778,11 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 	boolean_t use_irq;
 	boolean_t got_irq;
 	boolean_t canceled;
+	boolean_t fault_inject;
 	int attempt;
 
+	fault_inject = (job != NULL &&
+	    (job->ij_flags & GDI_JOB_FLAG_TEST_FAULT) != 0);
 	mutex_enter(&st->is_job_lock);
 	canceled = (job != NULL && job->ij_canceled);
 	mutex_exit(&st->is_job_lock);
@@ -1863,11 +1876,20 @@ igfx_blitter_exec(igfx_state_t *st, igfx_dma_buf_t *buf,
 
 		batch = (uint32_t *)(buf->idb_vaddr +
 		    IGFX_SELFTEST_BATCH_OFF);
-		*batch++ = IGFX_MI_STORE_DWORD_IMM_GEN4 |
-		    (use_ggtt ? IGFX_MI_USE_GGTT : 0);
-		*batch++ = (uint32_t)dest_addr;
-		*batch++ = (uint32_t)(dest_addr >> 32);
-		*batch++ = pattern;
+		if (fault_inject) {
+			/*
+			 * Controlled fault-containment hook: an invalid
+			 * command must raise an engine fault, be detected and
+			 * reset, and fail only this job.
+			 */
+			*batch++ = 0xffffffffU;
+		} else {
+			*batch++ = IGFX_MI_STORE_DWORD_IMM_GEN4 |
+			    (use_ggtt ? IGFX_MI_USE_GGTT : 0);
+			*batch++ = (uint32_t)dest_addr;
+			*batch++ = (uint32_t)(dest_addr >> 32);
+			*batch++ = pattern;
+		}
 		*batch++ = IGFX_MI_BATCH_BUFFER_END;
 
 		*dest_cpu = 0;
@@ -2241,6 +2263,7 @@ out:
 			igfx_fw_put(st, i);
 	}
 	if (!safe) {
+		igfx_mark_wedged(st, "engine stop failed after job");
 		cmn_err(CE_WARN,
 		    "igfx: leaving job mappings pinned; engine stop failed");
 		return (-2);
@@ -2270,7 +2293,9 @@ igfx_job_worker(void *arg)
 	canceled = job->ij_canceled;
 	mutex_exit(&st->is_job_lock);
 	if (!canceled) {
+		mutex_enter(&st->is_engine_lock);
 		rc = igfx_run_job(st, job);
+		mutex_exit(&st->is_engine_lock);
 		cmn_err(CE_NOTE, "igfx: job %llu worker rc=%d",
 		    (u_longlong_t)job->ij_job_id, rc);
 	}
@@ -2307,12 +2332,13 @@ igfx_accel_submit_job(void *arg, const gdi_accel_job_desc_t *desc)
 
 	if (desc == NULL || desc->gajd_size != sizeof (*desc) ||
 	    desc->gajd_version != GDI_ACCEL_JOB_DESC_VERSION ||
-	    desc->gajd_reserved != 0 || desc->gajd_reserved0 != 0) {
+	    desc->gajd_reserved != 0 || desc->gajd_reserved0 != 0 ||
+	    desc->gajd_job_id == 0 || desc->gajd_bo_id == 0) {
 		cmn_err(CE_WARN, "igfx: job submit bad descriptor");
 		return (EINVAL);
 	}
 	if (desc->gajd_engine != 0 ||
-	    desc->gajd_flags != GDI_JOB_FLAG_NONE) {
+	    (desc->gajd_flags & ~GDI_JOB_FLAG_TEST_FAULT) != 0) {
 		cmn_err(CE_WARN,
 		    "igfx: job submit unsupported engine=%u flags=0x%x",
 		    desc->gajd_engine, desc->gajd_flags);
@@ -2453,6 +2479,7 @@ igfx_init_jobs(igfx_state_t *st)
 {
 	mutex_init(&st->is_fw_lock, NULL, MUTEX_DRIVER, NULL);
 	mutex_init(&st->is_job_lock, NULL, MUTEX_DRIVER, NULL);
+	mutex_init(&st->is_engine_lock, NULL, MUTEX_DRIVER, NULL);
 	cv_init(&st->is_job_cv, NULL, CV_DEFAULT, NULL);
 	list_create(&st->is_jobs, sizeof (igfx_job_t),
 	    offsetof(igfx_job_t, ij_link));
@@ -2529,6 +2556,7 @@ igfx_cleanup_jobs(igfx_state_t *st)
 	mutex_exit(&st->is_job_lock);
 	list_destroy(&st->is_jobs);
 	cv_destroy(&st->is_job_cv);
+	mutex_destroy(&st->is_engine_lock);
 	mutex_destroy(&st->is_job_lock);
 	mutex_enter(&st->is_vm_lock);
 	while ((vm = list_head(&st->is_vms)) != NULL) {
@@ -4901,6 +4929,8 @@ igfx_init_provider(igfx_state_t *st, int instance)
 	st->is_accel_provider.gac_version = GDI_ACCEL_PROVIDER_VERSION;
 	st->is_accel_provider.gac_name = st->is_name;
 	st->is_accel_provider.gac_capabilities = GDI_CAP_RENDER;
+	st->is_accel_provider.gac_flags =
+	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT;
 	st->is_accel_provider.gac_engine_count = 1;
 	st->is_accel_provider.gac_engines = &st->is_engine;
 	st->is_accel_provider.gac_ops = &st->is_accel_ops;

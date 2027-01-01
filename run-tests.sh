@@ -172,6 +172,9 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_job" \
 		    "$TESTDIR/gate_f_igfx_job.o" \
 		    "$TESTDIR/gate_f_igfx_job.d" \
+		    "$TESTDIR/gate_f_igfx_isolation" \
+		    "$TESTDIR/gate_f_igfx_isolation.o" \
+		    "$TESTDIR/gate_f_igfx_isolation.d" \
 		    "$TESTDIR/gate_f_igfx_display" \
 		    "$TESTDIR/gate_f_igfx_display.o" \
 		    "$TESTDIR/gate_f_igfx_display.d" \
@@ -927,6 +930,15 @@ run_igfx_tests()
 	igfx_setup
 	"$TESTDIR/gate_f_igfx_provider" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
+	iso_fault_before=$(dmesg 2>/dev/null |
+	    grep -c 'igfx: job engine fault' || true)
+	"$TESTDIR/gate_f_igfx_isolation" "$IGFX_RENDER_NODE"
+	iso_fault_after=$(dmesg 2>/dev/null |
+	    grep -c 'igfx: job engine fault' || true)
+	if [ "$iso_fault_after" -le "$iso_fault_before" ]; then
+		print -u2 "igfx isolation fault injection did not log an engine fault."
+		return 1
+	fi
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_audio" "$IGFX_DISPLAY_NODE"

@@ -384,7 +384,17 @@ runtime-validated with simulated reset failure retaining pending work, wedged
 role rejecting new jobs, successful reset terminalizing work and post-reset
 job completion. Persistent-VM hardening additionally validated aliased
 mappings, rejected oversized-mapping rollback, independent multi-VM lifecycle
-and VM handle destruction while a dependent job is pending. Read-only
+and VM handle destruction while a dependent job is pending. Accelerator
+isolation/gating hardening is implemented pending hardware validation:
+provider descriptor version 5 gates unprivileged job submission on
+`GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` or `drv_priv(9F)`; `igfx`
+advertises the fixed kernel-built blitter path, validates job/BO/VM
+invariants, supports controlled `GDI_JOB_FLAG_TEST_FAULT` engine-fault
+injection, serializes reset against the job worker with `is_engine_lock`, and
+marks the role wedged on unsafe engine-stop failure. `gate_f_igfx_isolation`
+covers four-VM same-VA isolation, concurrent multi-VM rounds, same-BO alias,
+fault recovery, pending-job-handle destruction and unprivileged child
+submission. Read-only
 VBT/OpRegion discovery was then implemented and runtime-validated: the probe
 maps the ACPI OpRegion at the raw ASLS offset, parses VBT version 100 / BDB
 version 209 and enumerates the child-device table (DPA, HDMIB, DPC, DPD and
