@@ -178,9 +178,9 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_display" \
 		    "$TESTDIR/gate_f_igfx_display.o" \
 		    "$TESTDIR/gate_f_igfx_display.d" \
-		    "$TESTDIR/gate_f_igfx_display_v2" \
-		    "$TESTDIR/gate_f_igfx_display_v2.o" \
-		    "$TESTDIR/gate_f_igfx_display_v2.d" \
+		    "$TESTDIR/gate_f_igfx_display_full" \
+		    "$TESTDIR/gate_f_igfx_display_full.o" \
+		    "$TESTDIR/gate_f_igfx_display_full.d" \
 		    "$TESTDIR/gate_f_igfx_display_stress" \
 		    "$TESTDIR/gate_f_igfx_display_stress.o" \
 		    "$TESTDIR/gate_f_igfx_display_stress.d" \
@@ -483,7 +483,7 @@ run_synthetic_tests()
 	"$TESTDIR/gate_d_sched" "$@"
 	"$TESTDIR/gate_d_race" "$@"
 	"$TESTDIR/gate_e_display" "$@"
-	"$TESTDIR/gate_e_display_v2" "$@"
+	"$TESTDIR/gate_e_display_full" "$@"
 	"$TESTDIR/gate_e_split" "$@"
 	"$TESTDIR/gate_e_leases" "$@"
 	"$TESTDIR/gate_e_authority" "$@"
@@ -947,7 +947,7 @@ run_igfx_tests()
 		return 1
 	fi
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_display_v2" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_display_full" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_display_stress" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_audio" "$IGFX_DISPLAY_NODE"

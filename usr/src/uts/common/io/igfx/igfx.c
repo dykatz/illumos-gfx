@@ -220,6 +220,8 @@ struct igfx_state {
 	gdi_display_provider_t is_display_provider;
 	gdi_display_connector_desc_t
 	    is_connectors[GDI_DISPLAY_MAX_CONNECTORS];
+	gdi_display_encoder_desc_t
+	    is_encoders[GDI_DISPLAY_MAX_ENCODERS];
 	gdi_display_head_desc_t is_heads[GDI_DISPLAY_MAX_HEADS];
 	gdi_display_plane_desc_t is_planes[GDI_DISPLAY_MAX_PLANES];
 	gdi_display_mode_desc_t
@@ -229,33 +231,16 @@ struct igfx_state {
 	gdi_display_audio_desc_t
 	    is_connector_audio[GDI_DISPLAY_MAX_CONNECTORS];
 	uint8_t		is_connector_ddc[GDI_DISPLAY_MAX_CONNECTORS];
+	uint32_t	is_connector_ddi[GDI_DISPLAY_MAX_CONNECTORS];
 	uint32_t	is_connector_count;
+	uint32_t	is_encoder_count;
 	uint32_t	is_head_count;
 	uint32_t	is_plane_count;
-	uint32_t	is_connector_ddi[GDI_DISPLAY_V2_MAX_CONNECTORS];
-	gdi_display_connector_v2_desc_t
-	    is_connectors_v2[GDI_DISPLAY_V2_MAX_CONNECTORS];
-	gdi_display_encoder_v2_desc_t
-	    is_encoders_v2[GDI_DISPLAY_V2_MAX_ENCODERS];
-	gdi_display_head_v2_desc_t
-	    is_heads_v2[GDI_DISPLAY_V2_MAX_HEADS];
-	gdi_display_plane_v2_desc_t
-	    is_planes_v2[GDI_DISPLAY_V2_MAX_PLANES];
-	gdi_display_mode_v2_desc_t
-	    is_connector_modes_v2[GDI_DISPLAY_V2_MAX_CONNECTORS]
-	    [GDI_DISPLAY_V2_MAX_MODES];
-	uint32_t	is_connector_mode_counts_v2[
-	    GDI_DISPLAY_V2_MAX_CONNECTORS];
-	uint32_t	is_connector_count_v2;
-	uint32_t	is_head_count_v2;
-	uint32_t	is_plane_count_v2;
 	uint32_t	is_active_pipe;
 	uint32_t	is_active_trans;
 	uint32_t	is_active_ddi;
 	uint32_t	is_active_pll;
 	int		is_active_connector;
-	int		is_selected_connector;
-	int		is_selected_ddi;
 	boolean_t	is_display_path_ready;
 	uint32_t	is_display_width;
 	uint32_t	is_display_height;
@@ -2639,8 +2624,6 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_ggtt_pages = 0;
 	st->is_ggtt_ready = B_FALSE;
 	mutex_init(&st->is_display_lock, NULL, MUTEX_DRIVER, NULL);
-	st->is_selected_connector = -1;
-	st->is_selected_ddi = -1;
 	st->is_display_path_ready = B_FALSE;
 	st->is_scanout_active = B_FALSE;
 	st->is_scanout_commit = 0;
@@ -3063,11 +3046,12 @@ igfx_display_audio_enable_locked(igfx_state_t *st,
 	if (config->gac_format != GDI_AUDIO_FORMAT_LPCM ||
 	    config->gac_sample_rate_hz == 0 || config->gac_channels == 0)
 		return (EINVAL);
-	if (!st->is_scanout_active || st->is_selected_connector < 0 ||
-	    st->is_selected_connector >= (int)st->is_connector_count ||
-	    st->is_selected_ddi != 1 || !st->is_display_path_ready)
+	if (!st->is_scanout_active || st->is_active_connector < 0 ||
+	    st->is_active_connector >= (int)st->is_connector_count ||
+	    st->is_active_ddi > 1 || st->is_active_trans != 0 ||
+	    !st->is_display_path_ready)
 		return (ENXIO);
-	connector = (uint32_t)st->is_selected_connector;
+	connector = (uint32_t)st->is_active_connector;
 	if (st->is_connectors[connector].gdcd_status !=
 	    GDI_DISPLAY_CONNECTOR_CONNECTED)
 		return (ENXIO);
@@ -3169,8 +3153,8 @@ igfx_display_audio_enable(void *priv, uint32_t connector_id,
 		mutex_exit(&st->is_display_lock);
 		return (ENOTSUP);
 	}
-	if (st->is_selected_connector < 0 ||
-	    connector_id != (uint32_t)st->is_selected_connector) {
+	if (st->is_active_connector < 0 ||
+	    connector_id != (uint32_t)st->is_active_connector) {
 		mutex_exit(&st->is_display_lock);
 		return (ENOENT);
 	}
@@ -3193,8 +3177,8 @@ igfx_display_audio_disable(void *priv, uint32_t connector_id, uint32_t flags)
 		mutex_exit(&st->is_display_lock);
 		return (ENOTSUP);
 	}
-	if (st->is_selected_connector < 0 ||
-	    connector_id != (uint32_t)st->is_selected_connector) {
+	if (st->is_active_connector < 0 ||
+	    connector_id != (uint32_t)st->is_active_connector) {
 		mutex_exit(&st->is_display_lock);
 		return (ENOENT);
 	}
@@ -3654,26 +3638,6 @@ igfx_display_format_bits(uint32_t format, uint32_t *bitsp)
 	}
 }
 
-static const gdi_display_mode_desc_t *
-igfx_display_find_mode(igfx_state_t *st,
-    const gdi_display_state_plane_t *plane)
-{
-	const gdi_display_mode_desc_t *mode;
-	uint32_t connector;
-
-	if (st->is_selected_connector < 0)
-		return (NULL);
-	connector = (uint32_t)st->is_selected_connector;
-	if (plane->gdsp_mode_id >= st->is_connector_mode_counts[connector])
-		return (NULL);
-	mode = &st->is_connector_modes[connector][plane->gdsp_mode_id];
-	if (mode->gdmd_width != plane->gdsp_width ||
-	    mode->gdmd_height != plane->gdsp_height ||
-	    (mode->gdmd_flags & GDI_DISPLAY_MODE_FLAG_INTERLACED) != 0)
-		return (NULL);
-	return (mode);
-}
-
 static uint32_t
 igfx_display_mode_pages(uint32_t width, uint32_t height, uint64_t stride)
 {
@@ -3926,7 +3890,7 @@ igfx_display_program_locked(igfx_state_t *st,
 	uint32_t i;
 
 	if (igfx_display_format_bits(work->idw_format, &format) != 0 ||
-	    !st->is_display_path_ready || st->is_selected_connector < 0 ||
+	    !st->is_display_path_ready ||
 	    st->is_display_orig_ptes == NULL ||
 	    st->is_display_surf_pages == 0 || work->idw_surf_pages == 0 ||
 	    work->idw_surf_pages > st->is_display_surf_pages)
@@ -4268,48 +4232,26 @@ igfx_display_get_modes(void *priv, uint32_t connector_id,
     gdi_display_mode_desc_t *modes, uint32_t max_modes, uint32_t *countp)
 {
 	igfx_state_t *st = priv;
-	uint32_t count;
-
-	if (st == NULL || modes == NULL || countp == NULL)
-		return (EINVAL);
-	if (connector_id >= st->is_connector_count)
-		return (ENOENT);
-	count = st->is_connector_mode_counts[connector_id];
-	if (count > max_modes)
-		count = max_modes;
-	if (count != 0) {
-		(void) memcpy(modes, st->is_connector_modes[connector_id],
-		    count * sizeof (*modes));
-	}
-	*countp = count;
-	return (0);
-}
-
-static int
-igfx_display_get_modes_v2(void *priv, uint32_t connector_id,
-    uint32_t offset, gdi_display_mode_v2_desc_t *modes, uint32_t max_modes,
-    uint32_t *totalp)
-{
-	igfx_state_t *st = priv;
 	uint32_t total;
 	uint32_t n;
 
-	if (st == NULL || totalp == NULL)
+	if (st == NULL || countp == NULL)
 		return (EINVAL);
-	if (connector_id >= st->is_connector_count_v2)
+	if (connector_id >= st->is_connector_count)
 		return (ENOENT);
-	total = st->is_connector_mode_counts_v2[connector_id];
-	*totalp = total;
-	if (modes == NULL || max_modes == 0)
+	total = st->is_connector_mode_counts[connector_id];
+	if (modes == NULL || max_modes == 0) {
+		*countp = total;
 		return (0);
-	if (offset >= total)
-		return (0);
-	n = total - offset;
+	}
+	n = total;
 	if (n > max_modes)
 		n = max_modes;
-	(void) memcpy(modes,
-	    &st->is_connector_modes_v2[connector_id][offset],
-	    n * sizeof (*modes));
+	if (n != 0) {
+		(void) memcpy(modes, st->is_connector_modes[connector_id],
+		    n * sizeof (*modes));
+	}
+	*countp = n;
 	return (0);
 }
 
@@ -4356,59 +4298,110 @@ igfx_display_submit_work(igfx_state_t *st, igfx_display_work_t *work)
 }
 
 static int
-igfx_display_validate_plane(igfx_state_t *st,
-    const gdi_display_state_plane_t *plane)
-{
-	const gdi_display_mode_desc_t *mode;
-	uint32_t format;
-	uint32_t pages;
-	uint64_t map_bytes;
-
-	if (st == NULL || plane == NULL || !st->is_display_path_ready ||
-	    st->is_selected_connector < 0 ||
-	    st->is_selected_connector >= (int)st->is_connector_count ||
-	    st->is_selected_ddi != 1 ||
-	    st->is_display_orig_ptes == NULL ||
-	    st->is_display_surf_pages == 0)
-		return (ENOTSUP);
-	if (st->is_connectors[st->is_selected_connector].gdcd_status !=
-	    GDI_DISPLAY_CONNECTOR_CONNECTED)
-		return (ENXIO);
-	if (plane->gdsp_plane_id != (uint32_t)st->is_selected_connector ||
-	    plane->gdsp_head_id != (uint32_t)st->is_selected_connector)
-		return (ENOTSUP);
-	if (igfx_display_format_bits(plane->gdsp_format, &format) != 0)
-		return (ENOTSUP);
-	mode = igfx_display_find_mode(st, plane);
-	if (mode == NULL)
-		return (ENOSPC);
-	pages = igfx_display_mode_pages(plane->gdsp_width,
-	    plane->gdsp_height, plane->gdsp_stride);
-	if (pages == 0 || pages > st->is_display_surf_pages)
-		return (ENOSPC);
-	if ((plane->gdsp_offset & (PAGESIZE - 1)) != 0)
-		return (EINVAL);
-	if (plane->gdsp_bo_kvaddr == NULL ||
-	    ((uintptr_t)plane->gdsp_bo_kvaddr & (PAGESIZE - 1)) != 0)
-		return (EINVAL);
-	map_bytes = (uint64_t)pages * PAGESIZE;
-	if (plane->gdsp_offset > plane->gdsp_bo_size ||
-	    map_bytes > plane->gdsp_bo_size - plane->gdsp_offset)
-		return (ENOSPC);
-	return (0);
-}
-
-static int
 igfx_display_validate(void *priv, const gdi_display_state_t *state)
 {
 	igfx_state_t *st = priv;
+	const gdi_display_head_state_t *hs;
+	const gdi_display_state_plane_t *ps;
+	const gdi_display_plane_desc_t *pd;
+	const gdi_display_head_desc_t *hd;
+	const gdi_display_connector_desc_t *cd;
+	const gdi_display_mode_desc_t *mode;
+	uint32_t connector;
+	uint32_t format;
+	uint32_t pages;
+	uint64_t map_bytes;
+	uint32_t i;
 
-	if (st == NULL || state == NULL || state->gds_plane_count == 0 ||
-	    state->gds_plane_count > st->is_plane_count)
-		return (EINVAL);
-	if (state->gds_plane_count != 1)
+	if (st == NULL || state == NULL || state->gds_head_count != 1 ||
+	    state->gds_plane_count != 1)
 		return (ENOTSUP);
-	return (igfx_display_validate_plane(st, &state->gds_planes[0]));
+	hs = &state->gds_heads[0];
+	ps = &state->gds_planes[0];
+	connector = hs->gdhs_connector_id;
+	if (connector >= st->is_connector_count ||
+	    hs->gdhs_head_id >= st->is_head_count ||
+	    ps->gdsp_head_id != hs->gdhs_head_id ||
+	    ps->gdsp_plane_id >= st->is_plane_count)
+		return (ENOENT);
+	cd = &st->is_connectors[connector];
+	hd = &st->is_heads[hs->gdhs_head_id];
+	pd = &st->is_planes[ps->gdsp_plane_id];
+	if (cd->gdcd_status != GDI_DISPLAY_CONNECTOR_CONNECTED)
+		return (ENXIO);
+	if (hd->gdhd_connector_id != connector ||
+	    st->is_connector_ddi[connector] > 1 ||
+	    cd->gdcd_type != GDI_DISPLAY_CONNECTOR_HDMI)
+		return (ENOTSUP);
+	if (st->is_display_orig_ptes == NULL ||
+	    st->is_display_surf_pages == 0)
+		return (ENOTSUP);
+	if (st->is_scanout_active &&
+	    st->is_active_connector != (int)connector)
+		return (EBUSY);
+	if (hs->gdhs_flags != 0 ||
+	    (hs->gdhs_color_space != GDI_COLOR_SPACE_RGB &&
+	    hs->gdhs_color_space != 0) ||
+	    (hs->gdhs_colorimetry != GDI_COLORIMETRY_BT709 &&
+	    hs->gdhs_colorimetry != 0) ||
+	    (hs->gdhs_transfer != GDI_TRANSFER_SDR &&
+	    hs->gdhs_transfer != 0) ||
+	    (hs->gdhs_bpc != 0 && hs->gdhs_bpc != 8) ||
+	    hs->gdhs_hdr.gdhm_flags != 0)
+		return (ENOTSUP);
+	if (ps->gdsp_mode_id >=
+	    st->is_connector_mode_counts[connector])
+		return (ENOSPC);
+	mode = &st->is_connector_modes[connector][ps->gdsp_mode_id];
+	if (mode->gdmd_width != ps->gdsp_width ||
+	    mode->gdmd_height != ps->gdsp_height ||
+	    mode->gdmd_width != ps->gdsp_dst_width ||
+	    mode->gdmd_height != ps->gdsp_dst_height ||
+	    (mode->gdmd_flags & GDI_DISPLAY_MODE_FLAG_INTERLACED) != 0)
+		return (ENOSPC);
+	if (ps->gdsp_width != ps->gdsp_dst_width ||
+	    ps->gdsp_height != ps->gdsp_dst_height ||
+	    ps->gdsp_rotation != GDI_ROTATION_NONE)
+		return (ENOTSUP);
+	if ((ps->gdsp_flags & ~GDI_DISPLAY_PLANE_FLAGS_MASK) != 0 ||
+	    (ps->gdsp_flags & (GDI_DISPLAY_PLANE_FLAG_CURSOR |
+	    GDI_DISPLAY_PLANE_FLAG_OVERLAY)) != 0)
+		return (ENOTSUP);
+	if ((ps->gdsp_color_space != GDI_COLOR_SPACE_RGB &&
+	    ps->gdsp_color_space != 0) ||
+	    (ps->gdsp_colorimetry != GDI_COLORIMETRY_BT709 &&
+	    ps->gdsp_colorimetry != 0) ||
+	    (ps->gdsp_transfer != GDI_TRANSFER_SDR &&
+	    ps->gdsp_transfer != 0) ||
+	    (ps->gdsp_bpc != 0 && ps->gdsp_bpc != 8))
+		return (ENOTSUP);
+	if (ps->gdsp_zorder > pd->gdpd_max_zorder)
+		return (ENOSPC);
+	for (i = 0; i < pd->gdpd_format_count; i++) {
+		if (pd->gdpd_formats[i] == ps->gdsp_format)
+			break;
+	}
+	if (i == pd->gdpd_format_count ||
+	    igfx_display_format_bits(ps->gdsp_format, &format) != 0)
+		return (ENOTSUP);
+	if (ps->gdsp_stride <
+	    (uint64_t)ps->gdsp_width * 4ULL ||
+	    (ps->gdsp_stride & 63ULL) != 0)
+		return (ENOSPC);
+	pages = igfx_display_mode_pages(ps->gdsp_width,
+	    ps->gdsp_height, ps->gdsp_stride);
+	if (pages == 0 || pages > st->is_display_surf_pages)
+		return (ENOSPC);
+	if ((ps->gdsp_offset & (PAGESIZE - 1)) != 0)
+		return (EINVAL);
+	if (ps->gdsp_bo_kvaddr == NULL ||
+	    ((uintptr_t)ps->gdsp_bo_kvaddr & (PAGESIZE - 1)) != 0)
+		return (EINVAL);
+	map_bytes = (uint64_t)pages * PAGESIZE;
+	if (ps->gdsp_offset > ps->gdsp_bo_size ||
+	    map_bytes > ps->gdsp_bo_size - ps->gdsp_offset)
+		return (ENOSPC);
+	return (0);
 }
 
 static int
@@ -4417,181 +4410,8 @@ igfx_display_commit(void *priv, uint64_t commit_id,
 {
 	igfx_state_t *st = priv;
 	const gdi_display_state_plane_t *plane;
+	const gdi_display_head_state_t *head;
 	const gdi_display_mode_desc_t *mode;
-	igfx_display_work_t *work;
-	int error;
-
-	(void) delay_ns;
-	if (st == NULL || state == NULL || state->gds_plane_count != 1)
-		return (EINVAL);
-	if ((flags & GDI_DISPLAY_COMMIT_FLAG_TEST_MASK) != 0 &&
-	    (flags & GDI_DISPLAY_COMMIT_FLAG_TEST_MASK) !=
-	    GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL)
-		return (ENOTSUP);
-	plane = &state->gds_planes[0];
-	error = igfx_display_validate_plane(st, plane);
-	if (error != 0)
-		return (error);
-	mode = igfx_display_find_mode(st, plane);
-	if (mode == NULL)
-		return (ENOSPC);
-	if (st->is_display_taskq == NULL)
-		return (ENXIO);
-	work = kmem_zalloc(sizeof (*work), KM_NOSLEEP);
-	if (work == NULL)
-		return (ENOMEM);
-	work->idw_state = st;
-	work->idw_commit_id = commit_id;
-	work->idw_pipe = 0;
-	work->idw_trans = 0;
-	work->idw_ddi = 1;
-	work->idw_pll = 1;
-	work->idw_connector = (uint32_t)st->is_selected_connector;
-	work->idw_plane_id = state->gds_planes[0].gdsp_plane_id;
-	work->idw_head_id = state->gds_planes[0].gdsp_head_id;
-	work->idw_format = state->gds_planes[0].gdsp_format;
-	work->idw_bo_id = state->gds_planes[0].gdsp_bo_id;
-	work->idw_bo_size = state->gds_planes[0].gdsp_bo_size;
-	work->idw_bo_kvaddr = state->gds_planes[0].gdsp_bo_kvaddr;
-	work->idw_width = state->gds_planes[0].gdsp_width;
-	work->idw_height = state->gds_planes[0].gdsp_height;
-	work->idw_stride = state->gds_planes[0].gdsp_stride;
-	work->idw_offset = state->gds_planes[0].gdsp_offset;
-	work->idw_flags = flags;
-	work->idw_mode_id = plane->gdsp_mode_id;
-	work->idw_pixel_clock_khz = mode->gdmd_pixel_clock_khz;
-	work->idw_refresh_hz = mode->gdmd_refresh_hz;
-	work->idw_htotal = mode->gdmd_htotal;
-	work->idw_hblank = mode->gdmd_hblank;
-	work->idw_hsync_start = mode->gdmd_hsync_start;
-	work->idw_hsync_end = mode->gdmd_hsync_end;
-	work->idw_vtotal = mode->gdmd_vtotal;
-	work->idw_vblank = mode->gdmd_vblank;
-	work->idw_vsync_start = mode->gdmd_vsync_start;
-	work->idw_vsync_end = mode->gdmd_vsync_end;
-	work->idw_sync_flags = mode->gdmd_flags;
-	work->idw_surf_pages = igfx_display_mode_pages(plane->gdsp_width,
-	    plane->gdsp_height, plane->gdsp_stride);
-	igfx_display_build_avi(work, mode);
-
-	return (igfx_display_submit_work(st, work));
-}
-
-static int
-igfx_display_validate_v2(void *priv, const gdi_display_state_v2_t *state)
-{
-	igfx_state_t *st = priv;
-	const gdi_display_head_v2_state_t *hs;
-	const gdi_display_state_plane_v2_t *ps;
-	const gdi_display_plane_v2_desc_t *pd;
-	const gdi_display_head_v2_desc_t *hd;
-	const gdi_display_connector_v2_desc_t *cd;
-	const gdi_display_mode_v2_desc_t *mode;
-	uint32_t connector;
-	uint32_t format;
-	uint32_t pages;
-	uint64_t map_bytes;
-	uint32_t i;
-
-	if (st == NULL || state == NULL || state->gds2_head_count != 1 ||
-	    state->gds2_plane_count != 1)
-		return (ENOTSUP);
-	hs = &state->gds2_heads[0];
-	ps = &state->gds2_planes[0];
-	connector = hs->gdhs2_connector_id;
-	if (connector >= st->is_connector_count_v2 ||
-	    hs->gdhs2_head_id >= st->is_head_count_v2 ||
-	    ps->gdsp2_head_id != hs->gdhs2_head_id ||
-	    ps->gdsp2_plane_id >= st->is_plane_count_v2)
-		return (ENOENT);
-	cd = &st->is_connectors_v2[connector];
-	hd = &st->is_heads_v2[hs->gdhs2_head_id];
-	pd = &st->is_planes_v2[ps->gdsp2_plane_id];
-	if (cd->gdcd2_status != GDI_DISPLAY_CONNECTOR_CONNECTED)
-		return (ENXIO);
-	if (hd->gdhd2_connector_id != connector ||
-	    st->is_connector_ddi[connector] > 1 ||
-	    cd->gdcd2_type != GDI_DISPLAY_CONNECTOR_HDMI)
-		return (ENOTSUP);
-	if (st->is_display_orig_ptes == NULL ||
-	    st->is_display_surf_pages == 0)
-		return (ENOTSUP);
-	if (st->is_scanout_active &&
-	    st->is_active_connector != (int)connector)
-		return (EBUSY);
-	if (hs->gdhs2_flags != 0 ||
-	    (hs->gdhs2_color_space != GDI_COLOR_SPACE_RGB &&
-	    hs->gdhs2_color_space != 0) ||
-	    (hs->gdhs2_colorimetry != GDI_COLORIMETRY_BT709 &&
-	    hs->gdhs2_colorimetry != 0) ||
-	    (hs->gdhs2_transfer != GDI_TRANSFER_SDR &&
-	    hs->gdhs2_transfer != 0) ||
-	    (hs->gdhs2_bpc != 0 && hs->gdhs2_bpc != 8) ||
-	    hs->gdhs2_hdr.gdhm_flags != 0)
-		return (ENOTSUP);
-	if (ps->gdsp2_mode_id >=
-	    st->is_connector_mode_counts_v2[connector])
-		return (ENOSPC);
-	mode = &st->is_connector_modes_v2[connector][ps->gdsp2_mode_id];
-	if (mode->gdmd2_width != ps->gdsp2_src_width ||
-	    mode->gdmd2_height != ps->gdsp2_src_height ||
-	    mode->gdmd2_width != ps->gdsp2_dst_width ||
-	    mode->gdmd2_height != ps->gdsp2_dst_height ||
-	    (mode->gdmd2_flags & GDI_DISPLAY_MODE_V2_FLAG_INTERLACED) != 0)
-		return (ENOSPC);
-	if (ps->gdsp2_src_width != ps->gdsp2_dst_width ||
-	    ps->gdsp2_src_height != ps->gdsp2_dst_height ||
-	    ps->gdsp2_rotation != GDI_ROTATION_NONE)
-		return (ENOTSUP);
-	if ((ps->gdsp2_flags & ~GDI_DISPLAY_PLANE_FLAGS_MASK) != 0 ||
-	    (ps->gdsp2_flags & (GDI_DISPLAY_PLANE_FLAG_CURSOR |
-	    GDI_DISPLAY_PLANE_FLAG_OVERLAY)) != 0)
-		return (ENOTSUP);
-	if ((ps->gdsp2_color_space != GDI_COLOR_SPACE_RGB &&
-	    ps->gdsp2_color_space != 0) ||
-	    (ps->gdsp2_colorimetry != GDI_COLORIMETRY_BT709 &&
-	    ps->gdsp2_colorimetry != 0) ||
-	    (ps->gdsp2_transfer != GDI_TRANSFER_SDR &&
-	    ps->gdsp2_transfer != 0) ||
-	    (ps->gdsp2_bpc != 0 && ps->gdsp2_bpc != 8))
-		return (ENOTSUP);
-	if (ps->gdsp2_zorder > pd->gdpd2_max_zorder)
-		return (ENOSPC);
-	for (i = 0; i < pd->gdpd2_format_count; i++) {
-		if (pd->gdpd2_formats[i] == ps->gdsp2_format)
-			break;
-	}
-	if (i == pd->gdpd2_format_count ||
-	    igfx_display_format_bits(ps->gdsp2_format, &format) != 0)
-		return (ENOTSUP);
-	if (ps->gdsp2_stride <
-	    (uint64_t)ps->gdsp2_src_width * 4ULL ||
-	    (ps->gdsp2_stride & 63ULL) != 0)
-		return (ENOSPC);
-	pages = igfx_display_mode_pages(ps->gdsp2_src_width,
-	    ps->gdsp2_src_height, ps->gdsp2_stride);
-	if (pages == 0 || pages > st->is_display_surf_pages)
-		return (ENOSPC);
-	if ((ps->gdsp2_offset & (PAGESIZE - 1)) != 0)
-		return (EINVAL);
-	if (ps->gdsp2_bo_kvaddr == NULL ||
-	    ((uintptr_t)ps->gdsp2_bo_kvaddr & (PAGESIZE - 1)) != 0)
-		return (EINVAL);
-	map_bytes = (uint64_t)pages * PAGESIZE;
-	if (ps->gdsp2_offset > ps->gdsp2_bo_size ||
-	    map_bytes > ps->gdsp2_bo_size - ps->gdsp2_offset)
-		return (ENOSPC);
-	return (0);
-}
-
-static int
-igfx_display_commit_v2(void *priv, uint64_t commit_id,
-    const gdi_display_state_v2_t *state, uint32_t flags, uint64_t delay_ns)
-{
-	igfx_state_t *st = priv;
-	const gdi_display_state_plane_v2_t *plane;
-	const gdi_display_head_v2_state_t *head;
-	const gdi_display_mode_v2_desc_t *mode;
 	gdi_display_mode_desc_t legacy_mode;
 	igfx_display_work_t *work;
 	uint32_t connector;
@@ -4605,14 +4425,14 @@ igfx_display_commit_v2(void *priv, uint64_t commit_id,
 	    (flags & GDI_DISPLAY_COMMIT_FLAG_TEST_MASK) !=
 	    GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL)
 		return (ENOTSUP);
-	error = igfx_display_validate_v2(st, state);
+	error = igfx_display_validate(st, state);
 	if (error != 0)
 		return (error);
-	head = &state->gds2_heads[0];
-	plane = &state->gds2_planes[0];
-	connector = head->gdhs2_connector_id;
+	head = &state->gds_heads[0];
+	plane = &state->gds_planes[0];
+	connector = head->gdhs_connector_id;
 	ddi = st->is_connector_ddi[connector];
-	mode = &st->is_connector_modes_v2[connector][plane->gdsp2_mode_id];
+	mode = &st->is_connector_modes[connector][plane->gdsp_mode_id];
 	if (st->is_display_taskq == NULL)
 		return (ENXIO);
 	work = kmem_zalloc(sizeof (*work), KM_NOSLEEP);
@@ -4625,37 +4445,37 @@ igfx_display_commit_v2(void *priv, uint64_t commit_id,
 	work->idw_ddi = ddi;
 	work->idw_pll = 1;
 	work->idw_connector = connector;
-	work->idw_plane_id = plane->gdsp2_plane_id;
-	work->idw_head_id = plane->gdsp2_head_id;
-	work->idw_format = plane->gdsp2_format;
-	work->idw_bo_id = plane->gdsp2_bo_id;
-	work->idw_bo_size = plane->gdsp2_bo_size;
-	work->idw_bo_kvaddr = plane->gdsp2_bo_kvaddr;
-	work->idw_width = plane->gdsp2_src_width;
-	work->idw_height = plane->gdsp2_src_height;
-	work->idw_stride = plane->gdsp2_stride;
-	work->idw_offset = plane->gdsp2_offset;
+	work->idw_plane_id = plane->gdsp_plane_id;
+	work->idw_head_id = plane->gdsp_head_id;
+	work->idw_format = plane->gdsp_format;
+	work->idw_bo_id = plane->gdsp_bo_id;
+	work->idw_bo_size = plane->gdsp_bo_size;
+	work->idw_bo_kvaddr = plane->gdsp_bo_kvaddr;
+	work->idw_width = plane->gdsp_width;
+	work->idw_height = plane->gdsp_height;
+	work->idw_stride = plane->gdsp_stride;
+	work->idw_offset = plane->gdsp_offset;
 	work->idw_flags = flags;
-	work->idw_mode_id = plane->gdsp2_mode_id;
-	work->idw_pixel_clock_khz = mode->gdmd2_pixel_clock_khz;
-	work->idw_refresh_hz = mode->gdmd2_refresh_hz;
-	work->idw_htotal = mode->gdmd2_htotal;
-	work->idw_hblank = mode->gdmd2_hblank;
-	work->idw_hsync_start = mode->gdmd2_hsync_start;
-	work->idw_hsync_end = mode->gdmd2_hsync_end;
-	work->idw_vtotal = mode->gdmd2_vtotal;
-	work->idw_vblank = mode->gdmd2_vblank;
-	work->idw_vsync_start = mode->gdmd2_vsync_start;
-	work->idw_vsync_end = mode->gdmd2_vsync_end;
-	work->idw_sync_flags = mode->gdmd2_flags &
+	work->idw_mode_id = plane->gdsp_mode_id;
+	work->idw_pixel_clock_khz = mode->gdmd_pixel_clock_khz;
+	work->idw_refresh_hz = mode->gdmd_refresh_hz;
+	work->idw_htotal = mode->gdmd_htotal;
+	work->idw_hblank = mode->gdmd_hblank;
+	work->idw_hsync_start = mode->gdmd_hsync_start;
+	work->idw_hsync_end = mode->gdmd_hsync_end;
+	work->idw_vtotal = mode->gdmd_vtotal;
+	work->idw_vblank = mode->gdmd_vblank;
+	work->idw_vsync_start = mode->gdmd_vsync_start;
+	work->idw_vsync_end = mode->gdmd_vsync_end;
+	work->idw_sync_flags = mode->gdmd_flags &
 	    (GDI_DISPLAY_MODE_FLAG_HSYNC_POSITIVE |
 	    GDI_DISPLAY_MODE_FLAG_VSYNC_POSITIVE);
-	work->idw_surf_pages = igfx_display_mode_pages(plane->gdsp2_src_width,
-	    plane->gdsp2_src_height, plane->gdsp2_stride);
+	work->idw_surf_pages = igfx_display_mode_pages(plane->gdsp_width,
+	    plane->gdsp_height, plane->gdsp_stride);
 	(void) memset(&legacy_mode, 0, sizeof (legacy_mode));
-	legacy_mode.gdmd_width = mode->gdmd2_width;
-	legacy_mode.gdmd_height = mode->gdmd2_height;
-	legacy_mode.gdmd_refresh_hz = mode->gdmd2_refresh_hz;
+	legacy_mode.gdmd_width = mode->gdmd_width;
+	legacy_mode.gdmd_height = mode->gdmd_height;
+	legacy_mode.gdmd_refresh_hz = mode->gdmd_refresh_hz;
 	legacy_mode.gdmd_flags = work->idw_sync_flags;
 	igfx_display_build_avi(work, &legacy_mode);
 	return (igfx_display_submit_work(st, work));
@@ -4770,8 +4590,6 @@ igfx_display_store_edid_modes(igfx_state_t *st, uint32_t connector_id,
 	uint32_t i;
 
 	st->is_connector_mode_counts[connector_id] = 0;
-	if (connector_id < GDI_DISPLAY_V2_MAX_CONNECTORS)
-		st->is_connector_mode_counts_v2[connector_id] = 0;
 	if (igfx_edid_parse(edid, edid_len, &info) != 0)
 		return;
 	for (i = 0; i < info.iei_mode_count &&
@@ -4780,10 +4598,9 @@ igfx_display_store_edid_modes(igfx_state_t *st, uint32_t connector_id,
 		gdi_display_mode_desc_t *dm =
 		    &st->is_connector_modes[connector_id]
 		    [st->is_connector_mode_counts[connector_id]];
-		gdi_display_mode_v2_desc_t *dm2;
-		uint32_t mi = st->is_connector_mode_counts[connector_id];
 
-		dm->gdmd_id = mi;
+		(void) memset(dm, 0, sizeof (*dm));
+		dm->gdmd_id = st->is_connector_mode_counts[connector_id];
 		dm->gdmd_connector_id = connector_id;
 		dm->gdmd_flags = igfx_display_mode_flags(em->iem_flags);
 		dm->gdmd_width = em->iem_width;
@@ -4798,33 +4615,9 @@ igfx_display_store_edid_modes(igfx_state_t *st, uint32_t connector_id,
 		dm->gdmd_vblank = em->iem_vblank;
 		dm->gdmd_vsync_start = em->iem_vsync_start;
 		dm->gdmd_vsync_end = em->iem_vsync_end;
-		dm->gdmd_reserved0 = 0;
-		dm->gdmd_reserved1 = 0;
-		if (connector_id < GDI_DISPLAY_V2_MAX_CONNECTORS &&
-		    mi < GDI_DISPLAY_V2_MAX_MODES) {
-			dm2 = &st->is_connector_modes_v2[connector_id][mi];
-			(void) memset(dm2, 0, sizeof (*dm2));
-			dm2->gdmd2_id = mi;
-			dm2->gdmd2_connector_id = connector_id;
-			dm2->gdmd2_flags = dm->gdmd_flags;
-			dm2->gdmd2_width = dm->gdmd_width;
-			dm2->gdmd2_height = dm->gdmd_height;
-			dm2->gdmd2_refresh_hz = dm->gdmd_refresh_hz;
-			dm2->gdmd2_pixel_clock_khz =
-			    dm->gdmd_pixel_clock_khz;
-			dm2->gdmd2_htotal = dm->gdmd_htotal;
-			dm2->gdmd2_hblank = dm->gdmd_hblank;
-			dm2->gdmd2_hsync_start = dm->gdmd_hsync_start;
-			dm2->gdmd2_hsync_end = dm->gdmd_hsync_end;
-			dm2->gdmd2_vtotal = dm->gdmd_vtotal;
-			dm2->gdmd2_vblank = dm->gdmd_vblank;
-			dm2->gdmd2_vsync_start = dm->gdmd_vsync_start;
-			dm2->gdmd2_vsync_end = dm->gdmd_vsync_end;
-			dm2->gdmd2_bpc = 8;
-			dm2->gdmd2_color_space = GDI_COLOR_SPACE_RGB;
-			dm2->gdmd2_colorimetry = GDI_COLORIMETRY_BT709;
-			st->is_connector_mode_counts_v2[connector_id]++;
-		}
+		dm->gdmd_bpc = 8;
+		dm->gdmd_color_space = GDI_COLOR_SPACE_RGB;
+		dm->gdmd_colorimetry = GDI_COLORIMETRY_BT709;
 		st->is_connector_mode_counts[connector_id]++;
 	}
 }
@@ -4862,10 +4655,9 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	uint32_t count = 0;
 	uint32_t skipped = 0;
 
-	st->is_selected_connector = -1;
-	st->is_selected_ddi = -1;
 	st->is_display_path_ready = B_FALSE;
 	(void) memset(st->is_connectors, 0, sizeof (st->is_connectors));
+	(void) memset(st->is_encoders, 0, sizeof (st->is_encoders));
 	(void) memset(st->is_heads, 0, sizeof (st->is_heads));
 	(void) memset(st->is_planes, 0, sizeof (st->is_planes));
 	(void) memset(st->is_connector_modes, 0,
@@ -4878,21 +4670,12 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	    sizeof (st->is_connector_audio));
 	(void) memset(st->is_connector_ddi, 0,
 	    sizeof (st->is_connector_ddi));
-	(void) memset(st->is_connectors_v2, 0,
-	    sizeof (st->is_connectors_v2));
-	(void) memset(st->is_encoders_v2, 0,
-	    sizeof (st->is_encoders_v2));
-	(void) memset(st->is_heads_v2, 0, sizeof (st->is_heads_v2));
-	(void) memset(st->is_planes_v2, 0, sizeof (st->is_planes_v2));
-	(void) memset(st->is_connector_modes_v2, 0,
-	    sizeof (st->is_connector_modes_v2));
-	(void) memset(st->is_connector_mode_counts_v2, 0,
-	    sizeof (st->is_connector_mode_counts_v2));
 	if (vbt == NULL || !vbt->ivi_found || !vbt->ivi_bdb_found)
 		return (-1);
 	for (i = 0; i < vbt->ivi_child_count; i++) {
 		const igfx_vbt_child_t *child = &vbt->ivi_children[i];
 		gdi_display_connector_desc_t *conn;
+		gdi_display_encoder_desc_t *enc;
 		gdi_display_head_desc_t *head;
 		gdi_display_plane_desc_t *plane;
 		uint8_t edid[IGFX_EDID_READ_SIZE];
@@ -4903,6 +4686,12 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		uint32_t mode_i;
 		int ddi;
 		int edid_rc;
+		static const uint32_t igfx_formats[] = {
+			GDI_FORMAT_XRGB8888, GDI_FORMAT_ARGB8888,
+			GDI_FORMAT_XBGR8888, GDI_FORMAT_XRGB2101010,
+			GDI_FORMAT_ARGB2101010
+		};
+		uint32_t fi;
 
 		if (child->ivc_handle == 0 && child->ivc_device_type == 0)
 			continue;
@@ -4918,7 +4707,12 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		conn->gdcd_id = count;
 		conn->gdcd_type = type;
 		conn->gdcd_status = GDI_DISPLAY_CONNECTOR_UNKNOWN;
-		conn->gdcd_reserved = 0;
+		conn->gdcd_capabilities = GDI_CONNECTOR_CAP_HOTPLUG;
+		if (type == GDI_DISPLAY_CONNECTOR_HDMI)
+			conn->gdcd_capabilities |= GDI_CONNECTOR_CAP_AUDIO;
+		else if (type == GDI_DISPLAY_CONNECTOR_DISPLAYPORT)
+			conn->gdcd_capabilities |= GDI_CONNECTOR_CAP_AUDIO |
+			    GDI_CONNECTOR_CAP_DP;
 		(void) snprintf(conn->gdcd_name, sizeof (conn->gdcd_name),
 		    "igfx-%s", igfx_vbt_port_name(child->ivc_dvo_port));
 		(void) memset(edid, 0, sizeof (edid));
@@ -4966,6 +4760,8 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 			    igfx_gmbus_reason(edid_rc));
 		}
 		ddi = igfx_display_ddi_index(child->ivc_dvo_port);
+		st->is_connector_ddi[count] = ddi >= 0 ? (uint32_t)ddi :
+		    0xffU;
 		if (ddi >= 0) {
 			ddi_buf = igfx_mmio_read32(st,
 			    IGFX_DDI_BUF_CTL(ddi));
@@ -4974,113 +4770,51 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 			cmn_err(CE_NOTE,
 			    "igfx: connector %s ddi=%c buf=0x%x tp=0x%x",
 			    conn->gdcd_name, 'A' + ddi, ddi_buf, ddi_tp);
-			if (conn->gdcd_status ==
-			    GDI_DISPLAY_CONNECTOR_CONNECTED &&
-			    st->is_selected_connector < 0) {
-				st->is_selected_connector = (int)count;
-				st->is_selected_ddi = ddi;
-				cmn_err(CE_NOTE,
-				    "igfx: selected display connector %s "
-				    "ddi=%c trans_a=0x%x trans_b=0x%x",
-				    conn->gdcd_name, 'A' + ddi,
-				    igfx_mmio_read32(st,
-				    IGFX_TRANS_DDI_FUNC_CTL_A),
-				    igfx_mmio_read32(st,
-				    IGFX_TRANS_DDI_FUNC_CTL_B));
-			}
 		}
-		st->is_connector_ddi[count] = ddi >= 0 ? (uint32_t)ddi :
-		    0xffU;
-		{
-			gdi_display_connector_v2_desc_t *c2 =
-			    &st->is_connectors_v2[count];
-			gdi_display_encoder_v2_desc_t *e2 =
-			    &st->is_encoders_v2[count];
-			gdi_display_head_v2_desc_t *h2 =
-			    &st->is_heads_v2[count];
-			gdi_display_plane_v2_desc_t *p2 =
-			    &st->is_planes_v2[count];
-			static const uint32_t igfx_v2_formats[] = {
-				GDI_FORMAT_XRGB8888, GDI_FORMAT_ARGB8888,
-				GDI_FORMAT_XBGR8888, GDI_FORMAT_XRGB2101010,
-				GDI_FORMAT_ARGB2101010
-			};
-			uint32_t fi;
-
-			(void) memset(c2, 0, sizeof (*c2));
-			(void) memset(e2, 0, sizeof (*e2));
-			(void) memset(h2, 0, sizeof (*h2));
-			(void) memset(p2, 0, sizeof (*p2));
-			c2->gdcd2_id = count;
-			c2->gdcd2_type = type;
-			c2->gdcd2_status = conn->gdcd_status;
-			c2->gdcd2_capabilities = GDI_CONNECTOR_CAP_HOTPLUG;
-			if (type == GDI_DISPLAY_CONNECTOR_HDMI)
-				c2->gdcd2_capabilities |=
-				    GDI_CONNECTOR_CAP_AUDIO;
-			else if (type == GDI_DISPLAY_CONNECTOR_DISPLAYPORT)
-				c2->gdcd2_capabilities |=
-				    GDI_CONNECTOR_CAP_AUDIO |
-				    GDI_CONNECTOR_CAP_DP;
-			(void) strlcpy(c2->gdcd2_name, conn->gdcd_name,
-			    sizeof (c2->gdcd2_name));
-			e2->gdde2_id = count;
-			e2->gdde2_connector_id = count;
-			e2->gdde2_capabilities = c2->gdcd2_capabilities;
-			switch (type) {
-			case GDI_DISPLAY_CONNECTOR_HDMI:
-				e2->gdde2_type = GDI_ENCODER_TYPE_HDMI;
-				break;
-			case GDI_DISPLAY_CONNECTOR_DISPLAYPORT:
-				e2->gdde2_type = GDI_ENCODER_TYPE_DP;
-				break;
-			case GDI_DISPLAY_CONNECTOR_VGA:
-				e2->gdde2_type = GDI_ENCODER_TYPE_VGA;
-				break;
-			default:
-				e2->gdde2_type = GDI_ENCODER_TYPE_VIRTUAL;
-				break;
-			}
-			h2->gdhd2_id = count;
-			h2->gdhd2_connector_id = count;
-			h2->gdhd2_encoder_id = count;
-			h2->gdhd2_capabilities = 0;
-			h2->gdhd2_max_width = 4096;
-			h2->gdhd2_max_height = 2160;
-			h2->gdhd2_max_pixel_clock_khz = 600000;
-			h2->gdhd2_max_planes = 1;
-			p2->gdpd2_id = count;
-			p2->gdpd2_head_id = count;
-			p2->gdpd2_head_mask = 1U << count;
-			p2->gdpd2_flags = GDI_DISPLAY_PLANE_FLAG_PRIMARY;
-			p2->gdpd2_capabilities = GDI_PLANE_CAP_PRIMARY;
-			p2->gdpd2_format_count =
-			    sizeof (igfx_v2_formats) /
-			    sizeof (igfx_v2_formats[0]);
-			for (fi = 0; fi < p2->gdpd2_format_count; fi++)
-				p2->gdpd2_formats[fi] = igfx_v2_formats[fi];
-			p2->gdpd2_max_width = 4096;
-			p2->gdpd2_max_height = 2160;
-			p2->gdpd2_stride_align = 64;
-			p2->gdpd2_scale_max_num = 1;
-			p2->gdpd2_scale_max_den = 1;
-			p2->gdpd2_rotation_mask = 1U;
-			p2->gdpd2_max_zorder = 1;
+		enc = &st->is_encoders[count];
+		enc->gdde_id = count;
+		enc->gdde_connector_id = count;
+		enc->gdde_capabilities = conn->gdcd_capabilities;
+		switch (type) {
+		case GDI_DISPLAY_CONNECTOR_HDMI:
+			enc->gdde_type = GDI_ENCODER_TYPE_HDMI;
+			break;
+		case GDI_DISPLAY_CONNECTOR_DISPLAYPORT:
+			enc->gdde_type = GDI_ENCODER_TYPE_DP;
+			break;
+		case GDI_DISPLAY_CONNECTOR_VGA:
+			enc->gdde_type = GDI_ENCODER_TYPE_VGA;
+			break;
+		default:
+			enc->gdde_type = GDI_ENCODER_TYPE_VIRTUAL;
+			break;
 		}
 		head = &st->is_heads[count];
 		head->gdhd_id = count;
 		head->gdhd_connector_id = count;
+		head->gdhd_encoder_id = count;
+		head->gdhd_capabilities = 0;
 		head->gdhd_max_width = 4096;
 		head->gdhd_max_height = 2160;
-		head->gdhd_capabilities = 0;
+		head->gdhd_max_pixel_clock_khz = 600000;
+		head->gdhd_max_planes = 1;
 		plane = &st->is_planes[count];
 		plane->gdpd_id = count;
 		plane->gdpd_head_id = count;
-		plane->gdpd_formats = GDI_FORMAT_XRGB8888 |
-		    GDI_FORMAT_ARGB8888 | GDI_FORMAT_XBGR8888;
+		plane->gdpd_head_mask = 1U << count;
+		plane->gdpd_flags = GDI_DISPLAY_PLANE_FLAG_PRIMARY;
+		plane->gdpd_capabilities = GDI_PLANE_CAP_PRIMARY;
+		plane->gdpd_format_count =
+		    sizeof (igfx_formats) / sizeof (igfx_formats[0]);
+		for (fi = 0; fi < plane->gdpd_format_count; fi++)
+			plane->gdpd_formats[fi] = igfx_formats[fi];
 		plane->gdpd_max_width = 4096;
 		plane->gdpd_max_height = 2160;
 		plane->gdpd_stride_align = 64;
+		plane->gdpd_scale_max_num = 1;
+		plane->gdpd_scale_max_den = 1;
+		plane->gdpd_rotation_mask = 1U;
+		plane->gdpd_max_zorder = 1;
 		count++;
 	}
 	{
@@ -5264,9 +4998,7 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 			}
 		}
 		orig_ptes = NULL;
-		if (st->is_selected_connector >= 0 &&
-		    st->is_selected_ddi == 1 &&
-		    (pipeconf & IGFX_PIPECONF_ENABLE) != 0 &&
+		if ((pipeconf & IGFX_PIPECONF_ENABLE) != 0 &&
 		    (trans_a & IGFX_TRANS_DDI_FUNC_ENABLE) != 0 &&
 		    (trans_a & IGFX_TRANS_DDI_PORT_MASK) ==
 		    IGFX_TRANS_DDI_SELECT_PORT(1) &&
@@ -5310,16 +5042,15 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		}
 		if (st->is_display_path_ready) {
 			cmn_err(CE_NOTE,
-			    "igfx: display path HDMIB/DDI B/transcoder A "
-			    "ready mode=%ux%u stride=0x%x surf=0x%x "
-			    "pages=%u trans_ddi=0x%x ddi_buf=0x%x",
-			    width, height, st->is_display_stride,
-			    st->is_display_surf, st->is_display_surf_pages,
-			    trans_a, ddi_buf);
+			    "igfx: firmware display window ready "
+			    "mode=%ux%u stride=0x%x surf=0x%x pages=%u "
+			    "trans_ddi=0x%x ddi_buf=0x%x", width, height,
+			    st->is_display_stride, st->is_display_surf,
+			    st->is_display_surf_pages, trans_a, ddi_buf);
 		} else {
 			cmn_err(CE_WARN,
-			    "igfx: display path HDMIB/DDI B/transcoder A "
-			    "not ready; scanout commits disabled");
+			    "igfx: firmware display window unavailable; "
+			    "scanout commits disabled");
 		}
 	}
 	if (skipped != 0) {
@@ -5330,11 +5061,9 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	if (count == 0)
 		return (-1);
 	st->is_connector_count = count;
+	st->is_encoder_count = count;
 	st->is_head_count = count;
 	st->is_plane_count = count;
-	st->is_connector_count_v2 = count;
-	st->is_head_count_v2 = count;
-	st->is_plane_count_v2 = count;
 	st->is_active_pipe = 0;
 	st->is_active_trans = 0;
 	st->is_active_ddi = 1;
@@ -5350,9 +5079,6 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	st->is_display_ops.gdo_set_power = igfx_display_set_power;
 	st->is_display_ops.gdo_reset = igfx_display_reset;
 	st->is_display_ops.gdo_get_modes = igfx_display_get_modes;
-	st->is_display_ops.gdo_get_modes_v2 = igfx_display_get_modes_v2;
-	st->is_display_ops.gdo_validate_v2 = igfx_display_validate_v2;
-	st->is_display_ops.gdo_commit_v2 = igfx_display_commit_v2;
 	st->is_display_ops.gdo_get_audio = igfx_display_get_audio;
 	if (st->is_bringup_audio) {
 		st->is_display_ops.gdo_audio_enable =
@@ -5368,20 +5094,14 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	st->is_display_provider.gdp_capabilities = GDI_CAP_DISPLAY;
 	st->is_display_provider.gdp_connectors = st->is_connectors;
 	st->is_display_provider.gdp_connector_count = count;
+	st->is_display_provider.gdp_encoders = st->is_encoders;
+	st->is_display_provider.gdp_encoder_count = count;
 	st->is_display_provider.gdp_heads = st->is_heads;
 	st->is_display_provider.gdp_head_count = count;
 	st->is_display_provider.gdp_planes = st->is_planes;
 	st->is_display_provider.gdp_plane_count = count;
 	st->is_display_provider.gdp_ops = &st->is_display_ops;
 	st->is_display_provider.gdp_priv = st;
-	st->is_display_provider.gdp_connectors_v2 = st->is_connectors_v2;
-	st->is_display_provider.gdp_connector_count_v2 = count;
-	st->is_display_provider.gdp_encoders_v2 = st->is_encoders_v2;
-	st->is_display_provider.gdp_encoder_count_v2 = count;
-	st->is_display_provider.gdp_heads_v2 = st->is_heads_v2;
-	st->is_display_provider.gdp_head_count_v2 = count;
-	st->is_display_provider.gdp_planes_v2 = st->is_planes_v2;
-	st->is_display_provider.gdp_plane_count_v2 = count;
 	st->is_display_provider.gdp_display_flags =
 	    GDI_DISPLAY_CAP_HOTPLUG;
 	return (0);
@@ -5400,95 +5120,101 @@ static void
 igfx_display_hotplug_poll(igfx_state_t *st)
 {
 	uint8_t edid[IGFX_EDID_READ_SIZE];
-	uint32_t edid_len = 0;
-	uint32_t selected;
+	uint32_t edid_len;
+	uint32_t connector;
+	uint32_t count;
 	uint32_t ddc;
 	uint32_t old_status;
 	uint32_t new_status;
 	int rc;
+	boolean_t changed;
 
 	mutex_enter(&st->is_display_lock);
-	if (!st->is_display_registered || st->is_selected_connector < 0 ||
-	    st->is_selected_connector >= (int)st->is_connector_count) {
+	if (!st->is_display_registered) {
 		mutex_exit(&st->is_display_lock);
 		return;
 	}
-	selected = (uint32_t)st->is_selected_connector;
-	if (selected >= GDI_DISPLAY_MAX_CONNECTORS) {
-		mutex_exit(&st->is_display_lock);
-		return;
-	}
-	ddc = st->is_connector_ddc[selected];
+	count = st->is_connector_count;
 	mutex_exit(&st->is_display_lock);
-
-	(void) memset(edid, 0, sizeof (edid));
-	rc = igfx_gmbus_read_edid(st, ddc, edid, &edid_len);
-	new_status = (rc == 0 && igfx_edid_valid(edid)) ?
-	    GDI_DISPLAY_CONNECTOR_CONNECTED :
-	    GDI_DISPLAY_CONNECTOR_DISCONNECTED;
-
-	mutex_enter(&st->is_display_lock);
-	if (!st->is_display_registered || st->is_selected_connector < 0 ||
-	    (uint32_t)st->is_selected_connector != selected ||
-	    selected >= GDI_DISPLAY_MAX_CONNECTORS) {
+	for (connector = 0; connector < count; connector++) {
+		mutex_enter(&st->is_display_lock);
+		if (!st->is_display_registered ||
+		    connector >= st->is_connector_count) {
+			mutex_exit(&st->is_display_lock);
+			return;
+		}
+		ddc = st->is_connector_ddc[connector];
 		mutex_exit(&st->is_display_lock);
-		return;
-	}
-	old_status = st->is_connectors[selected].gdcd_status;
-	if (old_status == new_status && !st->is_hotplug_retry) {
-		mutex_exit(&st->is_display_lock);
-		return;
-	}
-	if (old_status != new_status) {
-		st->is_hotplug_retry = B_FALSE;
-		st->is_connectors[selected].gdcd_status = new_status;
-		if (selected < GDI_DISPLAY_V2_MAX_CONNECTORS)
-			st->is_connectors_v2[selected].gdcd2_status =
+
+		(void) memset(edid, 0, sizeof (edid));
+		edid_len = 0;
+		rc = igfx_gmbus_read_edid(st, ddc, edid, &edid_len);
+		new_status = (rc == 0 && igfx_edid_valid(edid)) ?
+		    GDI_DISPLAY_CONNECTOR_CONNECTED :
+		    GDI_DISPLAY_CONNECTOR_DISCONNECTED;
+
+		mutex_enter(&st->is_display_lock);
+		if (!st->is_display_registered ||
+		    connector >= st->is_connector_count) {
+			mutex_exit(&st->is_display_lock);
+			return;
+		}
+		old_status = st->is_connectors[connector].gdcd_status;
+		changed = old_status != new_status;
+		if (!changed && !st->is_hotplug_retry) {
+			mutex_exit(&st->is_display_lock);
+			continue;
+		}
+		if (changed) {
+			st->is_connectors[connector].gdcd_status =
 			    new_status;
-		if (new_status == GDI_DISPLAY_CONNECTOR_CONNECTED) {
-			igfx_display_store_edid_modes(st, selected, edid,
-			    edid_len);
-			igfx_display_store_edid_audio(st, selected, edid,
-			    edid_len);
-			cmn_err(CE_NOTE,
-			    "igfx: connector %s hotplug connected modes=%u "
-			    "audio=%s sads=%u eld=%u",
-			    st->is_connectors[selected].gdcd_name,
-			    st->is_connector_mode_counts[selected],
-			    (st->is_connector_audio[selected].gdad_flags &
-			    GDI_DISPLAY_AUDIO_FLAG_PRESENT) != 0 ?
-			    "present" : "absent",
-			    st->is_connector_audio[selected].gdad_sad_count,
-			    st->is_connector_audio[selected].gdad_eld_size);
-		} else {
-			st->is_connector_mode_counts[selected] = 0;
-			if (selected < GDI_DISPLAY_V2_MAX_CONNECTORS)
-				st->is_connector_mode_counts_v2[selected] = 0;
-			(void) memset(&st->is_connector_audio[selected], 0,
-			    sizeof (st->is_connector_audio[selected]));
-			cmn_err(CE_NOTE,
-			    "igfx: connector %s hotplug disconnected "
-			    "reason=%s",
-			    st->is_connectors[selected].gdcd_name,
-			    rc == 0 ? "invalid" : igfx_gmbus_reason(rc));
+			if (new_status == GDI_DISPLAY_CONNECTOR_CONNECTED) {
+				igfx_display_store_edid_modes(st, connector,
+				    edid, edid_len);
+				igfx_display_store_edid_audio(st, connector,
+				    edid, edid_len);
+				cmn_err(CE_NOTE,
+				    "igfx: connector %s hotplug connected "
+				    "modes=%u audio=%s sads=%u eld=%u",
+				    st->is_connectors[connector].gdcd_name,
+				    st->is_connector_mode_counts[connector],
+				    (st->is_connector_audio[connector].
+				    gdad_flags &
+				    GDI_DISPLAY_AUDIO_FLAG_PRESENT) != 0 ?
+				    "present" : "absent",
+				    st->is_connector_audio[connector].
+				    gdad_sad_count,
+				    st->is_connector_audio[connector].
+				    gdad_eld_size);
+			} else {
+				st->is_connector_mode_counts[connector] = 0;
+				(void) memset(
+				    &st->is_connector_audio[connector], 0,
+				    sizeof (st->is_connector_audio[connector]));
+				cmn_err(CE_NOTE,
+				    "igfx: connector %s hotplug disconnected "
+				    "reason=%s",
+				    st->is_connectors[connector].gdcd_name,
+				    rc == 0 ? "invalid" :
+				    igfx_gmbus_reason(rc));
+			}
 		}
-	}
-	mutex_exit(&st->is_display_lock);
-	rc = gdi_display_provider_connector_changed(
-	    &st->is_display_provider, selected, new_status);
-	mutex_enter(&st->is_display_lock);
-	if (st->is_display_registered && st->is_selected_connector >= 0 &&
-	    (uint32_t)st->is_selected_connector == selected) {
-		st->is_hotplug_retry = (rc != 0);
-		if (rc != 0) {
-			cmn_err(CE_WARN,
-			    "igfx: connector %s hotplug notify failed "
-			    "status=%u rc=%d",
-			    st->is_connectors[selected].gdcd_name,
-			    new_status, rc);
+		mutex_exit(&st->is_display_lock);
+		rc = gdi_display_provider_connector_changed(
+		    &st->is_display_provider, connector, new_status);
+		mutex_enter(&st->is_display_lock);
+		if (st->is_display_registered) {
+			st->is_hotplug_retry = (rc != 0);
+			if (rc != 0) {
+				cmn_err(CE_WARN,
+				    "igfx: connector %s hotplug notify failed "
+				    "status=%u rc=%d",
+				    st->is_connectors[connector].gdcd_name,
+				    new_status, rc);
+			}
 		}
+		mutex_exit(&st->is_display_lock);
 	}
-	mutex_exit(&st->is_display_lock);
 }
 
 static void
@@ -5931,8 +5657,8 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		if (vbt_rc == 0 && igfx_display_setup(st, &vbt) == 0) {
 			if (igfx_display_register(st) == 0) {
 				cmn_err(CE_NOTE,
-				    "igfx: restricted display provider "
-				    "registered; connectors=%u",
+				    "igfx: display provider registered; "
+				    "connectors=%u",
 				    st->is_connector_count);
 			} else {
 				cmn_err(CE_WARN,

@@ -737,35 +737,33 @@ These references support the design constraints; they are not a promise that the
 Continue implementation incrementally: preserve first-class display and accelerator provider roles and memory-domain ownership, then validate the hard contracts through distinct providers and existing userspace. Preserve the requested Intel, NVIDIA and VirtualBox targets while narrowing initial device support. Exercise both combined-driver and separate-provider split topologies before the ABI settles, without using LDI as the internal peer transport. Treat memory safety, unprivileged isolation, lifetime correctness and truthful test evidence as release requirements. Hardware knowledge belongs behind providers; display and accelerator roles must remain independently usable and independently recoverable where hardware permits; shared semantics must survive all four architectural cases.
 
 
-## Full display contract v2 implementation checkpoint
+## Full display contract implementation checkpoint
 
-The full display scope plan has begun implementation as a versioned v2
-contract rather than changing the v1 compatibility subset in place:
+The restricted display contract has been replaced by the canonical full
+display contract rather than retained as a compatibility layer:
 
-- `GDI_IOC_DISPLAY_TOPOLOGY_V2`, `GDI_IOC_DISPLAY_MODES_V2`,
-  `GDI_IOC_DISPLAY_COMMIT_V2` and `GDI_IOC_DISPLAY_COMMIT_QUERY_V2` provide
-  capability-driven multi-connector/encoder/head/plane topology, batched
-  extended modes, multi-plane/multi-head atomic commits, scaling, rotation,
+- `GDI_IOC_DISPLAY_TOPOLOGY`, `GDI_IOC_DISPLAY_MODES`,
+  `GDI_IOC_DISPLAY_COMMIT` and `GDI_IOC_DISPLAY_COMMIT_QUERY` now use the
+  capability-driven multi-connector/encoder/head/plane topology, full mode
+  descriptors, multi-plane/multi-head atomic commits, scaling, rotation,
   alpha/z-order, extended formats, HDR/VRR/color properties and release-fence
-  semantics.
-- Provider contract version 4 / display ops version 6 adds v2 topology
-  arrays and `gdo_get_modes_v2`, `gdo_validate_v2` and `gdo_commit_v2`.
+  semantics. The temporary `_V2` ioctl names and old v1 display structures
+  have been removed.
+- Provider contract version 4 / display ops version 6 exposes the canonical
+  topology arrays and `gdo_get_modes`, `gdo_validate` and `gdo_commit`.
 - Core validates structural state and delegates hardware constraints to the
-  provider; the synthetic `vgfx` provider implements the full v2 feature set.
-- `gate_e_display_v2` validates the synthetic full contract (topology, batched
-  modes, multi-plane/multi-head, scaling/rotation/alpha/z-order, HDR/VRR and
-  negative cases).
-- `igfx` builds v2 topology/modes from VBT/EDID and implements dynamic
-  connector/DDI selection for the v2 primary-plane HDMI path, with capability
-  descriptors advertising only the currently implemented path. Hardware
-  multi-plane/scaling/HDR/VRR, DP link training and broader connector/clock
-  support remain follow-up work before retiring the v1 compatibility subset
-  and claiming full `I02`/`C10`.
-- Static validation (`cstyle`, `smatch`, kernel/libgfx/test builds) passed.
-  An approved `./run-tests.sh --igfx` run passed with
-  `gate-e-display-v2: ok connectors=2 heads=2 planes=3 modes=3 commits=4`
-  and `gate-f-igfx-display-v2: ok connectors=4 modes=2 commit=1920x1080`,
-  56 successful display restores, zero restore failures/mismatches, zero
-  pipe-off timeouts and zero audio readback/selftest failures; host cleanup
-  left only product `gfx`/`gdi` loaded. The run also caught and fixed an
-  ILP32/LP64 v2 commit-structure alignment mismatch.
+  provider; the synthetic `vgfx` provider implements the full feature set.
+- `gate_e_display_full` validates the synthetic full contract (topology, full
+  mode queries, multi-plane/multi-head, scaling/rotation/alpha/z-order, HDR/VRR
+  and negative cases).
+- `igfx` builds topology/modes from VBT/EDID, polls all connectors for hotplug
+  changes and implements dynamic connector/DDI selection for the primary-plane
+  HDMI path, with capability descriptors advertising only the currently
+  implemented path. Hardware multi-plane/scaling/HDR/VRR, DP link training and
+  broader connector/clock support remain follow-up work before full
+  `I02`/`C10`.
+- Runtime validation of the pre-cleanup v2 payload passed with
+  `gate-e-display-full: ok connectors=2 heads=2 planes=3 modes=3 commits=4`
+  and `gate-f-igfx-display-full: ok connectors=4 modes=2 commit=1920x1080`,
+  56 successful display restores and zero failures; the canonical cleanup
+  needs a fresh runtime validation run.

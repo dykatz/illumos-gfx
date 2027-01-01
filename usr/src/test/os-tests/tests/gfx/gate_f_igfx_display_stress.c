@@ -86,6 +86,14 @@ set_plane(gdi_ioc_display_commit_t *c, uint32_t selected,
 	c->gdc_planes[0].gdps_mode_id = mode->gdmd_id;
 	c->gdc_planes[0].gdps_stride = mode_stride(mode->gdmd_width);
 	c->gdc_planes[0].gdps_offset = 0;
+	c->gdc_head_count = 1;
+	c->gdc_heads[0].gdhs_head_id = c->gdc_planes[0].gdps_head_id;
+	c->gdc_heads[0].gdhs_connector_id = c->gdc_planes[0].gdps_head_id;
+	c->gdc_heads[0].gdhs_mode_id = c->gdc_planes[0].gdps_mode_id;
+	c->gdc_heads[0].gdhs_bpc = 8;
+	c->gdc_heads[0].gdhs_color_space = GDI_COLOR_SPACE_RGB;
+	c->gdc_heads[0].gdhs_colorimetry = GDI_COLORIMETRY_BT709;
+
 }
 
 static int
@@ -333,7 +341,7 @@ main(int argc, char *argv[])
 		set_plane(&cm, (selected + 1) % topo.gdt_connector_count,
 		    bo.gbc_handle, first);
 		cm.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-		if (expect_errno(gdi_display_commit(d, &cm), ENOTSUP,
+		if (expect_errno(gdi_display_commit(d, &cm), ENXIO,
 		    "stress non-selected connector") != 0)
 			goto out;
 	}

@@ -82,7 +82,8 @@ validate_mode(const gdi_display_mode_desc_t *m, uint32_t connector_id,
 	    m->gdmd_vsync_end > m->gdmd_vtotal ||
 	    m->gdmd_pixel_clock_khz == 0 ||
 	    m->gdmd_refresh_hz < 10 || m->gdmd_refresh_hz > 300 ||
-	    m->gdmd_reserved0 != 0 || m->gdmd_reserved1 != 0) {
+	    m->gdmd_reserved[0] != 0 || m->gdmd_reserved[1] != 0 ||
+	    m->gdmd_reserved[2] != 0 || m->gdmd_reserved[3] != 0) {
 		(void) fprintf(stderr,
 		    "invalid mode connector=%u id=%u %ux%u@%u "
 		    "clock=%u htotal=%u vtotal=%u flags=0x%x\n",

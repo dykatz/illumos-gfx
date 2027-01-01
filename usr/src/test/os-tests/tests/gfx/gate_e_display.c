@@ -91,6 +91,14 @@ set_plane(gdi_ioc_display_commit_t *c, uint32_t handle)
 	c->gdc_planes[0].gdps_height = 64;
 	c->gdc_planes[0].gdps_stride = 256;
 	c->gdc_planes[0].gdps_offset = 0;
+	c->gdc_head_count = 1;
+	c->gdc_heads[0].gdhs_head_id = c->gdc_planes[0].gdps_head_id;
+	c->gdc_heads[0].gdhs_connector_id = c->gdc_planes[0].gdps_head_id;
+	c->gdc_heads[0].gdhs_mode_id = c->gdc_planes[0].gdps_mode_id;
+	c->gdc_heads[0].gdhs_bpc = 8;
+	c->gdc_heads[0].gdhs_color_space = GDI_COLOR_SPACE_RGB;
+	c->gdc_heads[0].gdhs_colorimetry = GDI_COLORIMETRY_BT709;
+
 }
 
 static int
@@ -421,13 +429,13 @@ main(int argc, char *argv[])
 
 	/* Topology snapshot. */
 	if (expect_ok(gdi_display_topology(d, &topo), "topology") != 0 ||
-	    topo.gdt_connector_count != 1 || topo.gdt_head_count != 1 ||
-	    topo.gdt_plane_count != 1 || topo.gdt_powered != 1 ||
-	    topo.gdt_generation == 0 ||
+	    topo.gdt_connector_count != 2 || topo.gdt_encoder_count != 2 ||
+	    topo.gdt_head_count != 2 || topo.gdt_plane_count != 3 ||
+	    topo.gdt_powered != 1 || topo.gdt_generation == 0 ||
 	    topo.gdt_connectors[0].gdcd_type !=
-	    GDI_DISPLAY_CONNECTOR_VIRTUAL ||
+	    GDI_DISPLAY_CONNECTOR_HDMI ||
 	    topo.gdt_planes[0].gdpd_stride_align != 64 ||
-	    (topo.gdt_planes[0].gdpd_formats & GDI_FORMAT_XRGB8888) == 0) {
+	    topo.gdt_planes[0].gdpd_format_count == 0) {
 		(void) fprintf(stderr, "topology snapshot mismatch\n");
 		goto out;
 	}
@@ -470,7 +478,7 @@ main(int argc, char *argv[])
 
 	/* Layout and constraint rejection. */
 	set_plane(&c, disp_bo_handle);
-	c.gdc_planes[0].gdps_format = 0x8;
+	c.gdc_planes[0].gdps_format = GDI_FORMAT_XRGB16161616;
 	if (expect_errno(gdi_display_commit(d, &c), ENOTSUP,
 	    "unsupported format") != 0)
 		goto out;

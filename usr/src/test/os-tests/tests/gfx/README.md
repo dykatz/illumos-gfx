@@ -264,18 +264,17 @@ close preserving an active lease, display-provider withdrawal revocation and
 scanout release, per-client lease admission limits, and storage accounting
 baseline.
 
-### Gate E full display contract v2
+### Gate E full display contract
 
-`gate_e_display_v2` exercises the capability-driven full display contract:
-v2 topology with multiple connectors, encoders, heads and planes; batched v2
-mode queries including HDR/VRR mode flags; atomic multi-plane commits with
+`gate_e_display_full` exercises the capability-driven full display contract:
+topology with multiple connectors, encoders, heads and planes; full mode
+queries including HDR/VRR mode flags; atomic multi-plane commits with
 scaling, rotation, alpha and z-order; multi-head commits with distinct planes
 and shared release-fence semantics; extended formats and 10-bit YCbCr 4:2:0;
 HDR static metadata and VRR head properties; malformed-header, wrong-node,
 invalid-mode, unsupported-format, scaling-limit, invalid-rotation,
 plane/head-mask and VRR-range negative cases. It uses the synthetic `vgfx`
-provider and is run as part of the default synthetic suite. Runtime output:
-`gate-e-display-v2: ok connectors=2 heads=2 planes=3 modes=3 commits=4`.
+provider and is run as part of the default synthetic suite.
 
 ### Gate D reset and concurrency races
 
@@ -406,16 +405,15 @@ otherwise status is `UNKNOWN`; commit requests fail closed with `ENOTSUP`,
 and no scanout/modesetting is claimed. It requires hardware and
 `bringup_display=1`; it is not `I02`/`C10` evidence.
 
-### Gate F igfx full display contract v2
+### Gate F igfx full display contract
 
-`gate_f_igfx_display_v2` queries `GDI_IOC_DISPLAY_TOPOLOGY_V2` and
-`GDI_IOC_DISPLAY_MODES_V2`, validates the VBT-derived v2 connector/encoder/
-head/plane graph and batched modes, rejects an invalid mode id, unsupported
-format and scaling/mode mismatch, then performs a v2 primary-plane commit on a
-dynamically selected HDMI connector/DDI and verifies completion, active
-scanout, release-fence signaling and disable. It requires hardware and
-`bringup_display=1`; an approved `./run-tests.sh --igfx` run passed with
-`gate-f-igfx-display-v2: ok connectors=4 modes=2 commit=1920x1080`.
+`gate_f_igfx_display_full` queries `GDI_IOC_DISPLAY_TOPOLOGY` and
+`GDI_IOC_DISPLAY_MODES`, validates the VBT-derived connector/encoder/head/plane
+graph and mode list, rejects an invalid mode id, unsupported format and
+scaling/mode mismatch, then performs a primary-plane commit on a dynamically
+selected HDMI connector/DDI and verifies completion, active scanout,
+release-fence signaling and disable. It requires hardware and
+`bringup_display=1`.
 
 ### Gate F igfx display lifecycle stress and observability
 

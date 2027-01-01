@@ -146,6 +146,14 @@ commit_mode(int display, uint32_t selected, uint32_t bo_handle,
 	c.gdc_planes[0].gdps_mode_id = mode->gdmd_id;
 	c.gdc_planes[0].gdps_stride = mode_stride(mode->gdmd_width);
 	c.gdc_planes[0].gdps_offset = 0;
+	c.gdc_head_count = 1;
+	c.gdc_heads[0].gdhs_head_id = c.gdc_planes[0].gdps_head_id;
+	c.gdc_heads[0].gdhs_connector_id = c.gdc_planes[0].gdps_head_id;
+	c.gdc_heads[0].gdhs_mode_id = c.gdc_planes[0].gdps_mode_id;
+	c.gdc_heads[0].gdhs_bpc = 8;
+	c.gdc_heads[0].gdhs_color_space = GDI_COLOR_SPACE_RGB;
+	c.gdc_heads[0].gdhs_colorimetry = GDI_COLORIMETRY_BT709;
+
 	if (expect_ok(gdi_display_commit(display, &c),
 	    "visual commit") != 0)
 		return (-1);

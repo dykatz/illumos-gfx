@@ -79,17 +79,12 @@ typedef struct vgfx_state {
 	vgfx_completion_t vs_completions[VGFX_MAX_COMPLETIONS];
 	gdi_display_ops_t vs_display_ops;
 	vgfx_dcompletion_t vs_dcompletions[VGFX_MAX_DCOMPLETIONS];
-	gdi_display_connector_desc_t vs_connectors[GDI_DISPLAY_MAX_CONNECTORS];
+	gdi_display_connector_desc_t
+	    vs_connectors[GDI_DISPLAY_MAX_CONNECTORS];
+	gdi_display_encoder_desc_t
+	    vs_encoders[GDI_DISPLAY_MAX_ENCODERS];
 	gdi_display_head_desc_t vs_heads[GDI_DISPLAY_MAX_HEADS];
 	gdi_display_plane_desc_t vs_planes[GDI_DISPLAY_MAX_PLANES];
-	gdi_display_connector_v2_desc_t
-	    vs_connectors_v2[GDI_DISPLAY_V2_MAX_CONNECTORS];
-	gdi_display_encoder_v2_desc_t
-	    vs_encoders_v2[GDI_DISPLAY_V2_MAX_ENCODERS];
-	gdi_display_head_v2_desc_t
-	    vs_heads_v2[GDI_DISPLAY_V2_MAX_HEADS];
-	gdi_display_plane_v2_desc_t
-	    vs_planes_v2[GDI_DISPLAY_V2_MAX_PLANES];
 	char vs_name[GDI_PROVIDER_NAME_MAX];
 	char vs_core_mem_name[GDI_MEMORY_DOMAIN_NAME_MAX];
 	char vs_display_mem_name[GDI_MEMORY_DOMAIN_NAME_MAX];
@@ -375,13 +370,23 @@ vgfx_display_validate(void *arg, const gdi_display_state_t *state)
 {
 	vgfx_state_t *st = arg;
 	uint32_t i;
+	uint32_t j;
 
 	(void) st;
-	if (state == NULL || state->gds_plane_count == 0 ||
+	if (state == NULL || state->gds_head_count == 0 ||
+	    state->gds_head_count > GDI_DISPLAY_MAX_HEADS ||
+	    state->gds_plane_count == 0 ||
 	    state->gds_plane_count > GDI_DISPLAY_MAX_PLANES)
 		return (EINVAL);
 	for (i = 0; i < state->gds_plane_count; i++) {
 		if (state->gds_planes[i].gdsp_bo_id == 0)
+			return (EINVAL);
+		for (j = 0; j < state->gds_head_count; j++) {
+			if (state->gds_heads[j].gdhs_head_id ==
+			    state->gds_planes[i].gdsp_head_id)
+				break;
+		}
+		if (j == state->gds_head_count)
 			return (EINVAL);
 	}
 	return (0);
@@ -398,136 +403,98 @@ vgfx_display_commit(void *arg, uint64_t commit_id,
 }
 
 static int
-vgfx_display_get_modes_v2(void *arg, uint32_t connector_id,
-    uint32_t offset, gdi_display_mode_v2_desc_t *modes, uint32_t max_modes,
-    uint32_t *totalp)
+vgfx_display_get_modes(void *arg, uint32_t connector_id,
+    gdi_display_mode_desc_t *modes, uint32_t max_modes, uint32_t *countp)
 {
 	vgfx_state_t *st = arg;
-	gdi_display_mode_v2_desc_t desc[3];
+	gdi_display_mode_desc_t desc[3];
 	uint32_t total = 3;
 	uint32_t i;
 	uint32_t n;
 
-	if (st == NULL || totalp == NULL)
+	if (st == NULL || countp == NULL)
 		return (EINVAL);
 	if (connector_id >= 2)
 		return (ENOENT);
-	*totalp = total;
-	if (modes == NULL || max_modes == 0)
-		return (0);
 	(void) memset(desc, 0, sizeof (desc));
 	for (i = 0; i < total; i++) {
-		gdi_display_mode_v2_desc_t *m = &desc[i];
+		gdi_display_mode_desc_t *m = &desc[i];
 
-		m->gdmd2_id = i;
-		m->gdmd2_connector_id = connector_id;
-		m->gdmd2_bpc = 8;
-		m->gdmd2_color_space = GDI_COLOR_SPACE_RGB;
-		m->gdmd2_colorimetry = GDI_COLORIMETRY_BT709;
-		m->gdmd2_refresh_hz = 60;
+		m->gdmd_id = i;
+		m->gdmd_connector_id = connector_id;
+		m->gdmd_bpc = 8;
+		m->gdmd_color_space = GDI_COLOR_SPACE_RGB;
+		m->gdmd_colorimetry = GDI_COLORIMETRY_BT709;
+		m->gdmd_refresh_hz = 60;
 		if (i == 0) {
-			m->gdmd2_flags = GDI_DISPLAY_MODE_V2_FLAG_PREFERRED |
-			    GDI_DISPLAY_MODE_V2_FLAG_HSYNC_POSITIVE |
-			    GDI_DISPLAY_MODE_V2_FLAG_VSYNC_POSITIVE |
-			    GDI_DISPLAY_MODE_V2_FLAG_CEA;
-			m->gdmd2_width = 1920;
-			m->gdmd2_height = 1080;
-			m->gdmd2_pixel_clock_khz = 148500;
-			m->gdmd2_htotal = 2200;
-			m->gdmd2_hblank = 280;
-			m->gdmd2_hsync_start = 2008;
-			m->gdmd2_hsync_end = 2052;
-			m->gdmd2_vtotal = 1125;
-			m->gdmd2_vblank = 45;
-			m->gdmd2_vsync_start = 1084;
-			m->gdmd2_vsync_end = 1088;
-			m->gdmd2_vic = 16;
+			m->gdmd_flags = GDI_DISPLAY_MODE_FLAG_PREFERRED |
+			    GDI_DISPLAY_MODE_FLAG_HSYNC_POSITIVE |
+			    GDI_DISPLAY_MODE_FLAG_VSYNC_POSITIVE |
+			    GDI_DISPLAY_MODE_FLAG_CEA;
+			m->gdmd_width = 1920;
+			m->gdmd_height = 1080;
+			m->gdmd_pixel_clock_khz = 148500;
+			m->gdmd_htotal = 2200;
+			m->gdmd_hblank = 280;
+			m->gdmd_hsync_start = 2008;
+			m->gdmd_hsync_end = 2052;
+			m->gdmd_vtotal = 1125;
+			m->gdmd_vblank = 45;
+			m->gdmd_vsync_start = 1084;
+			m->gdmd_vsync_end = 1088;
+			m->gdmd_vic = 16;
 		} else if (i == 1) {
-			m->gdmd2_flags =
-			    GDI_DISPLAY_MODE_V2_FLAG_HSYNC_POSITIVE |
-			    GDI_DISPLAY_MODE_V2_FLAG_VSYNC_POSITIVE |
-			    GDI_DISPLAY_MODE_V2_FLAG_CEA;
-			m->gdmd2_width = 1366;
-			m->gdmd2_height = 768;
-			m->gdmd2_pixel_clock_khz = 85500;
-			m->gdmd2_htotal = 1792;
-			m->gdmd2_hblank = 426;
-			m->gdmd2_hsync_start = 1436;
-			m->gdmd2_hsync_end = 1579;
-			m->gdmd2_vtotal = 798;
-			m->gdmd2_vblank = 30;
-			m->gdmd2_vsync_start = 771;
-			m->gdmd2_vsync_end = 774;
-			m->gdmd2_vic = 0x51;
+			m->gdmd_flags =
+			    GDI_DISPLAY_MODE_FLAG_HSYNC_POSITIVE |
+			    GDI_DISPLAY_MODE_FLAG_VSYNC_POSITIVE |
+			    GDI_DISPLAY_MODE_FLAG_CEA;
+			m->gdmd_width = 1366;
+			m->gdmd_height = 768;
+			m->gdmd_pixel_clock_khz = 85500;
+			m->gdmd_htotal = 1792;
+			m->gdmd_hblank = 426;
+			m->gdmd_hsync_start = 1436;
+			m->gdmd_hsync_end = 1579;
+			m->gdmd_vtotal = 798;
+			m->gdmd_vblank = 30;
+			m->gdmd_vsync_start = 771;
+			m->gdmd_vsync_end = 774;
+			m->gdmd_vic = 0x51;
 		} else {
-			m->gdmd2_flags = GDI_DISPLAY_MODE_V2_FLAG_CEA |
-			    GDI_DISPLAY_MODE_V2_FLAG_YCBCR420 |
-			    GDI_DISPLAY_MODE_V2_FLAG_HDR_STATIC |
-			    GDI_DISPLAY_MODE_V2_FLAG_VRR;
-			m->gdmd2_width = 1920;
-			m->gdmd2_height = 1080;
-			m->gdmd2_refresh_hz = 120;
-			m->gdmd2_pixel_clock_khz = 297000;
-			m->gdmd2_htotal = 2200;
-			m->gdmd2_hblank = 280;
-			m->gdmd2_hsync_start = 2008;
-			m->gdmd2_hsync_end = 2052;
-			m->gdmd2_vtotal = 1125;
-			m->gdmd2_vblank = 45;
-			m->gdmd2_vsync_start = 1084;
-			m->gdmd2_vsync_end = 1088;
-			m->gdmd2_vic = 16;
-			m->gdmd2_bpc = 10;
-			m->gdmd2_color_space = GDI_COLOR_SPACE_YCBCR420;
-			m->gdmd2_colorimetry = GDI_COLORIMETRY_BT2020;
-			m->gdmd2_vrr_min_hz = 48;
-			m->gdmd2_vrr_max_hz = 120;
+			m->gdmd_flags = GDI_DISPLAY_MODE_FLAG_CEA |
+			    GDI_DISPLAY_MODE_FLAG_YCBCR420 |
+			    GDI_DISPLAY_MODE_FLAG_HDR_STATIC |
+			    GDI_DISPLAY_MODE_FLAG_VRR;
+			m->gdmd_width = 1920;
+			m->gdmd_height = 1080;
+			m->gdmd_refresh_hz = 120;
+			m->gdmd_pixel_clock_khz = 297000;
+			m->gdmd_htotal = 2200;
+			m->gdmd_hblank = 280;
+			m->gdmd_hsync_start = 2008;
+			m->gdmd_hsync_end = 2052;
+			m->gdmd_vtotal = 1125;
+			m->gdmd_vblank = 45;
+			m->gdmd_vsync_start = 1084;
+			m->gdmd_vsync_end = 1088;
+			m->gdmd_vic = 16;
+			m->gdmd_bpc = 10;
+			m->gdmd_color_space = GDI_COLOR_SPACE_YCBCR420;
+			m->gdmd_colorimetry = GDI_COLORIMETRY_BT2020;
+			m->gdmd_vrr_min_hz = 48;
+			m->gdmd_vrr_max_hz = 120;
 		}
 	}
-	if (offset >= total)
+	if (modes == NULL || max_modes == 0) {
+		*countp = total;
 		return (0);
-	n = total - offset;
+	}
+	n = total;
 	if (n > max_modes)
 		n = max_modes;
-	(void) memcpy(modes, &desc[offset], n * sizeof (*modes));
+	(void) memcpy(modes, desc, n * sizeof (*modes));
+	*countp = n;
 	return (0);
-}
-
-static int
-vgfx_display_validate_v2(void *arg, const gdi_display_state_v2_t *state)
-{
-	vgfx_state_t *st = arg;
-	uint32_t i;
-	uint32_t j;
-
-	(void) st;
-	if (state == NULL || state->gds2_head_count == 0 ||
-	    state->gds2_head_count > GDI_DISPLAY_V2_MAX_HEADS ||
-	    state->gds2_plane_count == 0 ||
-	    state->gds2_plane_count > GDI_DISPLAY_V2_MAX_PLANES)
-		return (EINVAL);
-	for (i = 0; i < state->gds2_plane_count; i++) {
-		if (state->gds2_planes[i].gdsp2_bo_id == 0)
-			return (EINVAL);
-		for (j = 0; j < state->gds2_head_count; j++) {
-			if (state->gds2_heads[j].gdhs2_head_id ==
-			    state->gds2_planes[i].gdsp2_head_id)
-				break;
-		}
-		if (j == state->gds2_head_count)
-			return (EINVAL);
-	}
-	return (0);
-}
-
-static int
-vgfx_display_commit_v2(void *arg, uint64_t commit_id,
-    const gdi_display_state_v2_t *state, uint32_t flags, uint64_t delay_ns)
-{
-	vgfx_state_t *st = arg;
-
-	(void) state;
-	return (vgfx_display_schedule(st, commit_id, flags, delay_ns));
 }
 
 static void
@@ -874,100 +841,79 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	    sizeof (st->vs_core_mem_name), "%s-core%u",
 	    VGFX_PROVIDER_PREFIX, instance);
 
-	(void) memset(st->vs_connectors, 0, sizeof (st->vs_connectors));
+	(void) memset(st->vs_connectors, 0,
+	    sizeof (st->vs_connectors));
+	(void) memset(st->vs_encoders, 0, sizeof (st->vs_encoders));
 	(void) memset(st->vs_heads, 0, sizeof (st->vs_heads));
 	(void) memset(st->vs_planes, 0, sizeof (st->vs_planes));
 	st->vs_connectors[0].gdcd_id = 0;
-	st->vs_connectors[0].gdcd_type = GDI_DISPLAY_CONNECTOR_VIRTUAL;
+	st->vs_connectors[0].gdcd_type = GDI_DISPLAY_CONNECTOR_HDMI;
 	st->vs_connectors[0].gdcd_status =
 	    GDI_DISPLAY_CONNECTOR_CONNECTED;
-	(void) strlcpy(st->vs_connectors[0].gdcd_name, "vgfx-out0",
-	    sizeof (st->vs_connectors[0].gdcd_name));
-	st->vs_heads[0].gdhd_id = 0;
-	st->vs_heads[0].gdhd_connector_id = 0;
-	st->vs_heads[0].gdhd_max_width = 4096;
-	st->vs_heads[0].gdhd_max_height = 4096;
-	st->vs_planes[0].gdpd_id = 0;
-	st->vs_planes[0].gdpd_head_id = 0;
-	st->vs_planes[0].gdpd_formats = GDI_FORMAT_XRGB8888 |
-	    GDI_FORMAT_ARGB8888 | GDI_FORMAT_XBGR8888;
-	st->vs_planes[0].gdpd_max_width = 4096;
-	st->vs_planes[0].gdpd_max_height = 4096;
-	st->vs_planes[0].gdpd_stride_align = 64;
-
-	(void) memset(st->vs_connectors_v2, 0,
-	    sizeof (st->vs_connectors_v2));
-	(void) memset(st->vs_encoders_v2, 0, sizeof (st->vs_encoders_v2));
-	(void) memset(st->vs_heads_v2, 0, sizeof (st->vs_heads_v2));
-	(void) memset(st->vs_planes_v2, 0, sizeof (st->vs_planes_v2));
-	st->vs_connectors_v2[0].gdcd2_id = 0;
-	st->vs_connectors_v2[0].gdcd2_type = GDI_DISPLAY_CONNECTOR_HDMI;
-	st->vs_connectors_v2[0].gdcd2_status =
-	    GDI_DISPLAY_CONNECTOR_CONNECTED;
-	st->vs_connectors_v2[0].gdcd2_capabilities =
+	st->vs_connectors[0].gdcd_capabilities =
 	    GDI_CONNECTOR_CAP_HOTPLUG | GDI_CONNECTOR_CAP_HDR_STATIC |
 	    GDI_CONNECTOR_CAP_VRR | GDI_CONNECTOR_CAP_AUDIO |
 	    GDI_CONNECTOR_CAP_SCDC | GDI_CONNECTOR_CAP_HDMI20 |
 	    GDI_CONNECTOR_CAP_YCBCR420;
-	st->vs_connectors_v2[0].gdcd2_vrr_min_hz = 48;
-	st->vs_connectors_v2[0].gdcd2_vrr_max_hz = 144;
-	(void) strlcpy(st->vs_connectors_v2[0].gdcd2_name, "vgfx-hdmi0",
-	    sizeof (st->vs_connectors_v2[0].gdcd2_name));
-	st->vs_connectors_v2[1].gdcd2_id = 1;
-	st->vs_connectors_v2[1].gdcd2_type =
+	st->vs_connectors[0].gdcd_vrr_min_hz = 48;
+	st->vs_connectors[0].gdcd_vrr_max_hz = 144;
+	(void) strlcpy(st->vs_connectors[0].gdcd_name, "vgfx-hdmi0",
+	    sizeof (st->vs_connectors[0].gdcd_name));
+	st->vs_connectors[1].gdcd_id = 1;
+	st->vs_connectors[1].gdcd_type =
 	    GDI_DISPLAY_CONNECTOR_DISPLAYPORT;
-	st->vs_connectors_v2[1].gdcd2_status =
+	st->vs_connectors[1].gdcd_status =
 	    GDI_DISPLAY_CONNECTOR_CONNECTED;
-	st->vs_connectors_v2[1].gdcd2_capabilities =
+	st->vs_connectors[1].gdcd_capabilities =
 	    GDI_CONNECTOR_CAP_HOTPLUG | GDI_CONNECTOR_CAP_HDR_STATIC |
 	    GDI_CONNECTOR_CAP_VRR | GDI_CONNECTOR_CAP_DP |
 	    GDI_CONNECTOR_CAP_YCBCR420;
-	st->vs_connectors_v2[1].gdcd2_max_lanes = 4;
-	st->vs_connectors_v2[1].gdcd2_max_link_rate_khz = 540000;
-	st->vs_connectors_v2[1].gdcd2_vrr_min_hz = 48;
-	st->vs_connectors_v2[1].gdcd2_vrr_max_hz = 144;
-	(void) strlcpy(st->vs_connectors_v2[1].gdcd2_name, "vgfx-dp1",
-	    sizeof (st->vs_connectors_v2[1].gdcd2_name));
+	st->vs_connectors[1].gdcd_max_lanes = 4;
+	st->vs_connectors[1].gdcd_max_link_rate_khz = 540000;
+	st->vs_connectors[1].gdcd_vrr_min_hz = 48;
+	st->vs_connectors[1].gdcd_vrr_max_hz = 144;
+	(void) strlcpy(st->vs_connectors[1].gdcd_name, "vgfx-dp1",
+	    sizeof (st->vs_connectors[1].gdcd_name));
 
-	st->vs_encoders_v2[0].gdde2_id = 0;
-	st->vs_encoders_v2[0].gdde2_type = GDI_ENCODER_TYPE_HDMI;
-	st->vs_encoders_v2[0].gdde2_connector_id = 0;
-	st->vs_encoders_v2[0].gdde2_capabilities =
+	st->vs_encoders[0].gdde_id = 0;
+	st->vs_encoders[0].gdde_type = GDI_ENCODER_TYPE_HDMI;
+	st->vs_encoders[0].gdde_connector_id = 0;
+	st->vs_encoders[0].gdde_capabilities =
 	    GDI_CONNECTOR_CAP_HDR_STATIC | GDI_CONNECTOR_CAP_VRR |
 	    GDI_CONNECTOR_CAP_SCDC | GDI_CONNECTOR_CAP_HDMI20;
-	st->vs_encoders_v2[1].gdde2_id = 1;
-	st->vs_encoders_v2[1].gdde2_type = GDI_ENCODER_TYPE_DP;
-	st->vs_encoders_v2[1].gdde2_connector_id = 1;
-	st->vs_encoders_v2[1].gdde2_capabilities =
+	st->vs_encoders[1].gdde_id = 1;
+	st->vs_encoders[1].gdde_type = GDI_ENCODER_TYPE_DP;
+	st->vs_encoders[1].gdde_connector_id = 1;
+	st->vs_encoders[1].gdde_capabilities =
 	    GDI_CONNECTOR_CAP_HDR_STATIC | GDI_CONNECTOR_CAP_VRR |
 	    GDI_CONNECTOR_CAP_DP;
 
-	st->vs_heads_v2[0].gdhd2_id = 0;
-	st->vs_heads_v2[0].gdhd2_connector_id = 0;
-	st->vs_heads_v2[0].gdhd2_encoder_id = 0;
-	st->vs_heads_v2[0].gdhd2_capabilities =
+	st->vs_heads[0].gdhd_id = 0;
+	st->vs_heads[0].gdhd_connector_id = 0;
+	st->vs_heads[0].gdhd_encoder_id = 0;
+	st->vs_heads[0].gdhd_capabilities =
 	    GDI_HEAD_CAP_HDR | GDI_HEAD_CAP_VRR |
 	    GDI_HEAD_CAP_MULTI_PLANE | GDI_HEAD_CAP_SCALING |
 	    GDI_HEAD_CAP_ROTATION | GDI_HEAD_CAP_COLOR_MGMT;
-	st->vs_heads_v2[0].gdhd2_max_width = 4096;
-	st->vs_heads_v2[0].gdhd2_max_height = 2160;
-	st->vs_heads_v2[0].gdhd2_max_pixel_clock_khz = 600000;
-	st->vs_heads_v2[0].gdhd2_max_planes = 4;
-	st->vs_heads_v2[0].gdhd2_vrr_min_hz = 48;
-	st->vs_heads_v2[0].gdhd2_vrr_max_hz = 144;
-	st->vs_heads_v2[1].gdhd2_id = 1;
-	st->vs_heads_v2[1].gdhd2_connector_id = 1;
-	st->vs_heads_v2[1].gdhd2_encoder_id = 1;
-	st->vs_heads_v2[1].gdhd2_capabilities =
+	st->vs_heads[0].gdhd_max_width = 4096;
+	st->vs_heads[0].gdhd_max_height = 2160;
+	st->vs_heads[0].gdhd_max_pixel_clock_khz = 600000;
+	st->vs_heads[0].gdhd_max_planes = 4;
+	st->vs_heads[0].gdhd_vrr_min_hz = 48;
+	st->vs_heads[0].gdhd_vrr_max_hz = 144;
+	st->vs_heads[1].gdhd_id = 1;
+	st->vs_heads[1].gdhd_connector_id = 1;
+	st->vs_heads[1].gdhd_encoder_id = 1;
+	st->vs_heads[1].gdhd_capabilities =
 	    GDI_HEAD_CAP_HDR | GDI_HEAD_CAP_VRR |
 	    GDI_HEAD_CAP_MULTI_PLANE | GDI_HEAD_CAP_SCALING |
 	    GDI_HEAD_CAP_ROTATION | GDI_HEAD_CAP_COLOR_MGMT;
-	st->vs_heads_v2[1].gdhd2_max_width = 4096;
-	st->vs_heads_v2[1].gdhd2_max_height = 2160;
-	st->vs_heads_v2[1].gdhd2_max_pixel_clock_khz = 600000;
-	st->vs_heads_v2[1].gdhd2_max_planes = 4;
-	st->vs_heads_v2[1].gdhd2_vrr_min_hz = 48;
-	st->vs_heads_v2[1].gdhd2_vrr_max_hz = 144;
+	st->vs_heads[1].gdhd_max_width = 4096;
+	st->vs_heads[1].gdhd_max_height = 2160;
+	st->vs_heads[1].gdhd_max_pixel_clock_khz = 600000;
+	st->vs_heads[1].gdhd_max_planes = 4;
+	st->vs_heads[1].gdhd_vrr_min_hz = 48;
+	st->vs_heads[1].gdhd_vrr_max_hz = 144;
 
 	{
 		static const uint32_t all_formats[] = {
@@ -982,29 +928,29 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 		uint32_t pi;
 
 		for (pi = 0; pi < 3; pi++) {
-			gdi_display_plane_v2_desc_t *pl =
-			    &st->vs_planes_v2[pi];
+			gdi_display_plane_desc_t *pl =
+			    &st->vs_planes[pi];
 
-			pl->gdpd2_id = pi;
-			pl->gdpd2_head_id = pi == 2 ? 1 : 0;
-			pl->gdpd2_head_mask = pi == 0 ? 0x3 : (1U <<
-			    pl->gdpd2_head_id);
-			pl->gdpd2_format_count =
+			pl->gdpd_id = pi;
+			pl->gdpd_head_id = pi == 2 ? 1 : 0;
+			pl->gdpd_head_mask = pi == 0 ? 0x3 : (1U <<
+			    pl->gdpd_head_id);
+			pl->gdpd_format_count =
 			    sizeof (all_formats) / sizeof (all_formats[0]);
-			for (fi = 0; fi < pl->gdpd2_format_count; fi++)
-				pl->gdpd2_formats[fi] = all_formats[fi];
-			pl->gdpd2_max_width = 4096;
-			pl->gdpd2_max_height = 2160;
-			pl->gdpd2_stride_align = 64;
-			pl->gdpd2_scale_max_num = 8;
-			pl->gdpd2_scale_max_den = 1;
-			pl->gdpd2_rotation_mask = (1U << 0) | (1U << 1) |
+			for (fi = 0; fi < pl->gdpd_format_count; fi++)
+				pl->gdpd_formats[fi] = all_formats[fi];
+			pl->gdpd_max_width = 4096;
+			pl->gdpd_max_height = 2160;
+			pl->gdpd_stride_align = 64;
+			pl->gdpd_scale_max_num = 8;
+			pl->gdpd_scale_max_den = 1;
+			pl->gdpd_rotation_mask = (1U << 0) | (1U << 1) |
 			    (1U << 2) | (1U << 3) | (1U << 4) | (1U << 8);
-			pl->gdpd2_max_zorder = 7;
+			pl->gdpd_max_zorder = 7;
 			if (pi == 0) {
-				pl->gdpd2_flags =
+				pl->gdpd_flags =
 				    GDI_DISPLAY_PLANE_FLAG_PRIMARY;
-				pl->gdpd2_capabilities =
+				pl->gdpd_capabilities =
 				    GDI_PLANE_CAP_PRIMARY |
 				    GDI_PLANE_CAP_SCALING |
 				    GDI_PLANE_CAP_ROTATION |
@@ -1014,9 +960,9 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 				    GDI_PLANE_CAP_COLOR_MGMT |
 				    GDI_PLANE_CAP_TILING;
 			} else if (pi == 1) {
-				pl->gdpd2_flags =
+				pl->gdpd_flags =
 				    GDI_DISPLAY_PLANE_FLAG_OVERLAY;
-				pl->gdpd2_capabilities =
+				pl->gdpd_capabilities =
 				    GDI_PLANE_CAP_OVERLAY |
 				    GDI_PLANE_CAP_SCALING |
 				    GDI_PLANE_CAP_ROTATION |
@@ -1025,16 +971,16 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 				    GDI_PLANE_CAP_HDR |
 				    GDI_PLANE_CAP_COLOR_MGMT;
 			} else {
-				pl->gdpd2_flags =
+				pl->gdpd_flags =
 				    GDI_DISPLAY_PLANE_FLAG_CURSOR;
-				pl->gdpd2_capabilities =
+				pl->gdpd_capabilities =
 				    GDI_PLANE_CAP_CURSOR |
 				    GDI_PLANE_CAP_SCALING |
 				    GDI_PLANE_CAP_ALPHA |
 				    GDI_PLANE_CAP_ZORDER;
-				pl->gdpd2_max_width = 512;
-				pl->gdpd2_max_height = 512;
-				pl->gdpd2_max_zorder = 15;
+				pl->gdpd_max_width = 512;
+				pl->gdpd_max_height = 512;
+				pl->gdpd_max_zorder = 15;
 			}
 		}
 	}
@@ -1048,35 +994,25 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_display_ops.gdo_disable_scanout = vgfx_display_disable_scanout;
 	st->vs_display_ops.gdo_set_power = vgfx_display_set_power;
 	st->vs_display_ops.gdo_reset = vgfx_display_reset;
+	st->vs_display_ops.gdo_get_modes = vgfx_display_get_modes;
 	st->vs_display_ops.gdo_get_audio = vgfx_display_get_audio;
 	st->vs_display_ops.gdo_audio_enable = vgfx_display_audio_enable;
 	st->vs_display_ops.gdo_audio_disable = vgfx_display_audio_disable;
-	st->vs_display_ops.gdo_get_modes_v2 =
-	    vgfx_display_get_modes_v2;
-	st->vs_display_ops.gdo_validate_v2 = vgfx_display_validate_v2;
-	st->vs_display_ops.gdo_commit_v2 = vgfx_display_commit_v2;
 
 	st->vs_display_provider.gdp_size = sizeof (gdi_display_provider_t);
 	st->vs_display_provider.gdp_version = GDI_DISPLAY_PROVIDER_VERSION;
 	st->vs_display_provider.gdp_name = st->vs_name;
 	st->vs_display_provider.gdp_capabilities = GDI_CAP_DISPLAY;
 	st->vs_display_provider.gdp_connectors = st->vs_connectors;
-	st->vs_display_provider.gdp_connector_count = 1;
+	st->vs_display_provider.gdp_connector_count = 2;
+	st->vs_display_provider.gdp_encoders = st->vs_encoders;
+	st->vs_display_provider.gdp_encoder_count = 2;
 	st->vs_display_provider.gdp_heads = st->vs_heads;
-	st->vs_display_provider.gdp_head_count = 1;
+	st->vs_display_provider.gdp_head_count = 2;
 	st->vs_display_provider.gdp_planes = st->vs_planes;
-	st->vs_display_provider.gdp_plane_count = 1;
+	st->vs_display_provider.gdp_plane_count = 3;
 	st->vs_display_provider.gdp_ops = &st->vs_display_ops;
 	st->vs_display_provider.gdp_priv = st;
-	st->vs_display_provider.gdp_connectors_v2 =
-	    st->vs_connectors_v2;
-	st->vs_display_provider.gdp_connector_count_v2 = 2;
-	st->vs_display_provider.gdp_encoders_v2 = st->vs_encoders_v2;
-	st->vs_display_provider.gdp_encoder_count_v2 = 2;
-	st->vs_display_provider.gdp_heads_v2 = st->vs_heads_v2;
-	st->vs_display_provider.gdp_head_count_v2 = 2;
-	st->vs_display_provider.gdp_planes_v2 = st->vs_planes_v2;
-	st->vs_display_provider.gdp_plane_count_v2 = 3;
 	st->vs_display_provider.gdp_display_flags =
 	    GDI_DISPLAY_CAP_HOTPLUG | GDI_DISPLAY_CAP_HDR_STATIC |
 	    GDI_DISPLAY_CAP_HDR_DYNAMIC | GDI_DISPLAY_CAP_VRR |

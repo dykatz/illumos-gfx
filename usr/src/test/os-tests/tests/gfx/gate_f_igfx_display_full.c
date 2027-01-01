@@ -27,8 +27,8 @@
 #include <unistd.h>
 #include <libgfx.h>
 
-#define	IGFX_V2_TIMEOUT_NS	(10ULL * 1000000000ULL)
-#define	IGFX_V2_BO_BYTES	(10ULL * 1024ULL * 1024ULL)
+#define	IGFX_FULL_TIMEOUT_NS	(10ULL * 1000000000ULL)
+#define	IGFX_FULL_BO_BYTES	(10ULL * 1024ULL * 1024ULL)
 
 static int
 expect_ok(int rv, const char *what)
@@ -58,42 +58,42 @@ mode_stride(uint32_t width)
 }
 
 static void
-init_commit(gdi_ioc_display_commit_v2_t *c)
+init_commit(gdi_ioc_display_commit_t *c)
 {
 	(void) memset(c, 0, sizeof (*c));
-	c->gdc2_size = sizeof (*c);
-	c->gdc2_version = GDI_DISPLAY_V2_VERSION;
-	c->gdc2_head_count = 1;
-	c->gdc2_plane_count = 1;
+	c->gdc_size = sizeof (*c);
+	c->gdc_version = GDI_DISPLAY_VERSION;
+	c->gdc_head_count = 1;
+	c->gdc_plane_count = 1;
 }
 
 static void
-set_primary(gdi_ioc_display_commit_v2_t *c, uint32_t id, uint32_t mode_id,
-    uint32_t bo, const gdi_display_mode_v2_desc_t *m)
+set_primary(gdi_ioc_display_commit_t *c, uint32_t id, uint32_t mode_id,
+    uint32_t bo, const gdi_display_mode_desc_t *m)
 {
-	gdi_display_head_v2_state_t *h = &c->gdc2_heads[0];
-	gdi_display_plane_v2_state_t *p = &c->gdc2_planes[0];
+	gdi_display_head_state_t *h = &c->gdc_heads[0];
+	gdi_display_plane_state_t *p = &c->gdc_planes[0];
 
-	h->gdhs2_head_id = id;
-	h->gdhs2_connector_id = id;
-	h->gdhs2_mode_id = mode_id;
-	h->gdhs2_bpc = 8;
-	h->gdhs2_color_space = GDI_COLOR_SPACE_RGB;
-	h->gdhs2_colorimetry = GDI_COLORIMETRY_BT709;
-	p->gdps2_plane_id = id;
-	p->gdps2_head_id = id;
-	p->gdps2_format = GDI_FORMAT_XRGB8888;
-	p->gdps2_flags = GDI_DISPLAY_PLANE_FLAG_PRIMARY;
-	p->gdps2_bo_handle = bo;
-	p->gdps2_mode_id = mode_id;
-	p->gdps2_src_width = m->gdmd2_width;
-	p->gdps2_src_height = m->gdmd2_height;
-	p->gdps2_dst_width = m->gdmd2_width;
-	p->gdps2_dst_height = m->gdmd2_height;
-	p->gdps2_stride = mode_stride(m->gdmd2_width);
-	p->gdps2_bpc = 8;
-	p->gdps2_color_space = GDI_COLOR_SPACE_RGB;
-	p->gdps2_colorimetry = GDI_COLORIMETRY_BT709;
+	h->gdhs_head_id = id;
+	h->gdhs_connector_id = id;
+	h->gdhs_mode_id = mode_id;
+	h->gdhs_bpc = 8;
+	h->gdhs_color_space = GDI_COLOR_SPACE_RGB;
+	h->gdhs_colorimetry = GDI_COLORIMETRY_BT709;
+	p->gdps_plane_id = id;
+	p->gdps_head_id = id;
+	p->gdps_format = GDI_FORMAT_XRGB8888;
+	p->gdps_flags = GDI_DISPLAY_PLANE_FLAG_PRIMARY;
+	p->gdps_bo_handle = bo;
+	p->gdps_mode_id = mode_id;
+	p->gdps_width = m->gdmd_width;
+	p->gdps_height = m->gdmd_height;
+	p->gdps_dst_width = m->gdmd_width;
+	p->gdps_dst_height = m->gdmd_height;
+	p->gdps_stride = mode_stride(m->gdmd_width);
+	p->gdps_bpc = 8;
+	p->gdps_color_space = GDI_COLOR_SPACE_RGB;
+	p->gdps_colorimetry = GDI_COLORIMETRY_BT709;
 }
 
 static int
@@ -117,13 +117,13 @@ main(int argc, char *argv[])
 {
 	const char *display_path = argc > 1 ? argv[1] :
 	    "/dev/gfx/display0";
-	gdi_ioc_display_topology_v2_t topo;
-	gdi_ioc_display_modes_v2_t modes;
+	gdi_ioc_display_topology_t topo;
+	gdi_ioc_display_modes_t modes;
 	gdi_ioc_display_owner_t owner;
-	gdi_ioc_display_commit_v2_t c;
-	gdi_ioc_display_commit_query_v2_t q;
+	gdi_ioc_display_commit_t c;
+	gdi_ioc_display_commit_query_t q;
 	gdi_ioc_bo_create_t bo;
-	gdi_display_mode_v2_desc_t selected;
+	gdi_display_mode_desc_t selected;
 	uint32_t connector = 0;
 	uint32_t commit = 0, cfence = 0, rfence = 0;
 	uint32_t i;
@@ -143,38 +143,38 @@ main(int argc, char *argv[])
 		    strerror(errno));
 		goto out;
 	}
-	if (expect_ok(gdi_display_topology_v2(d, &topo),
+	if (expect_ok(gdi_display_topology(d, &topo),
 	    "igfx topology v2") != 0)
 		goto out;
-	if (topo.gdt2_connector_count == 0 ||
-	    topo.gdt2_connector_count != topo.gdt2_head_count ||
-	    topo.gdt2_connector_count != topo.gdt2_plane_count ||
-	    topo.gdt2_encoder_count != topo.gdt2_connector_count ||
-	    (topo.gdt2_flags & GDI_DISPLAY_CAP_HOTPLUG) == 0) {
+	if (topo.gdt_connector_count == 0 ||
+	    topo.gdt_connector_count != topo.gdt_head_count ||
+	    topo.gdt_connector_count != topo.gdt_plane_count ||
+	    topo.gdt_encoder_count != topo.gdt_connector_count ||
+	    (topo.gdt_flags & GDI_DISPLAY_CAP_HOTPLUG) == 0) {
 		(void) fprintf(stderr, "igfx v2 topology mismatch\n");
 		goto out;
 	}
-	for (i = 0; i < topo.gdt2_connector_count; i++) {
-		const gdi_display_connector_v2_desc_t *cd =
-		    &topo.gdt2_connectors[i];
-		const gdi_display_head_v2_desc_t *hd =
-		    &topo.gdt2_heads[i];
-		const gdi_display_plane_v2_desc_t *pd =
-		    &topo.gdt2_planes[i];
+	for (i = 0; i < topo.gdt_connector_count; i++) {
+		const gdi_display_connector_desc_t *cd =
+		    &topo.gdt_connectors[i];
+		const gdi_display_head_desc_t *hd =
+		    &topo.gdt_heads[i];
+		const gdi_display_plane_desc_t *pd =
+		    &topo.gdt_planes[i];
 
-		if (cd->gdcd2_id != i || hd->gdhd2_id != i ||
-		    hd->gdhd2_connector_id != i ||
-		    pd->gdpd2_id != i || pd->gdpd2_format_count == 0) {
+		if (cd->gdcd_id != i || hd->gdhd_id != i ||
+		    hd->gdhd_connector_id != i ||
+		    pd->gdpd_id != i || pd->gdpd_format_count == 0) {
 			(void) fprintf(stderr,
 			    "igfx v2 descriptor mismatch %u\n", i);
 			goto out;
 		}
-		if (cd->gdcd2_status == GDI_DISPLAY_CONNECTOR_CONNECTED &&
-		    cd->gdcd2_type == GDI_DISPLAY_CONNECTOR_HDMI) {
+		if (cd->gdcd_status == GDI_DISPLAY_CONNECTOR_CONNECTED &&
+		    cd->gdcd_type == GDI_DISPLAY_CONNECTOR_HDMI) {
 			(void) memset(&modes, 0, sizeof (modes));
-			if (expect_ok(gdi_display_modes_v2(d, i, 0, 2,
-			    &modes), "igfx modes v2") != 0 ||
-			    modes.gdm2_total_count == 0) {
+			if (expect_ok(gdi_display_modes(d, i,
+			    &modes), "igfx modes") != 0 ||
+			    modes.gdm_count == 0) {
 				(void) fprintf(stderr,
 				    "connected connector %u has no v2 modes\n",
 				    i);
@@ -182,7 +182,7 @@ main(int argc, char *argv[])
 			}
 			if (!have_connected) {
 				connector = i;
-				selected = modes.gdm2_modes[0];
+				selected = modes.gdm_modes[0];
 				have_connected = 1;
 			}
 		}
@@ -193,55 +193,55 @@ main(int argc, char *argv[])
 	}
 	if (expect_ok(gdi_display_owner_acquire(d,
 	    GDI_DISPLAY_OWNER_FLAG_NONE, &owner), "igfx owner") != 0 ||
-	    expect_ok(gdi_bo_create(d, IGFX_V2_BO_BYTES, "",
+	    expect_ok(gdi_bo_create(d, IGFX_FULL_BO_BYTES, "",
 	    GDI_EXPORT_BO_RIGHTS, &bo), "igfx BO") != 0)
 		goto out;
 
 	init_commit(&c);
-	set_primary(&c, connector, selected.gdmd2_id, bo.gbc_handle,
+	set_primary(&c, connector, selected.gdmd_id, bo.gbc_handle,
 	    &selected);
-	c.gdc2_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_ok(gdi_display_commit_v2(d, &c),
+	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
+	if (expect_ok(gdi_display_commit(d, &c),
 	    "igfx v2 validate") != 0)
 		goto out;
 	init_commit(&c);
-	set_primary(&c, connector, selected.gdmd2_id + 1000, bo.gbc_handle,
+	set_primary(&c, connector, selected.gdmd_id + 1000, bo.gbc_handle,
 	    &selected);
-	c.gdc2_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit_v2(d, &c), ENOSPC,
+	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
+	if (expect_errno(gdi_display_commit(d, &c), ENOSPC,
 	    "igfx v2 invalid mode") != 0)
 		goto out;
 	init_commit(&c);
-	set_primary(&c, connector, selected.gdmd2_id, bo.gbc_handle,
+	set_primary(&c, connector, selected.gdmd_id, bo.gbc_handle,
 	    &selected);
-	c.gdc2_planes[0].gdps2_format = GDI_FORMAT_XRGB16161616;
-	c.gdc2_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit_v2(d, &c), ENOTSUP,
+	c.gdc_planes[0].gdps_format = GDI_FORMAT_XRGB16161616;
+	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
+	if (expect_errno(gdi_display_commit(d, &c), ENOTSUP,
 	    "igfx v2 unsupported format") != 0)
 		goto out;
 	init_commit(&c);
-	set_primary(&c, connector, selected.gdmd2_id, bo.gbc_handle,
+	set_primary(&c, connector, selected.gdmd_id, bo.gbc_handle,
 	    &selected);
-	c.gdc2_planes[0].gdps2_src_width = selected.gdmd2_width - 1;
-	c.gdc2_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	if (expect_errno(gdi_display_commit_v2(d, &c), ENOSPC,
+	c.gdc_planes[0].gdps_width = selected.gdmd_width - 1;
+	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
+	if (expect_errno(gdi_display_commit(d, &c), ENOSPC,
 	    "igfx v2 scaling/mode mismatch") != 0)
 		goto out;
 
 	init_commit(&c);
-	set_primary(&c, connector, selected.gdmd2_id, bo.gbc_handle,
+	set_primary(&c, connector, selected.gdmd_id, bo.gbc_handle,
 	    &selected);
-	if (expect_ok(gdi_display_commit_v2(d, &c), "igfx v2 commit") != 0)
+	if (expect_ok(gdi_display_commit(d, &c), "igfx v2 commit") != 0)
 		goto out;
-	commit = c.gdc2_handle;
-	cfence = c.gdc2_completion_fence_handle;
-	rfence = c.gdc2_release_fence_handle;
-	if (expect_ok(gdi_sync_wait_one(d, cfence, 0, IGFX_V2_TIMEOUT_NS),
+	commit = c.gdc_handle;
+	cfence = c.gdc_completion_fence_handle;
+	rfence = c.gdc_release_fence_handle;
+	if (expect_ok(gdi_sync_wait_one(d, cfence, 0, IGFX_FULL_TIMEOUT_NS),
 	    "igfx v2 completion") != 0 ||
-	    expect_ok(gdi_display_commit_query_v2(d, commit, &q),
+	    expect_ok(gdi_display_commit_query(d, commit, &q),
 	    "igfx v2 query") != 0 ||
-	    q.gdcq2_state != GDI_DISPLAY_STATE_COMPLETED ||
-	    q.gdcq2_plane_count != 1 || q.gdcq2_head_count != 1 ||
+	    q.gdcq_state != GDI_DISPLAY_STATE_COMPLETED ||
+	    q.gdcq_plane_count != 1 || q.gdcq_head_count != 1 ||
 	    expect_ok(gdi_display_owner_query(d, &owner),
 	    "igfx v2 owner") != 0 || owner.gdo_active_scanouts != 1 ||
 	    query_fence(d, rfence, GDI_SYNC_STATUS_UNSIGNALED,
@@ -251,10 +251,10 @@ main(int argc, char *argv[])
 	    "igfx v2 disabled release") != 0)
 		goto out;
 
-	(void) printf("gate-f-igfx-display-v2: ok connectors=%u modes=%u "
-	    "commit=%ux%u\n", topo.gdt2_connector_count,
-	    modes.gdm2_total_count, selected.gdmd2_width,
-	    selected.gdmd2_height);
+	(void) printf("gate-f-igfx-display-full: ok connectors=%u modes=%u "
+	    "commit=%ux%u\n", topo.gdt_connector_count,
+	    modes.gdm_count, selected.gdmd_width,
+	    selected.gdmd_height);
 	rc = EXIT_SUCCESS;
 
 out:

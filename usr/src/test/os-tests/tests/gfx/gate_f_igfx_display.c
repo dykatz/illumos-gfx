@@ -8,7 +8,7 @@
 /* Copyright 2026 Dylan Katz */
 
 /*
- * Gate F igfx restricted display-provider registration: display-node
+ * Gate F igfx display-provider registration: display-node
  * identity, VBT-derived connector/head/plane topology, ownership,
  * power/disable/reset lifecycle, and fail-closed role isolation.
  *
@@ -119,7 +119,11 @@ main(int argc, char *argv[])
 		    c->gdcd_type < GDI_DISPLAY_CONNECTOR_VIRTUAL ||
 		    c->gdcd_type > GDI_DISPLAY_CONNECTOR_DSI ||
 		    c->gdcd_status > GDI_DISPLAY_CONNECTOR_UNKNOWN ||
-		    c->gdcd_reserved != 0 || c->gdcd_name[0] == '\0') {
+		    c->gdcd_reserved[0] != 0 ||
+		    c->gdcd_reserved[1] != 0 ||
+		    c->gdcd_reserved[2] != 0 ||
+		    c->gdcd_reserved[3] != 0 ||
+		    c->gdcd_name[0] == '\0') {
 			(void) fprintf(stderr,
 			    "invalid connector %u type=%u status=%u "
 			    "name=%s\n", i, c->gdcd_type, c->gdcd_status,
@@ -154,8 +158,8 @@ main(int argc, char *argv[])
 
 		if (p->gdpd_id != i ||
 		    p->gdpd_head_id >= topo.gdt_head_count ||
-		    p->gdpd_formats == 0 ||
-		    (p->gdpd_formats & ~GDI_FORMAT_MASK) != 0 ||
+		    p->gdpd_format_count == 0 ||
+		    p->gdpd_format_count > GDI_DISPLAY_MAX_FORMATS ||
 		    p->gdpd_max_width == 0 || p->gdpd_max_height == 0 ||
 		    p->gdpd_stride_align != 64) {
 			(void) fprintf(stderr, "invalid plane %u\n", i);

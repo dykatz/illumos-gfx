@@ -164,6 +164,14 @@ set_plane(gdi_ioc_display_commit_t *c, uint32_t handle)
 	c->gdc_planes[0].gdps_height = 64;
 	c->gdc_planes[0].gdps_stride = 256;
 	c->gdc_planes[0].gdps_offset = 0;
+	c->gdc_head_count = 1;
+	c->gdc_heads[0].gdhs_head_id = c->gdc_planes[0].gdps_head_id;
+	c->gdc_heads[0].gdhs_connector_id = c->gdc_planes[0].gdps_head_id;
+	c->gdc_heads[0].gdhs_mode_id = c->gdc_planes[0].gdps_mode_id;
+	c->gdc_heads[0].gdhs_bpc = 8;
+	c->gdc_heads[0].gdhs_color_space = GDI_COLOR_SPACE_RGB;
+	c->gdc_heads[0].gdhs_colorimetry = GDI_COLORIMETRY_BT709;
+
 }
 
 static int
@@ -308,7 +316,8 @@ main(int argc, char *argv[])
 	    "split render topology") != 0)
 		goto out;
 	if (gdi_display_topology(d1, &topo) != 0 ||
-	    topo.gdt_connector_count != 1 || topo.gdt_plane_count != 1) {
+	    topo.gdt_connector_count != 2 || topo.gdt_head_count != 2 ||
+	    topo.gdt_plane_count != 3) {
 		(void) fprintf(stderr, "split display topology missing\n");
 		goto out;
 	}

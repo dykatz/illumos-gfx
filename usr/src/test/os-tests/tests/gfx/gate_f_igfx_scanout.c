@@ -101,6 +101,14 @@ set_plane(gdi_ioc_display_commit_t *c, uint32_t plane_id,
 	c->gdc_planes[0].gdps_height = height;
 	c->gdc_planes[0].gdps_stride = stride;
 	c->gdc_planes[0].gdps_offset = offset;
+	c->gdc_head_count = 1;
+	c->gdc_heads[0].gdhs_head_id = c->gdc_planes[0].gdps_head_id;
+	c->gdc_heads[0].gdhs_connector_id = c->gdc_planes[0].gdps_head_id;
+	c->gdc_heads[0].gdhs_mode_id = c->gdc_planes[0].gdps_mode_id;
+	c->gdc_heads[0].gdhs_bpc = 8;
+	c->gdc_heads[0].gdhs_color_space = GDI_COLOR_SPACE_RGB;
+	c->gdc_heads[0].gdhs_colorimetry = GDI_COLORIMETRY_BT709;
+
 }
 
 static int
@@ -216,7 +224,7 @@ main(int argc, char *argv[])
 	}
 
 	set_plane(&c, selected, selected, bo.gbc_handle, width, height,
-	    stride, 0, 0x8);
+	    stride, 0, GDI_FORMAT_XRGB16161616);
 	c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
 	if (expect_errno(gdi_display_commit(display, &c), ENOTSUP,
 	    "unsupported format") != 0)
@@ -245,7 +253,7 @@ main(int argc, char *argv[])
 		set_plane(&c, other, other, bo.gbc_handle, width, height,
 		    stride, 0, GDI_FORMAT_XRGB8888);
 		c.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-		if (expect_errno(gdi_display_commit(display, &c), ENOTSUP,
+		if (expect_errno(gdi_display_commit(display, &c), ENXIO,
 		    "unsupported plane") != 0)
 			goto out;
 	}

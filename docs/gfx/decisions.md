@@ -720,46 +720,45 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - Cross-provider display lease import: `EINVAL`
 
 
-## Full display contract v2 (implementation checkpoint)
+## Full display contract (canonical, v1 compatibility removed)
 
-The restricted single-connector/head/plane display contract is retained only
-as the v1 compatibility subset. A versioned v2 display contract now exists in
-`gdi_display.h` and `gdi_display_provider.h` (provider version 4, display ops
-version 6) with:
+The earlier restricted display contract has been replaced rather than kept as
+a parallel compatibility path. The canonical display API in
+`gdi_display.h` and `gdi_display_provider.h` now uses:
 
 - capability-driven connector/encoder/head/plane topology up to 8 connectors,
   8 encoders, 8 heads and 16 planes;
-- extended plane formats, modifiers, source/destination rectangles, scaling
-  limits, rotation, alpha/blending and z-order;
-- batched mode queries with CEA/DisplayID/HDR/VRR/color flags and explicit
-  timing/link fields;
-- atomic multi-plane and multi-head commits with HDR static metadata, color
-  space/colorimetry/transfer properties, VRR ranges and per-commit release
-  fences;
+- full mode descriptors with CEA/DisplayID/HDR/VRR/color flags and explicit
+  timing/link fields returned in one mode query;
+- atomic multi-plane and multi-head commits with source/destination rectangles,
+  scaling, rotation, alpha/blending, z-order, extended formats, HDR static
+  metadata, color space/colorimetry/transfer properties, VRR ranges and
+  per-commit release fences;
 - core structural validation plus provider hardware validation, with
-  capability-based fail-closed errors rather than a permanent restricted-path
-  check.
+  capability-based fail-closed errors rather than a restricted-path check.
 
-The synthetic `vgfx` provider advertises the full v2 feature set and
-`gate_e_display_v2` covers topology, batched modes, multi-plane scaling/
-rotation/alpha/z-order, multi-head commits, extended formats, HDR/VRR and
-negative validation. `igfx` now builds its v2 topology from VBT connectors
-with capability descriptors and v2 modes from parsed EDID detailed timings,
-and implements a v2 primary-plane validation/commit path that selects the
-connector/DDI dynamically (DDI A/B HDMI) instead of the legacy selected
-connector/DDI B path. `igfx` advertises only the v2 capabilities its current
-hardware path implements; hardware multi-plane/scaling/HDR/VRR and DP link
-training remain follow-up work before full `I02`/`C10` claims.
+The old v1 display descriptors, mode descriptor, commit/query structures and
+provider callbacks have been removed. The display ioctl names remain the
+canonical `GDI_IOC_DISPLAY_TOPOLOGY`, `GDI_IOC_DISPLAY_MODES`,
+`GDI_IOC_DISPLAY_COMMIT` and `GDI_IOC_DISPLAY_COMMIT_QUERY` with the new
+payloads; the temporary `_V2` ioctls and duplicate provider fields/callbacks
+are gone. `GDI_DISPLAY_VERSION` is now 2 and 32-bit/64-bit structure layouts
+are explicitly identical.
 
-`gate_f_igfx_display_v2` is the hardware test for the igfx v2 query and
-dynamic primary commit path. Static validation (`cstyle`, `smatch`, kernel
-module builds, libgfx and test builds) passed. An approved
-`./run-tests.sh --igfx` runtime run then passed all synthetic and hardware
-tests: `gate-e-display-v2: ok connectors=2 heads=2 planes=3 modes=3
-commits=4` and `gate-f-igfx-display-v2: ok connectors=4 modes=2
-commit=1920x1080`. The run completed 56 display restores with zero restore
-failures/mismatches, zero pipe-off timeouts and zero audio readback/selftest
-failures; host cleanup left only product `gfx`/`gdi` loaded. Runtime
-validation also exposed and fixed an ILP32/LP64 layout difference in the v2
-plane-state/commit structures (explicit alignment padding added so 32-bit and
-64-bit UAPI sizes and ioctl numbers match).
+The synthetic `vgfx` provider advertises the full feature set and
+`gate_e_display_full` covers topology, mode queries, multi-plane
+scaling/rotation/alpha/z-order, multi-head commits, extended formats, HDR/VRR
+and negative validation. `igfx` builds its topology from VBT connectors with
+capability descriptors and modes from parsed EDID detailed timings, and
+implements a dynamic connector/DDI primary-plane validation/commit path with
+hotplug polling across all connectors. `igfx` advertises only the capabilities
+its current hardware path implements; hardware multi-plane/scaling/HDR/VRR and
+DP link training remain follow-up work before full `I02`/`C10` claims.
+
+`gate_f_igfx_display_full` is the hardware test for the igfx query and dynamic
+primary commit path. Runtime validation before the canonical cleanup passed
+with `gate-e-display-full: ok connectors=2 heads=2 planes=3 modes=3 commits=4`
+and `gate-f-igfx-display-full: ok connectors=4 modes=2 commit=1920x1080`, 56
+successful display restores, zero restore failures/mismatches, zero pipe-off
+timeouts and zero audio readback/selftest failures. The canonical cleanup
+requires a fresh runtime validation run.
