@@ -186,6 +186,10 @@ main(int argc, char *argv[])
 	    "unbind after PTE fail") != 0)
 		goto out;
 
+	if (expect_ok(gdi_vm_unbind(render, vm, GM_VA, GM_BO_BYTES),
+	    "unbind initial mapping") != 0)
+		goto out;
+
 	/* 9-page mapping crossing a 2 MiB PDE boundary. */
 	if (expect_ok(gdi_bo_create(render, 9ULL * 4096ULL, NULL, 0, &bo9),
 	    "9-page BO") != 0)
@@ -223,9 +227,6 @@ main(int argc, char *argv[])
 		goto out;
 
 	/* Mapping limit and replace-at-limit. */
-	if (expect_ok(gdi_vm_unbind(render, vm, GM_VA, GM_BO_BYTES),
-	    "unbind initial mapping") != 0)
-		goto out;
 	for (i = 0; i < GDI_VM_MAX_MAPPINGS; i++) {
 		if (expect_ok(gdi_vm_bind(render, vm, bo.gbc_handle,
 		    (uint64_t)i * 4096ULL, 4096ULL,
