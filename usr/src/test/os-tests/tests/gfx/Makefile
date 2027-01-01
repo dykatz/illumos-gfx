@@ -7,6 +7,7 @@ PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault gate_c_baseline \
 	gate_e_split \
 	gate_e_leases \
 	gate_e_authority \
+	gate_e_zone \
 	gate_f_igfx_provider \
 	gate_f_igfx_job \
 	gate_f_igfx_cancel \
@@ -40,7 +41,7 @@ OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o \
 	gate_d_race.o \
 	gate_e_display.o gate_e_display_full.o gate_e_split.o \
 	gate_e_leases.o \
-	gate_e_authority.o gate_f_igfx_provider.o \
+	gate_e_authority.o gate_e_zone.o gate_f_igfx_provider.o \
 	gate_f_igfx_job.o gate_f_igfx_cancel.o gate_f_igfx_gpuvm.o \
 	gate_f_igfx_gpuvm_matrix.o gate_f_igfx_fault_matrix.o \
 	gate_f_igfx_lifecycle.o gate_f_igfx_security.o \
@@ -133,6 +134,9 @@ gate_e_leases: gate_e_leases.o
 
 gate_e_authority: gate_e_authority.o
 	$(LINK.c) -o $@ gate_e_authority.o $(LDLIBS)
+
+gate_e_zone: gate_e_zone.o
+	$(LINK.c) -o $@ gate_e_zone.o $(LDLIBS)
 
 gate_f_igfx_provider: gate_f_igfx_provider.o
 	$(LINK.c) -o $@ gate_f_igfx_provider.o $(LDLIBS)

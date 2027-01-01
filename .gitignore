@@ -67,3 +67,4 @@ pics/
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_security
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_conformance
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_soak
+/usr/src/test/os-tests/tests/gfx/gate_e_zone

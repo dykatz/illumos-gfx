@@ -57,6 +57,14 @@ IGFX_PCI_ALIAS=${IGFX_PCI_ALIAS:-pci8086,5912}
 IGFX_RENDER_NODE=${IGFX_RENDER_NODE:-}
 IGFX_DISPLAY_NODE=${IGFX_DISPLAY_NODE:-}
 IGFX_SOAK_CYCLES=${IGFX_SOAK_CYCLES:-24}
+CROSS_ZONE=0
+ZONE_NAME=
+ZONE_PATH=
+ZONE_ROOTDIR=
+ZONE_CMDFILE=
+ZONE_PARENT=
+ZONE_PARENT_CREATED=0
+ZONE_CREATED=0
 IGFX_TMPDIR=
 IGFX_CLEANUP_NEEDED=0
 PRIV=
@@ -64,7 +72,7 @@ HAVE_PRIV=0
 
 usage()
 {
-	print "Usage: $0 [--igfx] [--help] [/dev/gfx/displayN /dev/gfx/renderN]"
+	print "Usage: $0 [--igfx] [--zones] [--help] [/dev/gfx/displayN /dev/gfx/renderN]"
 	print "       $0 --igfx-hotplug-wait [seconds]"
 	print "       $0 --igfx-visual"
 	print ""
@@ -75,6 +83,9 @@ usage()
 	print "full synthetic suite, temporarily bind igfx for the Gate F hardware"
 	print "tests, and clean up the igfx host state on exit."
 	print ""
+	print "With --zones, create a temporary non-global zone, expose the gfx"
+	print "device nodes to it, and run the cross-zone FD rejection test."
+	print ""
 	print "With --igfx-hotplug-wait, bind igfx display-only and run the"
 	print "operator physical disconnect/reconnect hotplug test."
 	print ""
@@ -84,6 +95,9 @@ usage()
 	print "  IGFX_RENDER_NODE  render node (default: detect newly attached node)"
 	print "  IGFX_DISPLAY_NODE display node (default: detect newly attached node)"
 	print "  IGFX_SOAK_CYCLES  accelerator soak cycles (default $IGFX_SOAK_CYCLES)"
+	print "  GFX_ZONE_TEMPLATE zonecfg template (default TRIBsparse)"
+	print "  GFX_ZONE_PARENT   parent directory for temporary zone root"
+	print "  GFX_ZONE_STATE    zone state before test: running or ready (default running)"
 }
 
 igfx_cleanup()
@@ -163,8 +177,59 @@ vgfx_cleanup()
 	$PRIV rmdir /dev/gfx >/dev/null 2>&1 || true
 }
 
+resume_syseventd()
+{
+	if [ -n "$SYSEVENTD_PID" ]; then
+		$SYSEVENTD_PRIV /usr/bin/prun "$SYSEVENTD_PID" \
+		    2>/dev/null || true
+		SYSEVENTD_PID=
+	fi
+}
+
+zone_cleanup()
+{
+	if [ -z "$ZONE_NAME" ] && [ "$ZONE_CREATED" -eq 0 ]; then
+		return 0
+	fi
+	if [ -n "$ZONE_NAME" ]; then
+		state=$(/usr/sbin/zoneadm -z "$ZONE_NAME" list -p \
+		    2>/dev/null | awk -F: '{print $3}')
+		if [ -n "$state" ]; then
+			case "$state" in
+			running|ready|shutting_down|down)
+				$PRIV /usr/sbin/zoneadm -z "$ZONE_NAME" halt \
+				    >/dev/null 2>&1 || true
+				;;
+			esac
+			if [ "$state" != "configured" ]; then
+				$PRIV /usr/sbin/zoneadm -z "$ZONE_NAME" \
+				    uninstall -F >/dev/null 2>&1 || true
+			fi
+		fi
+		$PRIV /usr/sbin/zonecfg -z "$ZONE_NAME" delete -F \
+		    >/dev/null 2>&1 || true
+	fi
+	if [ -n "$ZONE_PATH" ]; then
+		$PRIV /usr/bin/rm -rf "$ZONE_PATH" >/dev/null 2>&1 || true
+	fi
+	if [ -n "$ZONE_CMDFILE" ]; then
+		rm -f "$ZONE_CMDFILE"
+	fi
+	if [ "$ZONE_PARENT_CREATED" -eq 1 ] && [ -n "$ZONE_PARENT" ]; then
+		$PRIV /usr/bin/rmdir "$ZONE_PARENT" >/dev/null 2>&1 || true
+	fi
+	ZONE_NAME=
+	ZONE_PATH=
+	ZONE_ROOTDIR=
+	ZONE_CMDFILE=
+	ZONE_PARENT=
+	ZONE_PARENT_CREATED=0
+	ZONE_CREATED=0
+}
+
 cleanup()
 {
+	zone_cleanup || true
 	igfx_cleanup || true
 	vgfx_cleanup || true
 	if [ "$IGFX_MODE" -eq 1 ]; then
@@ -263,14 +328,15 @@ cleanup()
 		rm -rf "$IGFX_TMPDIR"
 		IGFX_TMPDIR=
 	fi
+	if [ "$CROSS_ZONE" -eq 1 ]; then
+		rm -f "$TESTDIR/gate_e_zone" \
+		    "$TESTDIR/gate_e_zone.o" \
+		    "$TESTDIR/gate_e_zone.d"
+	fi
 	if [ -n "$TMPENV" ]; then
 		rm -f "$TMPENV"
 	fi
-	if [ -n "$SYSEVENTD_PID" ]; then
-		$SYSEVENTD_PRIV /usr/bin/prun "$SYSEVENTD_PID" \
-		    2>/dev/null || true
-		SYSEVENTD_PID=
-	fi
+	resume_syseventd
 }
 trap cleanup EXIT INT TERM
 
@@ -451,6 +517,197 @@ load_modules()
 	if [ -e /devices/pseudo/gfx@0:render1 ]; then
 		$PRIV chmod 0666 /devices/pseudo/gfx@0:render1
 	fi
+}
+
+zone_setup()
+{
+	if [ "$HAVE_PRIV" -ne 1 ]; then
+		print -u2 "Root or pfexec authority is required for --zones."
+		return 1
+	fi
+	if [ ! -x /usr/sbin/zonecfg ] || [ ! -x /usr/sbin/zoneadm ]; then
+		print -u2 "zonecfg/zoneadm are required for --zones."
+		return 1
+	fi
+	template=${GFX_ZONE_TEMPLATE:-TRIBsparse}
+	if [ ! -f "/etc/zones/$template.xml" ]; then
+		print -u2 "Zone template /etc/zones/$template.xml not found; " \
+		    "set GFX_ZONE_TEMPLATE."
+		return 1
+	fi
+	parent=${GFX_ZONE_PARENT:-/var/zones}
+	if [ ! -d "$parent" ]; then
+		$PRIV /usr/bin/mkdir -p "$parent" || return 1
+		$PRIV /usr/bin/chmod 700 "$parent" || return 1
+		ZONE_PARENT_CREATED=1
+	fi
+	ZONE_PARENT="$parent"
+	name=${GFX_ZONE_NAME:-gfx-xzone-$$}
+	if /usr/sbin/zoneadm -z "$name" list -p >/dev/null 2>&1; then
+		print -u2 "Zone $name already exists; refusing to reuse it."
+		return 1
+	fi
+	ZONE_NAME="$name"
+	ZONE_PATH="$parent/$name"
+	ZONE_ROOTDIR="$ZONE_PATH/root"
+	ZONE_CMDFILE=$(mktemp /tmp/gfx-zonecfg.XXXXXX) || return 1
+	cat > "$ZONE_CMDFILE" <<EOF
+create -t $template
+set zonepath=$ZONE_PATH
+set autoboot=false
+add device
+set match="/dev/gfx/*"
+end
+add device
+set match="/devices/pseudo/gfx@0:*"
+end
+commit
+exit
+EOF
+	ZONE_CREATED=1
+	if ! $PRIV /usr/sbin/zonecfg -z "$ZONE_NAME" -f "$ZONE_CMDFILE"; then
+		print -u2 "Could not configure temporary zone $ZONE_NAME."
+		zone_cleanup
+		return 1
+	fi
+	if ! $PRIV /usr/sbin/zoneadm -z "$ZONE_NAME" verify; then
+		print -u2 "Temporary zone $ZONE_NAME failed verification."
+		zone_cleanup
+		return 1
+	fi
+	if ! $PRIV /usr/sbin/zoneadm -z "$ZONE_NAME" install; then
+		print -u2 "Could not install temporary zone $ZONE_NAME."
+		zone_cleanup
+		return 1
+	fi
+	if [ "${GFX_ZONE_STATE:-running}" = "ready" ]; then
+		if ! $PRIV /usr/sbin/zoneadm -z "$ZONE_NAME" ready; then
+			print -u2 "Could not ready temporary zone $ZONE_NAME."
+			zone_cleanup
+			return 1
+		fi
+	else
+		if ! $PRIV /usr/sbin/zoneadm -z "$ZONE_NAME" boot; then
+			print -u2 "Could not boot temporary zone $ZONE_NAME."
+			zone_cleanup
+			return 1
+		fi
+		i=0
+		state=
+		while [ "$i" -lt 30 ]; do
+			state=$(/usr/sbin/zoneadm -z "$ZONE_NAME" list -p \
+			    2>/dev/null | awk -F: '{print $3}')
+			if [ "$state" = "running" ]; then
+				break
+			fi
+			sleep 1
+			i=$((i + 1))
+		done
+		if [ "$state" != "running" ]; then
+			print -u2 "Temporary zone $ZONE_NAME did not reach " \
+			    "running state (state=${state:-unknown})."
+			zone_cleanup
+			return 1
+		fi
+	fi
+	return 0
+}
+
+zone_node_name()
+{
+	case "$1" in
+	*:*)
+		print -r -- "${1##*:}"
+		;;
+	*)
+		print -r -- "${1##*/}"
+		;;
+	esac
+}
+
+zone_resolve_node()
+{
+	name=$1
+	actual="$ZONE_ROOTDIR/devices/pseudo/gfx@0:$name"
+	linkdir="$ZONE_ROOTDIR/dev/gfx"
+	link="$linkdir/$name"
+
+	if [ -e "$link" ]; then
+		$PRIV /usr/bin/chmod 0666 "$link" >/dev/null 2>&1 || true
+		ZONE_RESOLVED_PATH="/dev/gfx/$name"
+		return 0
+	fi
+	if [ -e "$actual" ]; then
+		$PRIV /usr/bin/chmod 0666 "$actual" >/dev/null 2>&1 || true
+		if $PRIV /usr/bin/mkdir -p "$linkdir" >/dev/null 2>&1 &&
+		    $PRIV /usr/bin/ln -sf \
+		    "../../devices/pseudo/gfx@0:$name" "$link" \
+		    >/dev/null 2>&1 && [ -e "$link" ]; then
+			ZONE_RESOLVED_PATH="/dev/gfx/$name"
+		else
+			ZONE_RESOLVED_PATH="/devices/pseudo/gfx@0:$name"
+		fi
+		return 0
+	fi
+	return 1
+}
+
+run_zone_case()
+{
+	label=$1
+	gdisp=$2
+	grender=$3
+	dname=$(zone_node_name "$gdisp")
+	rname=$(zone_node_name "$grender")
+
+	if ! zone_resolve_node "$dname"; then
+		print -u2 "Zone $ZONE_NAME has no device node for $dname."
+		return 1
+	fi
+	zdisp=$ZONE_RESOLVED_PATH
+	if ! zone_resolve_node "$rname"; then
+		print -u2 "Zone $ZONE_NAME has no device node for $rname."
+		return 1
+	fi
+	zrender=$ZONE_RESOLVED_PATH
+	run_test "$TESTDIR/gate_e_zone" "$ZONE_NAME" "$gdisp" "$grender" \
+	    "$zdisp" "$zrender" "$label"
+}
+
+run_cross_zone_tests()
+{
+	mode=${1:-synthetic}
+
+	if [ "$CROSS_ZONE" -ne 1 ]; then
+		return 0
+	fi
+	if [ "$HAVE_PRIV" -ne 1 ]; then
+		print -u2 "Root or pfexec authority is required for --zones."
+		return 1
+	fi
+	resume_syseventd
+	if ! zone_setup; then
+		zone_cleanup
+		if [ "$IGFX_MODE" -eq 1 ]; then
+			pause_syseventd
+		fi
+		return 1
+	fi
+	rc=0
+	if ! run_zone_case vgfx /dev/gfx/display0 /dev/gfx/render0; then
+		rc=1
+	fi
+	if [ "$mode" = "full" ] && [ "$rc" -eq 0 ]; then
+		if ! run_zone_case igfx "$IGFX_DISPLAY_NODE" \
+		    "$IGFX_RENDER_NODE"; then
+			rc=1
+		fi
+	fi
+	zone_cleanup
+	if [ "$IGFX_MODE" -eq 1 ]; then
+		pause_syseventd
+	fi
+	return "$rc"
 }
 
 build_tree()
@@ -1083,6 +1340,12 @@ run_igfx_tests()
 	    "$IGFX_SOAK_CYCLES"
 	run_test "$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
+	if [ "$CROSS_ZONE" -eq 1 ]; then
+		if ! run_cross_zone_tests full; then
+			igfx_cleanup
+			return 1
+		fi
+	fi
 	igfx_recovery_withdrawal
 	igfx_audio_selftest_check "$audio_ok_before" "$audio_fail_before"
 	igfx_cleanup
@@ -1125,6 +1388,10 @@ while [ "$#" -gt 0 ]; do
 	case "$1" in
 	--igfx)
 		IGFX_MODE=1
+		shift
+		;;
+	--zones)
+		CROSS_ZONE=1
 		shift
 		;;
 	--igfx-visual)
@@ -1192,4 +1459,7 @@ elif [ "$IGFX_MODE" -eq 1 ]; then
 	run_igfx_tests
 else
 	run_synthetic_tests "$@"
+	if [ "$CROSS_ZONE" -eq 1 ]; then
+		run_cross_zone_tests synthetic
+	fi
 fi

@@ -40,6 +40,15 @@ test binaries on exit. The run repeats a full combined lifecycle and live
 withdrawal, then performs a display-only attach (`bringup_display=1` plus
 `bringup_hotplug=1`) and verifies no render node is published.
 
+`--zones` creates a temporary non-global zone, exposes the `gfx` device nodes
+to it, and runs `gate_e_zone` against the synthetic provider; combined with
+`--igfx` it runs against both synthetic and `igfx` providers during the first
+full cycle. It requires root/`pfexec` authority, `zonecfg`/`zoneadm`, and a
+native zone template (default `TRIBsparse`; override with
+`GFX_ZONE_TEMPLATE`, `GFX_ZONE_PARENT`, or `GFX_ZONE_STATE=ready`). The
+temporary zone is halted, uninstalled, deleted, and its zonepath removed on
+exit.
+
 `--igfx-hotplug-wait [seconds]` attaches `igfx` display-only and runs the
 operator physical disconnect/reconnect test. `--igfx-visual` attaches `igfx`
 display-only and runs the operator-driven visual/console observation phases
@@ -51,6 +60,9 @@ tests:
 
 ```sh
 ./run-tests.sh --igfx
+
+# Cross-zone FD rejection test with synthetic and hardware providers:
+./run-tests.sh --igfx --zones
 
 # Operator physical hotplug check (default timeout 120s):
 ./run-tests.sh --igfx-hotplug-wait 120
@@ -88,6 +100,10 @@ make
 ./gate_e_leases /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1
 ./gate_e_authority /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/render1
 ```
+
+The cross-zone test is driven by `run-tests.sh --zones` (or `--igfx --zones`)
+because it requires a temporary non-global zone and zone-visible device nodes.
+It is not run directly without zone setup.
 
 Accelerator hardware tests (`gate_f_igfx_provider`, `gate_f_igfx_job`,
 `gate_f_igfx_cancel`, `gate_f_igfx_gpuvm`, `gate_f_igfx_gpuvm_matrix`,
@@ -267,8 +283,11 @@ validation, high-priority queue elevation and accelerator reset capability
 checks, delegation export/import within one accelerator provider, cross-provider
 and display-node rejection, revocation preserving base render access,
 creator-close revocation, per-client admission limits, and provider-withdrawal
-revocation/reload. Cross-zone FD transfer rejection is implemented in core but
-is not runtime-testable from the global-zone environment.
+revocation/reload. `gate_e_zone` (driven by `run-tests.sh --zones`) covers
+cross-zone FD rejection: BO, fence, display lease and accelerator delegation
+exports from the global zone fail `EACCES` when imported from inside a
+non-global zone, failed imports leave no handles, same-zone imports still
+succeed afterward, and zone-local display/render operations remain usable.
 
 ### Gate E display leases
 

@@ -143,10 +143,13 @@ The following are intentionally deferred rather than implemented here:
   accelerator suspend/resume, display/audio interaction and power-domain
   sequencing remain Gate H work and require a hardware-validated design rather
   than a partial suspend hook.
-- **Cross-zone FD transfer runtime test:** the core compares exporting and
-  importing open zone ids (`EACCES` on mismatch), but the global-zone test
-  environment cannot exercise a second zone; this remains implemented but
-  untested at runtime.
+- **Cross-zone FD transfer test:** the core compares exporting and importing
+  open zone ids (`EACCES` on mismatch). `gate_e_zone` and
+  `run-tests.sh --zones` / `--igfx --zones` now create a temporary non-global
+  zone, expose the `gfx` device nodes to it, and attempt cross-zone imports
+  for BO, fence, lease and delegation exports from a `zone_enter()` child,
+  followed by same-zone import verification. Static validation passed; runtime
+  validation is pending explicit approval and zone provisioning preflight.
 
 ## Validation status
 

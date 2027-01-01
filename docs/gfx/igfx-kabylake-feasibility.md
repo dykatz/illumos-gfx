@@ -87,9 +87,10 @@ and accelerator operation must not depend on a display role being active.
    stress; it is statically validated and hardware runtime-validated. Contract
    and error matrix: `docs/gfx/accelerator-hardening.md`. The follow-on
    hostile-client/credential-boundary, command/path conformance and soak pass
-   is implemented, statically validated and hardware runtime-validated. True
-   cross-zone FD transfer runtime testing remains unavailable in the
-   global-zone test environment.
+   is implemented, statically validated and hardware runtime-validated. The
+   cross-zone FD transfer test (`gate_e_zone` via `run-tests.sh --zones`) is
+   implemented and statically validated; runtime validation is pending
+   explicit approval.
 4. **Display bring-up:** canonical full display contract implemented and
    hardware-validated for topology/modes, DPLL/DDI/pipe modesetting, hotplug
    including physical disconnect/reconnect, scanout commit/restore, display
@@ -122,9 +123,9 @@ and accelerator operation must not depend on a display role being active.
   `0x8086280b` recognition, pin/converter mapping, HDA DMA, ELD/jack/DIP
   handling, `/dev/sound` HDMI enumeration and real playback; optional
   test-only GDI consumer on `igfx`.
-- **Accelerator follow-on:** true cross-zone FD transfer test; optional second
-  fixed engine/render-engine work; GuC/HuC, power and suspend/resume
-  implementation (evaluated and deferred in
+- **Accelerator follow-on:** runtime validation of the cross-zone FD transfer
+  test (`gate_e_zone`); optional second fixed engine/render-engine work;
+  GuC/HuC, power and suspend/resume implementation (evaluated and deferred in
   `docs/gfx/accelerator-hardening.md`).
 - **Operational/Gate H:** zone delegation/accounting, independent suspend/
   resume, FMA/wedged reporting, console recovery, mdb diagnostics, DTrace,

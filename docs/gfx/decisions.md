@@ -339,8 +339,11 @@ acceptance and Gate I ABI stabilization remain open.
   Importing a BO, fence, lease or delegation FD into an open in a different
   zone fails `EACCES`; filesystem permissions or descriptor passing do not
   bypass the check. Explicit cross-zone transfer remains unsupported. This rule
-  is implemented in core but cannot be exercised from the global-zone test
-  environment and is recorded as untested here.
+  is implemented in core. The cross-zone runtime test (`gate_e_zone`, driven by
+  `run-tests.sh --zones` or `--igfx --zones`) creates a temporary non-global
+  zone, exposes the gfx device nodes, enters it from a forked child and checks
+  BO/fence/lease/delegation imports fail `EACCES`; it is statically validated
+  and pending runtime validation.
 - Hostile-client/credential-boundary coverage uses unprivileged child
   processes (`setuid(65534)` when the harness runs tests as root), malformed
   ioctl sweeps, wrong-node checks, cross-open handle rejection and handle
