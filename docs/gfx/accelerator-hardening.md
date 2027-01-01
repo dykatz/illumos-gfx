@@ -128,21 +128,40 @@ BO/VM mappings; userspace still supplies no GPU command buffers.
   - `gate_f_igfx_soak` (hardware): configurable multi-cycle mix of normal
     jobs, injected engine faults, stuck-job timeouts, cancels, explicit resets
     and VM mapping churn.
+  - `gate_f_igfx_engines` (hardware): verifies both engine descriptors
+    (`igfx-bcs0` and `igfx-rcs0`), per-engine queue creation/query, GGTT and
+    PPGTT execution on both engines, engine-1 cancel/timeout/fault recovery,
+    and normal execution on both engines after an RCS fault reset.
 
 ## Conformance scope and follow-on evaluation
 
-The accelerator role remains the single fixed kernel-built blitter engine
-(`igfx-bcs0`) with core software scheduling and no userspace GPU command
-stream.  The conformance test covers engine/queue/job path behavior within
-that boundary, including both GGTT and persistent PPGTT execution.
+The accelerator role exposes two fixed kernel-built engines with core
+software scheduling and no userspace GPU command stream:
 
-The following are intentionally deferred rather than implemented here:
+- **`igfx-bcs0` (engine 0, blitter BCS):** the previously validated fixed
+  blitter path.
+- **`igfx-rcs0` (engine 1, render RCS):** a fixed render-engine path using
+  RCS MMIO/ELSP registers, a 22-page Gen9 render context image with the
+  Gen9 render register-state initialization stream, full Kaby Lake GT2 RPCS
+  power/clock state, RCS user-interrupt delivery and `GRDOM_RENDER` reset.
+  It executes the same bounded kernel-built `MI_STORE_DWORD` batch restricted
+  to the caller's validated BO/VM mappings; userspace still supplies no GPU
+  command buffers.  Both engines share the existing persistent per-VM PPGTT
+  and scratch-mapping infrastructure.
 
-- **Second fixed engine / render engine:** `igfx` still exposes only engine 0
-  (`igfx-bcs0`).  A render-engine path would require its own validated register
-  programming, command-stream construction and fault/reset isolation; merely
-  advertising a second logical engine without distinct hardware validation
-  would overstate support.
+Core schedules queues independently per engine; the provider currently
+serializes hardware execution across engines through its existing engine lock
+and single job taskq, so parallel execution of both engines is not claimed.
+The conformance tests cover engine/queue/job path behavior within this
+boundary, including both GGTT and persistent PPGTT execution on both engines.
+
+The following remain deferred rather than implemented here:
+
+- **Second-engine hardware validation and concurrency:** the `igfx-rcs0`
+  path and `gate_f_igfx_engines` are statically validated but require hardware
+  validation before RCS support is claimed as validated.  Concurrent execution
+  across engines (multiple job taskq threads and per-engine locking) is not
+  implemented; the provider serializes execution.
 - **GuC/HuC firmware:** the unmodified Kaby Lake GuC/HuC images are vendored
   under `usr/src/uts/common/io/igfx/firmware` (installed under
   `kernel/firmware/igfx`, covered by `THIRDPARTYLICENSE.i915`).  The opt-in
@@ -189,6 +208,12 @@ The following are intentionally deferred rather than implemented here:
 
 Static validation passed (`cstyle`, `smatch`, kernel install, `libgfx` install,
 test builds, `ksh93 -n run-tests.sh`, UAPI 32/64 layout check).
+
+The two-engine (`igfx-bcs0` + `igfx-rcs0`) change and
+`gate_f_igfx_engines` passed static validation (`cstyle`, `smatch`, kernel
+install, test builds with `-Werror`, `ksh93 -n run-tests.sh`,
+`git diff --check`).  Hardware validation of the RCS path is pending explicit
+approval.
 
 An approved `./run-tests.sh --igfx` runtime validation run passed (`rc=0`):
 

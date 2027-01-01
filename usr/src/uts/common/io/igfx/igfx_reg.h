@@ -61,6 +61,7 @@
  */
 #define	IGFX_GEN6_GDRST			0x941c
 #define	IGFX_GEN6_GRDOM_FULL		(1U << 0)
+#define	IGFX_GEN6_GRDOM_RENDER		(1U << 1)
 #define	IGFX_GEN6_GRDOM_BLT		(1U << 3)
 #define	IGFX_GEN9_GRDOM_GUC		(1U << 5)
 
@@ -71,9 +72,17 @@
 #define	IGFX_FW_POLL_MAX		5000
 
 /*
- * Gen9 blitter engine (BCS) MMIO and execlists registers.
+ * Gen9 fixed engines: blitter (BCS) and render (RCS) MMIO and execlists
+ * registers.  Both engines use the same per-engine register layout; only
+ * the MMIO base, GT interrupt bank bit and reset bit differ.
  */
 #define	IGFX_BLT_MMIO_BASE		0x22000
+#define	IGFX_RENDER_MMIO_BASE		0x02000
+#define	IGFX_ENGINE_BCS			0U
+#define	IGFX_ENGINE_RCS			1U
+#define	IGFX_ENGINE_COUNT		2U
+#define	IGFX_RING_CONTEXT_CONTROL(base)	((base) + 0x244)
+#define	IGFX_RING_RPCS(base)		((base) + 0xc8)
 #define	IGFX_RING_TAIL(base)		((base) + 0x30)
 #define	IGFX_RING_HEAD(base)		((base) + 0x34)
 #define	IGFX_RING_START(base)		((base) + 0x38)
@@ -105,6 +114,9 @@
 #define	IGFX_GEN8_GT_IIR0		0x44308
 #define	IGFX_GEN8_GT_IER0		0x4430c
 #define	IGFX_GT_BCS_USER_IRQ		(1U << 16)
+#define	IGFX_GT_RCS_USER_IRQ		(1U << 0)
+#define	IGFX_GT_USER_IRQ_MASK		\
+	(IGFX_GT_BCS_USER_IRQ | IGFX_GT_RCS_USER_IRQ)
 
 #define	IGFX_RING_VALID			(1U << 0)
 #define	IGFX_RING_STOP			(1U << 8)
@@ -139,6 +151,38 @@
 #define	IGFX_SELFTEST_DEST_OFF		0x8000
 #define	IGFX_SELFTEST_RING_SIZE		0x4000
 #define	IGFX_SELFTEST_PATTERN		0x5a5a1234U
+
+/*
+ * Gen9 render engine (RCS) logical context and scratch layout.  The render
+ * context image is 22 pages on Gen9 (per-process HWS page followed by the
+ * register-state page and hardware save/restore space).  The BCS context is
+ * 2 pages; the extra RCS pages keep context save/restore within the mapped
+ * GGTT range.
+ */
+#define	IGFX_RCS_CONTEXT_PAGES		22U
+#define	IGFX_RCS_HWS_OFF		0x00000U
+#define	IGFX_RCS_CTX_OFF		0x01000U
+#define	IGFX_RCS_RING_OFF		0x17000U
+#define	IGFX_RCS_RING_SIZE		0x4000U
+#define	IGFX_RCS_BATCH_OFF		0x1b000U
+#define	IGFX_RCS_DEST_OFF		0x1c000U
+#define	IGFX_RCS_SCRATCH_PAGES		29U
+#define	IGFX_ENGINE_SCRATCH_MAX_PAGES	IGFX_RCS_SCRATCH_PAGES
+
+/*
+ * Kaby Lake GT2 render power/clock state (RPCS) request for full enablement:
+ * 3 slices, 6 subslices, 4 EUs per subslice.
+ */
+#define	IGFX_RCS_RPCS_SLICES		3U
+#define	IGFX_RCS_RPCS_SUBSLICES		6U
+#define	IGFX_RCS_RPCS_EUS_PER_SS	4U
+#define	IGFX_GEN8_RPCS_ENABLE		(1U << 31)
+#define	IGFX_GEN8_RPCS_S_CNT_ENABLE	(1U << 18)
+#define	IGFX_GEN8_RPCS_S_CNT_SHIFT	15U
+#define	IGFX_GEN8_RPCS_SS_CNT_ENABLE	(1U << 11)
+#define	IGFX_GEN8_RPCS_SS_CNT_SHIFT	8U
+#define	IGFX_GEN8_RPCS_EU_MAX_SHIFT	4U
+#define	IGFX_GEN8_RPCS_EU_MIN_SHIFT	0U
 
 /*
  * Gen8+ 3-level PPGTT (VA < 1 GiB uses PDP0).  LRC context state dword

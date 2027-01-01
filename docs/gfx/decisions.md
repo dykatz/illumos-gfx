@@ -356,10 +356,15 @@ acceptance and Gate I ABI stabilization remain open.
   invocation cannot create privileged delegations. The synthetic hostile/soak
   and hardware security/conformance/soak tests are implemented, statically
   validated and hardware runtime-validated.
-- Accelerator conformance remains bounded to the fixed kernel-built blitter
-  engine (`igfx-bcs0`, software-scheduled, no userspace command stream).
-  A second engine/render engine remain deferred per
-  `docs/gfx/accelerator-hardening.md`.  Opt-in power management
+- Accelerator conformance covers two fixed kernel-built engines
+  (`igfx-bcs0` blitter and `igfx-rcs0` render, software-scheduled, no
+  userspace command stream) with shared per-VM PPGTT/GGTT infrastructure.
+  RCS uses a 22-page Gen9 render context image, Gen9 render register-state
+  initialization, GT2 RPCS state, RCS user interrupt and `GRDOM_RENDER`
+  reset; provider execution is serialized across engines through the existing
+  engine lock/job taskq.  The RCS path and `gate_f_igfx_engines` are
+  statically validated; hardware validation is pending.  Parallel execution
+  across engines remains deferred per `docs/gfx/accelerator-hardening.md`.  Opt-in power management
   (`bringup_power=1`) is implemented and `./run-tests.sh --igfx-power` passed
   (`rc=0`): power-state probe, DMC/DC5/power-well management, illumos
   `pm-components`/`devo_power`, and `DDI_SUSPEND`/`DDI_RESUME` entry points.

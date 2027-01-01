@@ -315,6 +315,9 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_conformance" \
 		    "$TESTDIR/gate_f_igfx_conformance.o" \
 		    "$TESTDIR/gate_f_igfx_conformance.d" \
+		    "$TESTDIR/gate_f_igfx_engines" \
+		    "$TESTDIR/gate_f_igfx_engines.o" \
+		    "$TESTDIR/gate_f_igfx_engines.d" \
 		    "$TESTDIR/gate_f_igfx_soak" \
 		    "$TESTDIR/gate_f_igfx_soak.o" \
 		    "$TESTDIR/gate_f_igfx_soak.d" \
@@ -1823,6 +1826,7 @@ run_igfx_tests()
 	run_test "$TESTDIR/gate_f_igfx_gpuvm" "$IGFX_RENDER_NODE"
 	run_test "$TESTDIR/gate_f_igfx_gpuvm_matrix" "$IGFX_RENDER_NODE"
 	run_test "$TESTDIR/gate_f_igfx_conformance" "$IGFX_RENDER_NODE"
+	run_test "$TESTDIR/gate_f_igfx_engines" "$IGFX_RENDER_NODE"
 	run_test "$TESTDIR/gate_f_igfx_security" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
 	stop_fail_before=$(igfx_audio_log_count \

@@ -17,6 +17,7 @@ PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault gate_c_baseline \
 	gate_f_igfx_lifecycle \
 	gate_f_igfx_security \
 	gate_f_igfx_conformance \
+	gate_f_igfx_engines \
 	gate_f_igfx_soak \
 	gate_f_igfx_fault_scanout \
 	gate_f_igfx_reset_stress \
@@ -46,7 +47,7 @@ OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o \
 	gate_f_igfx_job.o gate_f_igfx_cancel.o gate_f_igfx_gpuvm.o \
 	gate_f_igfx_gpuvm_matrix.o gate_f_igfx_fault_matrix.o \
 	gate_f_igfx_lifecycle.o gate_f_igfx_security.o \
-	gate_f_igfx_conformance.o gate_f_igfx_soak.o \
+	gate_f_igfx_conformance.o gate_f_igfx_engines.o gate_f_igfx_soak.o \
 	gate_f_igfx_fault_scanout.o \
 	gate_f_igfx_reset_stress.o \
 	gate_f_igfx_isolation.o \
@@ -166,6 +167,9 @@ gate_f_igfx_security: gate_f_igfx_security.o
 
 gate_f_igfx_conformance: gate_f_igfx_conformance.o
 	$(LINK.c) -o $@ gate_f_igfx_conformance.o $(LDLIBS)
+
+gate_f_igfx_engines: gate_f_igfx_engines.o
+	$(LINK.c) -o $@ gate_f_igfx_engines.o $(LDLIBS)
 
 gate_f_igfx_soak: gate_f_igfx_soak.o
 	$(LINK.c) -o $@ gate_f_igfx_soak.o $(LDLIBS)

@@ -435,10 +435,10 @@ attach, phase coordination and cleanup.
 ### Gate F igfx provider registration
 
 `gate_f_igfx_provider` covers the registered accelerator role: render-node
-identity, blitter engine discovery, accelerator-owned system-memory BO
-accounting, queue lifecycle and fail-closed no-BO job submission. Requires
-hardware and `bringup_provider=1`; it does not test the internal blitter
-selftest.
+identity, fixed-engine discovery (`igfx-bcs0` and `igfx-rcs0`),
+accelerator-owned system-memory BO accounting, queue lifecycle and fail-closed
+no-BO job submission. Requires hardware and `bringup_provider=1`; it does not
+test the internal blitter selftest.
 
 ### Gate F igfx display provider
 
@@ -560,9 +560,12 @@ including unprivileged base submission, delegation creation/reset denial,
 wrong-node and malformed ioctl rejection, cross-open handles, restricted
 BO/delegation rights, read-only mapping job failure and imported delegation
 reset capability revocation. `gate_f_igfx_conformance` covers the fixed
-`igfx-bcs0` engine descriptor, queue validation/depth admission, GGTT and PPGTT
-job paths, token idempotency, terminal cancel, missing-BO/unmapped-VM failures,
-malformed descriptors and stale handles. `gate_f_igfx_soak` runs a configurable
+`igfx-bcs0` and `igfx-rcs0` engine descriptors, queue validation/depth
+admission, GGTT and PPGTT job paths, token idempotency, terminal cancel,
+missing-BO/unmapped-VM failures, malformed descriptors and stale handles.
+`gate_f_igfx_engines` covers per-engine queue creation/query, GGTT and PPGTT
+jobs on both engines, engine-1 cancel/timeout/fault recovery, and execution on
+both engines after an RCS fault reset. `gate_f_igfx_soak` runs a configurable
 mix of normal jobs, injected faults, timeouts, cancels, explicit resets and VM
 mapping churn.
 
