@@ -400,8 +400,9 @@ and reset cycles, lease-mediated ownership handoff with active scanout followed
 by creator revocation, owner close with active scanout, event queue overflow
 and recovery, restricted-scope fail-closed checks, and the
 `GDI_IOC_DISPLAY_STATS` counters through `gdi_display_stats()`. It requires
-hardware and `bringup_display=1`; runtime validation is pending explicit
-approval.
+hardware and `bringup_display=1`; an approved `./run-tests.sh --igfx` run
+passed with `gate-f-igfx-display-stress: ok cycles=4 commits=13 resets=5
+events_dropped=86` and 55 display restores with zero failures/mismatches.
 
 ### Gate F igfx restricted BO job execution
 

@@ -57,8 +57,13 @@ hardening and observability are implemented pending hardware validation:
 and `gate_f_igfx_display_stress` covers repeated modeset/disable/power/reset
 cycles, lease handoff and revocation with active scanout, owner close with
 active scanout, event overflow/recovery and restricted-scope fail-closed
-checks. Full general GPUVM isolation/security and full fault-containment
-matrices remain to be validated.
+checks. An approved `./run-tests.sh --igfx` run passed (`rc=0`) with
+`gate-f-igfx-display-stress: ok cycles=4 commits=13 resets=5
+events_dropped=86`; the run completed 55 display restores (33 full + 5
+repeated + 17 display-only) with zero restore failures/mismatches, zero
+pipe-off timeouts and zero audio readback/selftest failures. Full general
+GPUVM isolation/security and full fault-containment matrices remain to be
+validated.
 Restricted real HDMI modesetting is implemented and hardware-validated;
 visual console/panel recovery remains a manual open item.
 Restricted display-provider registration is implemented and

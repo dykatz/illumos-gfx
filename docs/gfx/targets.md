@@ -257,7 +257,11 @@ observability are implemented pending hardware validation:
 `GDI_IOC_DISPLAY_STATS`/`gdi_display_stats()` expose counters, and
 `gate_f_igfx_display_stress` covers repeated modeset/disable/power/reset
 cycles, lease handoff/revocation with active scanout, owner close with active
-scanout, event overflow/recovery and restricted-scope fail-closed checks. The host
+scanout, event overflow/recovery and restricted-scope fail-closed checks. An
+approved `./run-tests.sh --igfx` run passed (`rc=0`) with
+`gate-f-igfx-display-stress: ok cycles=4 commits=13 resets=5
+events_dropped=86` and 55 display restores with zero failures/mismatches,
+zero pipe-off timeouts and zero audio readback/selftest failures. The host
 was left unbound with `igfx` unloaded and no alias; the script removes its
 temporary artifacts and Gate F test binaries on exit. `./run-tests.sh` remains
 synthetic evidence only unless run with `--igfx` under explicit approval.

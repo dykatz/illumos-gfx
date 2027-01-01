@@ -632,9 +632,16 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `DSPSTRIDE_A=0x200` while the firmware plane was disabled; display setup
   now derives the minimum aligned stride from `PIPESRC` and logs `display
   plane disabled; using minimum stride=0x1e00` (2025 pages). Host cleanup
-  left only product `gfx`/`gdi` loaded. Full general GPUVM isolation/security
-  evidence, full fault-containment matrix and Gate H hostile-client/zone
-  hardening remain future work.
+  left only product `gfx`/`gdi` loaded. Display lifecycle hardening and
+  observability are hardware-validated: an approved `./run-tests.sh --igfx`
+  run passed (`rc=0`) with `gate-f-igfx-display-stress: ok cycles=4
+  commits=13 resets=5 events_dropped=86`; the run completed 55 display
+  restores (33 full + 5 repeated + 17 display-only) with zero restore
+  failures/mismatches, zero pipe-off timeouts and zero audio
+  readback/selftest failures, and host cleanup left only product `gfx`/`gdi`
+  loaded. Full general GPUVM isolation/security evidence, full
+  fault-containment matrix and Gate H hostile-client/zone hardening remain
+  future work.
 - Driver recovery is external, not an in-driver self-unload timer: module
   unload requires userland `modunload` and cannot help if attach wedges the
   kernel or loses the console. Approved hardware probes must be loaded/bound

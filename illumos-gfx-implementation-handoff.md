@@ -411,7 +411,12 @@ per-provider display counters via `libgfx` `gdi_display_stats()`,
 behavior, and `gate_f_igfx_display_stress` covers repeated modeset/disable/
 power/reset cycles, lease handoff/revocation with active scanout, owner close
 with active scanout, event overflow/recovery and restricted-scope fail-closed
-checks. Read-only
+checks. An approved `./run-tests.sh --igfx` run passed (`rc=0`) with
+`gate-f-igfx-display-stress: ok cycles=4 commits=13 resets=5
+events_dropped=86`; the run completed 55 display restores (33 full + 5
+repeated + 17 display-only) with zero restore failures/mismatches, zero
+pipe-off timeouts and zero audio readback/selftest failures, and host
+cleanup left only product `gfx`/`gdi` loaded. Read-only
 VBT/OpRegion discovery was then implemented and runtime-validated: the probe
 maps the ACPI OpRegion at the raw ASLS offset, parses VBT version 100 / BDB
 version 209 and enumerates the child-device table (DPA, HDMIB, DPC, DPD and
