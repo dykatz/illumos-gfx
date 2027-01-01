@@ -470,3 +470,23 @@ and runs a job from an unprivileged child process through the provider's
 `bringup_provider=1`; an approved `./run-tests.sh --igfx` run passed with
 `gate-f-igfx-isolation: ok vms=4 jobs=15 alias fault pending unpriv`, and the
 harness observed the injected engine-fault log.
+
+
+### Gate F igfx accelerator hardening
+
+`gate_f_igfx_cancel` covers explicit active stuck-job cancellation, job
+timeout, failed-reset wedging, wedged-role submission rejection, successful
+reset recovery and post-recovery execution. `gate_f_igfx_gpuvm` covers
+independent processes mapping BOs at the same VA, cross-open handle rejection,
+read-only mapping rejection, active mapping mutation `EBUSY`, VM handle
+teardown with an active job, controlled provider allocation-failure rollback
+and per-client VM limits. `gate_f_igfx_fault_scanout` verifies injected engine
+faults, timeouts, wedged rejection and reset recovery do not disturb active
+scanout and that a fresh scanout commit succeeds afterward.
+`gate_f_igfx_reset_stress` runs repeated fault/timeout/reset cycles, concurrent
+client jobs during reset, and open-close with an active stuck job. Synthetic
+`gate_d_job_cancel` covers pending/active/stuck cancel, timeout, terminal
+cancel rejection and mapping replacement at the mapping limit. These tests
+require hardware and `bringup_provider=1` (plus `bringup_fault_inject=1` for
+the GPUVM allocation-failure hook); runtime validation is pending explicit
+approval.

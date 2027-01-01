@@ -332,10 +332,13 @@ typedef struct gdi_job {
 	uint32_t gjb_handle_count;
 	uint64_t gjb_token;
 	uint64_t gjb_delay_ns;
+	uint64_t gjb_timeout_ns;
 	uint64_t gjb_seq;
 	boolean_t gjb_timer_pending;
+	boolean_t gjb_timeout_pending;
 	boolean_t gjb_provider_active;
 	timeout_id_t gjb_timer_id;
+	timeout_id_t gjb_timeout_id;
 	gdi_sync_t *gjb_fence;
 	gdi_vm_t *gjb_vm;
 	gdi_bo_t *gjb_bo;
@@ -532,7 +535,7 @@ static void gdi_vm_handle_remove_locked(gdi_vm_handle_t *);
 static gdi_vm_handle_t *gdi_vm_handle_find_locked(gdi_open_t *, uint32_t);
 static void gdi_job_hold_locked(gdi_job_t *);
 static void gdi_job_release_locked(gdi_job_t *);
-static void gdi_job_terminalize_locked(gdi_job_t *, boolean_t);
+static void gdi_job_terminalize_locked(gdi_job_t *, uint32_t);
 static void gdi_job_progress_locked(void);
 static void gdi_jobs_terminalize_provider_locked(gdi_provider_inst_t *);
 static void gdi_job_handle_remove_locked(gdi_job_handle_t *);
@@ -1685,7 +1688,8 @@ gdi_accel_job_complete(const gdi_accel_provider_t *provider,
 			job->gjb_provider_active = B_FALSE;
 			gdi_job_hold_locked(job);
 			gdi_job_terminalize_locked(job,
-			    status != GDI_ACCEL_COMPLETE_OK);
+			    status == GDI_ACCEL_COMPLETE_OK ?
+			    GDI_JOB_STATE_COMPLETED : GDI_JOB_STATE_ERROR);
 			gdi_job_release_locked(job);
 		}
 		break;
@@ -3476,6 +3480,7 @@ gdi_ioc_vm_bind(dev_t dev, intptr_t arg, int mode)
 	gdi_vm_mapping_t *map;
 	gdi_vm_mapping_t *m;
 	gdi_vm_mapping_t *next;
+	uint32_t overlaps = 0;
 	int error = 0;
 
 	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
@@ -3530,11 +3535,6 @@ gdi_ioc_vm_bind(dev_t dev, intptr_t arg, int mode)
 		error = EINVAL;
 		goto fail;
 	}
-	if (vm->gvm_mapping_count >= GDI_VM_MAX_MAPPINGS) {
-		error = ENOSPC;
-		goto fail;
-	}
-
 	for (m = list_head(&vm->gvm_mappings); m != NULL; m = next) {
 		next = list_next(&vm->gvm_mappings, m);
 		if (ent.gvb_va >= m->gvmm_va + m->gvmm_length ||
@@ -3544,6 +3544,11 @@ gdi_ioc_vm_bind(dev_t dev, intptr_t arg, int mode)
 			error = EEXIST;
 			goto fail;
 		}
+		overlaps++;
+	}
+	if (vm->gvm_mapping_count - overlaps >= GDI_VM_MAX_MAPPINGS) {
+		error = ENOSPC;
+		goto fail;
 	}
 
 	map->gvmm_id = gdi_next_vm_mapping_id++;
@@ -4135,10 +4140,11 @@ gdi_job_release_locked(gdi_job_t *job)
 }
 
 static void
-gdi_job_terminalize_locked(gdi_job_t *job, boolean_t error)
+gdi_job_terminalize_locked(gdi_job_t *job, uint32_t state)
 {
 	if (job->gjb_state == GDI_JOB_STATE_COMPLETED ||
-	    job->gjb_state == GDI_JOB_STATE_ERROR)
+	    job->gjb_state == GDI_JOB_STATE_ERROR ||
+	    job->gjb_state == GDI_JOB_STATE_CANCELED)
 		return;
 	if (job->gjb_provider_active) {
 		job->gjb_provider_active = B_FALSE;
@@ -4148,10 +4154,9 @@ gdi_job_terminalize_locked(gdi_job_t *job, boolean_t error)
 			    job->gjb_provider->gpi_priv,
 			    (uint64_t)job->gjb_id);
 	}
-	job->gjb_state = error ? GDI_JOB_STATE_ERROR :
-	    GDI_JOB_STATE_COMPLETED;
+	job->gjb_state = state;
 	if (job->gjb_fence != NULL) {
-		if (error) {
+		if (state != GDI_JOB_STATE_COMPLETED) {
 			gdi_sync_error_locked(job->gjb_fence);
 		} else if (!job->gjb_fence->gsy_error &&
 		    !job->gjb_fence->gsy_signaled) {
@@ -4175,11 +4180,51 @@ gdi_job_timer(void *arg)
 		if (job->gjb_state == GDI_JOB_STATE_ACTIVE) {
 			gdi_job_terminalize_locked(job,
 			    (job->gjb_flags & (GDI_JOB_FLAG_TEST_FAIL |
-			    GDI_JOB_FLAG_TEST_FAULT)) != 0);
+			    GDI_JOB_FLAG_TEST_FAULT)) != 0 ?
+			    GDI_JOB_STATE_ERROR : GDI_JOB_STATE_COMPLETED);
 		}
 		gdi_job_release_locked(job);
 	}
 	mutex_exit(&gdi_lock);
+}
+
+static void
+gdi_job_timeout_cb(void *arg)
+{
+	gdi_job_t *job = arg;
+
+	mutex_enter(&gdi_lock);
+	if (job->gjb_timeout_pending) {
+		job->gjb_timeout_pending = B_FALSE;
+		if (job->gjb_state == GDI_JOB_STATE_PENDING ||
+		    job->gjb_state == GDI_JOB_STATE_ACTIVE) {
+			gdi_job_terminalize_locked(job,
+			    GDI_JOB_STATE_ERROR);
+		}
+		gdi_job_release_locked(job);
+	}
+	mutex_exit(&gdi_lock);
+}
+
+static void
+gdi_job_arm_timeout_locked(gdi_job_t *job)
+{
+	uint64_t us;
+	clock_t ticks;
+
+	if (job->gjb_timeout_ns == 0 || job->gjb_timeout_pending ||
+	    (job->gjb_state != GDI_JOB_STATE_PENDING &&
+	    job->gjb_state != GDI_JOB_STATE_ACTIVE))
+		return;
+	us = (job->gjb_timeout_ns + 999ULL) / 1000ULL;
+	if (us == 0)
+		us = 1;
+	ticks = drv_usectohz((clock_t)us);
+	if (ticks <= 0)
+		ticks = 1;
+	job->gjb_timeout_pending = B_TRUE;
+	gdi_job_hold_locked(job);
+	job->gjb_timeout_id = timeout(gdi_job_timeout_cb, job, ticks);
 }
 
 static void
@@ -4230,14 +4275,18 @@ gdi_job_activate_locked(gdi_job_t *job)
 			    (uint64_t)job->gjb_id, engine_id,
 			    job->gjb_flags, job->gjb_delay_ns);
 		}
-		if (error == 0)
+		if (error == 0) {
+			gdi_job_arm_timeout_locked(job);
 			return;
+		}
 		job->gjb_provider_active = B_FALSE;
-		gdi_job_terminalize_locked(job, B_TRUE);
+		gdi_job_terminalize_locked(job, GDI_JOB_STATE_ERROR);
 		return;
 	}
-	if ((job->gjb_flags & GDI_JOB_FLAG_TEST_STUCK) != 0)
+	if ((job->gjb_flags & GDI_JOB_FLAG_TEST_STUCK) != 0) {
+		gdi_job_arm_timeout_locked(job);
 		return;
+	}
 	if ((job->gjb_flags & GDI_JOB_FLAG_TEST_DELAYED) != 0) {
 		us = (job->gjb_delay_ns + 999ULL) / 1000ULL;
 		if (us == 0)
@@ -4248,11 +4297,13 @@ gdi_job_activate_locked(gdi_job_t *job)
 		job->gjb_timer_pending = B_TRUE;
 		gdi_job_hold_locked(job);
 		job->gjb_timer_id = timeout(gdi_job_timer, job, ticks);
+		gdi_job_arm_timeout_locked(job);
 		return;
 	}
 	gdi_job_terminalize_locked(job,
 	    (job->gjb_flags & (GDI_JOB_FLAG_TEST_FAIL |
-	    GDI_JOB_FLAG_TEST_FAULT)) != 0);
+	    GDI_JOB_FLAG_TEST_FAULT)) != 0 ?
+	    GDI_JOB_STATE_ERROR : GDI_JOB_STATE_COMPLETED);
 }
 
 static boolean_t
@@ -4445,7 +4496,8 @@ gdi_job_progress_locked(void)
 				continue;
 			gdi_job_hold_locked(job);
 			if (any_err)
-				gdi_job_terminalize_locked(job, B_TRUE);
+				gdi_job_terminalize_locked(job,
+				    GDI_JOB_STATE_ERROR);
 			else
 				gdi_job_activate_locked(job);
 			gdi_job_release_locked(job);
@@ -4472,7 +4524,8 @@ gdi_jobs_terminalize_provider_locked(gdi_provider_inst_t *provider)
 			    job->gjb_state != GDI_JOB_STATE_ACTIVE)
 				continue;
 			gdi_job_hold_locked(job);
-			gdi_job_terminalize_locked(job, B_TRUE);
+			gdi_job_terminalize_locked(job,
+			    GDI_JOB_STATE_ERROR);
 			gdi_job_release_locked(job);
 			found = B_TRUE;
 			break;
@@ -4585,7 +4638,8 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 	    ent.gjs_version != GDI_JOB_VERSION ||
 	    (ent.gjs_flags & ~GDI_JOB_FLAG_TEST_MASK) != 0 ||
 	    ent.gjs_dep_count > GDI_JOB_MAX_DEPS ||
-	    ent.gjs_reserved1 != 0 || ent.gjs_token == 0)
+	    ent.gjs_reserved1 != 0 || ent.gjs_token == 0 ||
+	    ent.gjs_timeout_ns > GDI_JOB_TIMEOUT_MAX_NS)
 		return (EINVAL);
 	if ((ent.gjs_flags & GDI_JOB_FLAG_TEST_STUCK) != 0 &&
 	    (ent.gjs_flags & (GDI_JOB_FLAG_TEST_DELAYED |
@@ -4682,15 +4736,23 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 		}
 	}
 	if (gvh != NULL && gbh != NULL) {
+		gdi_vm_mapping_t *fallback = NULL;
+
 		for (vm_map = list_head(&gvh->gvh_vm->gvm_mappings);
 		    vm_map != NULL;
 		    vm_map = list_next(&gvh->gvh_vm->gvm_mappings,
 		    vm_map)) {
-			if (vm_map->gvmm_bo == gbh->gbh_bo) {
+			if (vm_map->gvmm_bo != gbh->gbh_bo)
+				continue;
+			if (fallback == NULL)
+				fallback = vm_map;
+			if ((vm_map->gvmm_prot & GDI_VM_PROT_WRITE) != 0) {
 				jmap = vm_map;
 				break;
 			}
 		}
+		if (jmap == NULL)
+			jmap = fallback;
 		if (jmap == NULL) {
 			error = ENOENT;
 			goto fail;
@@ -4764,6 +4826,7 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 	job->gjb_flags = ent.gjs_flags;
 	job->gjb_token = ent.gjs_token;
 	job->gjb_delay_ns = ent.gjs_signal_delay_ns;
+	job->gjb_timeout_ns = ent.gjs_timeout_ns;
 	job->gjb_seq = gdi_next_job_seq++;
 	job->gjb_fence = fence;
 	job->gjb_provider = op->go_provider;
@@ -4790,6 +4853,7 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 	job->gjb_refcount = 1;	/* active execution reference */
 	list_insert_tail(&gdi_jobs, job);
 	gdi_job_count++;
+	gdi_job_arm_timeout_locked(job);
 
 	gjh->gjh_job = job;
 	gjh->gjh_open = op;
@@ -4834,6 +4898,50 @@ fail:
 	kmem_free(fsh, sizeof (*fsh));
 	kmem_free(gjh, sizeof (*gjh));
 	return (error);
+}
+
+static int
+gdi_ioc_job_cancel(dev_t dev, intptr_t arg, int mode)
+{
+	gdi_ioc_job_cancel_t ent;
+	gdi_open_t *op;
+	gdi_job_handle_t *gjh;
+	gdi_job_t *job;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gjc_size != sizeof (ent) ||
+	    ent.gjc_version != GDI_JOB_VERSION ||
+	    ent.gjc_reserved != 0)
+		return (EINVAL);
+
+	mutex_enter(&gdi_lock);
+	op = gdi_open_find_locked(getminor(dev));
+	error = gdi_open_accel_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gdi_lock);
+		return (error);
+	}
+	gjh = gdi_job_handle_find_locked(op, ent.gjc_handle);
+	if (gjh == NULL) {
+		mutex_exit(&gdi_lock);
+		return (EBADF);
+	}
+	job = gjh->gjh_job;
+	if (job->gjb_state == GDI_JOB_STATE_COMPLETED ||
+	    job->gjb_state == GDI_JOB_STATE_ERROR) {
+		mutex_exit(&gdi_lock);
+		return (EALREADY);
+	}
+	if (job->gjb_state == GDI_JOB_STATE_PENDING ||
+	    job->gjb_state == GDI_JOB_STATE_ACTIVE) {
+		gdi_job_hold_locked(job);
+		gdi_job_terminalize_locked(job, GDI_JOB_STATE_CANCELED);
+		gdi_job_release_locked(job);
+	}
+	mutex_exit(&gdi_lock);
+	return (0);
 }
 
 static int
@@ -9576,6 +9684,8 @@ gdi_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gdi_ioc_job_query(dev, arg, mode));
 	if (cmd == GDI_IOC_JOB_DESTROY)
 		return (gdi_ioc_job_destroy(dev, arg, mode));
+	if (cmd == GDI_IOC_JOB_CANCEL)
+		return (gdi_ioc_job_cancel(dev, arg, mode));
 	if (cmd == GDI_IOC_ACCEL_RESET)
 		return (gdi_ioc_accel_reset(dev, arg, mode));
 	if (cmd == GDI_IOC_ENGINE_QUERY)

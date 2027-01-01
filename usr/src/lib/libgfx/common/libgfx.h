@@ -68,6 +68,7 @@ extern int gdi_vm_destroy(int, uint32_t);
 extern int gdi_job_submit(int, gdi_ioc_job_submit_t *);
 extern int gdi_job_query(int, uint32_t, gdi_ioc_job_query_t *);
 extern int gdi_job_destroy(int, uint32_t);
+extern int gdi_job_cancel(int, uint32_t);
 extern int gdi_accel_reset(int, uint32_t);
 extern int gdi_engine_query(int, gdi_ioc_engine_query_t *);
 extern int gdi_queue_create(int, uint32_t, uint32_t, uint32_t,

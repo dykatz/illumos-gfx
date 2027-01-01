@@ -285,3 +285,13 @@ recovery and clean host teardown. This is commit/register/lifecycle evidence
 for the new multi-plane and scaling/alpha/z-order paths, not visual or full
 `I02`/`C10` evidence. The T24C550 1366x768 visual artifact, sink-dependent
 HDR/VRR/DP/MST/DSC behavior and HDMI audio/audiohd playback remain open.
+
+
+## Accelerator `I01` hardening implementation checkpoint
+
+Implemented explicit job cancel (`GDI_IOC_JOB_CANCEL`), per-job timeout,
+provider cancel/timeout handling, stuck-job cancel/timeout on `igfx`, active
+mapping mutation protection, PPGTT allocation rollback with controlled
+fault-injection testing, multi-client GPUVM isolation tests, and active-scanout
+fault-containment/reset-stress tests. Static validation passed; hardware
+runtime validation is pending explicit approval.

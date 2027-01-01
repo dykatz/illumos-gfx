@@ -588,6 +588,18 @@ gdi_job_destroy(int fd, uint32_t handle)
 }
 
 int
+gdi_job_cancel(int fd, uint32_t handle)
+{
+	gdi_ioc_job_cancel_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gjc_size = sizeof (ent);
+	ent.gjc_version = GDI_JOB_VERSION;
+	ent.gjc_handle = handle;
+	return (ioctl(fd, GDI_IOC_JOB_CANCEL, &ent));
+}
+
+int
 gdi_accel_reset(int fd, uint32_t flags)
 {
 	gdi_ioc_accel_reset_t ent;

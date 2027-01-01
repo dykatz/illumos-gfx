@@ -16,16 +16,19 @@
  * provider role and accelerator-owned system-memory domain with gdi, and
  * executes core BO jobs through dynamically allocated GGTT windows or
  * persistent per-VM 3-level PPGTT page tables with interrupt-driven
- * completion.  Accelerator reset, wedged-role rejection and engine-fault
- * recovery are implemented.  The display provider supports multi-connector
- * topology, EDID/CEA/DisplayID mode and capability discovery, multi-plane
+ * completion.  Accelerator cancellation, timeout, reset, wedged-role
+ * rejection, engine-fault recovery, GPUVM mapping validation and controlled
+ * fault-injection test hooks are implemented.  The display provider supports
+ * multi-connector topology, EDID/CEA/DisplayID mode and capability discovery,
+ * multi-plane
  * primary/sprite/cursor commits, scaling/rotation/alpha/z-order, extended
  * RGB/YCbCr formats, HDMI AVI/GCP/HDR DIP programming, capability-gated
  * VRR/DP/eDP/MST/DSC paths, hotplug polling and connector display-audio/ELD
  * queries.  Visual console observation, HDMI audio playback/audiohd
- * integration, broader hardware validation and full GPUVM isolation/security
- * remain incomplete.  Unprivileged submission is advertised only for the
- * kernel-built blitter command path with validated BO/VM mappings.
+ * integration and broader hardware validation remain incomplete.  Accelerator
+ * hardening runtime evidence is pending; unprivileged submission is
+ * advertised only for the kernel-built blitter command path with validated
+ * BO/VM mappings.
  */
 
 #include <sys/types.h>
@@ -82,6 +85,7 @@
 #define	IGFX_PLANE_PRIMARY	0U
 #define	IGFX_PLANE_SPRITE	1U
 #define	IGFX_PLANE_CURSOR	2U
+#define	IGFX_VM_FAIL_MAGIC	0x1f2e3d4cU
 
 typedef struct igfx_state igfx_state_t;
 typedef struct igfx_vm igfx_vm_t;
@@ -359,6 +363,7 @@ struct igfx_state {
 	uint32_t	is_scanout_vtotal;
 	uint32_t	is_scanout_frame_usecs;
 	boolean_t	is_bringup_audio;
+	boolean_t	is_bringup_fault_inject;
 	boolean_t	is_audio_selftest;
 	boolean_t	is_audio_selftest_done;
 	boolean_t	is_audio_enabled;
@@ -1644,11 +1649,14 @@ igfx_vm_mapping_find_locked(igfx_vm_t *vm, uint64_t mapping_id)
 }
 
 static int
-igfx_vm_ensure_pt_locked(igfx_state_t *st, igfx_vm_t *vm, uint32_t pde)
+igfx_vm_ensure_pt_locked(igfx_state_t *st, igfx_vm_t *vm, uint32_t pde,
+    boolean_t *created)
 {
 	igfx_pt_page_t *pt;
 	uint64_t *pd;
 
+	if (created != NULL)
+		*created = B_FALSE;
 	if (vm->iv_pt[pde] != NULL)
 		return (0);
 	pt = kmem_zalloc(sizeof (*pt), KM_NOSLEEP);
@@ -1671,7 +1679,29 @@ igfx_vm_ensure_pt_locked(igfx_state_t *st, igfx_vm_t *vm, uint32_t pde)
 	membar_producer();
 	(void) ddi_dma_sync(vm->iv_pd.idb_handle, 0, 0,
 	    DDI_DMA_SYNC_FORDEV);
+	if (created != NULL)
+		*created = B_TRUE;
 	return (0);
+}
+
+static void
+igfx_vm_drop_pt_locked(igfx_vm_t *vm, uint32_t pde)
+{
+	igfx_pt_page_t *pt;
+	uint64_t *pd;
+
+	pt = vm->iv_pt[pde];
+	if (pt == NULL)
+		return;
+	vm->iv_pt[pde] = NULL;
+	pd = (uint64_t *)vm->iv_pd.idb_vaddr;
+	pd[pde] = 0;
+	membar_producer();
+	(void) ddi_dma_sync(vm->iv_pd.idb_handle, 0, 0,
+	    DDI_DMA_SYNC_FORDEV);
+	igfx_dma_free(&pt->ipp_dma);
+	kmem_free(pt, sizeof (*pt));
+	vm->iv_invalidate = B_TRUE;
 }
 
 static void
@@ -1804,8 +1834,12 @@ igfx_accel_vm_bind(void *arg, uint64_t vm_id, uint64_t mapping_id,
 	igfx_vm_mapping_t *map;
 	uint64_t pages[IGFX_VM_MAX_MAP_PAGES];
 	uint32_t page_count = 0;
+	uint32_t new_pdes[4];
+	uint32_t new_pde_count = 0;
+	boolean_t fail_inject = B_FALSE;
 	uint64_t pva;
 	uint64_t end;
+	int rc = 0;
 
 	if (st == NULL || bo_kvaddr == NULL || bo_size == 0 ||
 	    ((uintptr_t)bo_kvaddr & (PAGESIZE - 1)) != 0 ||
@@ -1855,6 +1889,9 @@ igfx_accel_vm_bind(void *arg, uint64_t vm_id, uint64_t mapping_id,
 			return (EEXIST);
 		}
 	}
+	if (st->is_bringup_fault_inject &&
+	    *(volatile uint32_t *)bo_kvaddr == IGFX_VM_FAIL_MAGIC)
+		fail_inject = B_TRUE;
 	if (igfx_dma_bind_pages_flags(st, bo_kvaddr, length,
 	    &map->ivm_dma, pages, &page_count, B_FALSE) != 0) {
 		mutex_exit(&st->is_vm_lock);
@@ -1864,12 +1901,18 @@ igfx_accel_vm_bind(void *arg, uint64_t vm_id, uint64_t mapping_id,
 	end = va + length;
 	for (pva = va; pva < end; pva += PAGESIZE) {
 		uint32_t pde = (uint32_t)((pva >> 21) & 0x1ff);
+		boolean_t created = B_FALSE;
 
-		if (igfx_vm_ensure_pt_locked(st, vm, pde) != 0) {
-			igfx_dma_map_free(&map->ivm_dma);
-			mutex_exit(&st->is_vm_lock);
-			kmem_free(map, sizeof (*map));
-			return (ENOMEM);
+		if (igfx_vm_ensure_pt_locked(st, vm, pde, &created) != 0) {
+			rc = ENOMEM;
+			goto fail_bind;
+		}
+		if (created && new_pde_count <
+		    sizeof (new_pdes) / sizeof (new_pdes[0]))
+			new_pdes[new_pde_count++] = pde;
+		if (fail_inject && new_pde_count > 0) {
+			rc = ENOMEM;
+			goto fail_bind;
 		}
 	}
 	for (m = list_head(&vm->iv_mappings); m != NULL; m = next) {
@@ -1892,6 +1935,16 @@ igfx_accel_vm_bind(void *arg, uint64_t vm_id, uint64_t mapping_id,
 	    (u_longlong_t)bo_id, (u_longlong_t)va,
 	    (u_longlong_t)length, prot, flags);
 	return (0);
+
+fail_bind:
+	while (new_pde_count > 0) {
+		new_pde_count--;
+		igfx_vm_drop_pt_locked(vm, new_pdes[new_pde_count]);
+	}
+	igfx_dma_map_free(&map->ivm_dma);
+	mutex_exit(&st->is_vm_lock);
+	kmem_free(map, sizeof (*map));
+	return (rc);
 }
 
 static int
@@ -2484,15 +2537,24 @@ igfx_job_worker(void *arg)
 	boolean_t canceled;
 	int rc = -1;
 
-	mutex_enter(&st->is_job_lock);
-	canceled = job->ij_canceled;
-	mutex_exit(&st->is_job_lock);
-	if (!canceled) {
-		mutex_enter(&st->is_engine_lock);
-		rc = igfx_run_job(st, job);
-		mutex_exit(&st->is_engine_lock);
-		cmn_err(CE_NOTE, "igfx: job %llu worker rc=%d",
-		    (u_longlong_t)job->ij_job_id, rc);
+	if ((job->ij_flags & GDI_JOB_FLAG_TEST_STUCK) != 0) {
+		mutex_enter(&st->is_job_lock);
+		while (!job->ij_canceled)
+			cv_wait(&st->is_job_cv, &st->is_job_lock);
+		mutex_exit(&st->is_job_lock);
+		canceled = B_TRUE;
+		rc = -1;
+	} else {
+		mutex_enter(&st->is_job_lock);
+		canceled = job->ij_canceled;
+		mutex_exit(&st->is_job_lock);
+		if (!canceled) {
+			mutex_enter(&st->is_engine_lock);
+			rc = igfx_run_job(st, job);
+			mutex_exit(&st->is_engine_lock);
+			cmn_err(CE_NOTE, "igfx: job %llu worker rc=%d",
+			    (u_longlong_t)job->ij_job_id, rc);
+		}
 	}
 
 	mutex_enter(&st->is_job_lock);
@@ -2533,7 +2595,10 @@ igfx_accel_submit_job(void *arg, const gdi_accel_job_desc_t *desc)
 		return (EINVAL);
 	}
 	if (desc->gajd_engine != 0 ||
-	    (desc->gajd_flags & ~GDI_JOB_FLAG_TEST_FAULT) != 0) {
+	    (desc->gajd_flags & ~(GDI_JOB_FLAG_TEST_FAULT |
+	    GDI_JOB_FLAG_TEST_STUCK)) != 0 ||
+	    ((desc->gajd_flags & GDI_JOB_FLAG_TEST_FAULT) != 0 &&
+	    (desc->gajd_flags & GDI_JOB_FLAG_TEST_STUCK) != 0)) {
 		cmn_err(CE_WARN,
 		    "igfx: job submit unsupported engine=%u flags=0x%x",
 		    desc->gajd_engine, desc->gajd_flags);
@@ -2705,6 +2770,7 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_scanout_vtotal = 0;
 	st->is_scanout_frame_usecs = 0;
 	st->is_bringup_audio = B_FALSE;
+	st->is_bringup_fault_inject = B_FALSE;
 	st->is_audio_selftest = B_FALSE;
 	st->is_audio_selftest_done = B_FALSE;
 	st->is_audio_enabled = B_FALSE;
@@ -2744,6 +2810,13 @@ igfx_cleanup_jobs(igfx_state_t *st)
 	mutex_enter(&st->is_job_lock);
 	while ((job = list_head(&st->is_jobs)) != NULL) {
 		list_remove(&st->is_jobs, job);
+		if (job->ij_vm != NULL) {
+			mutex_enter(&st->is_vm_lock);
+			if (job->ij_vm->iv_active_jobs > 0)
+				job->ij_vm->iv_active_jobs--;
+			igfx_vm_release_locked(job->ij_vm);
+			mutex_exit(&st->is_vm_lock);
+		}
 		kmem_free(job, sizeof (*job));
 	}
 	mutex_exit(&st->is_job_lock);
@@ -6682,6 +6755,8 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	igfx_init_jobs(st);
 	st->is_bringup_audio = ddi_prop_get_int(DDI_DEV_T_ANY, dip,
 	    DDI_PROP_DONTPASS, "bringup_audio", 0) != 0;
+	st->is_bringup_fault_inject = ddi_prop_get_int(DDI_DEV_T_ANY, dip,
+	    DDI_PROP_DONTPASS, "bringup_fault_inject", 0) != 0;
 	st->is_audio_selftest = st->is_bringup_audio &&
 	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_audio_selftest", 0) != 0;

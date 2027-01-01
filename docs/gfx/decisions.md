@@ -806,3 +806,16 @@ commit/register/lifecycle evidence for the new multi-plane/overlay/cursor and
 scaling/alpha/z-order path; visual output for those planes and
 sink-dependent HDR/VRR/DP/MST/DSC behavior remain unvalidated or
 capability-gated.
+
+
+## Accelerator `I01` hardening checkpoint
+
+Added explicit job cancellation (`GDI_IOC_JOB_CANCEL`), per-job timeout
+(`gjs_timeout_ns`, `GDI_JOB_VERSION 3`), provider cancel/timeout integration,
+VM mapping replacement-limit fix and writable-mapping preference, `igfx`
+stuck-job cancel/timeout support, PPGTT allocation rollback with controlled
+fault-injection hook, and new synthetic/hardware hardening tests
+(`gate_d_job_cancel`, `gate_f_igfx_cancel`, `gate_f_igfx_gpuvm`,
+`gate_f_igfx_fault_scanout`, `gate_f_igfx_reset_stress`). See
+`docs/gfx/accelerator-hardening.md` for the state/error matrix. Static
+validation passed; hardware runtime validation is pending explicit approval.

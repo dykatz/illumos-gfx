@@ -170,11 +170,12 @@ typedef struct gdi_ioc_vm_destroy {
 	uint32_t gvd_reserved;
 } gdi_ioc_vm_destroy_t;
 
-#define	GDI_JOB_VERSION		2
+#define	GDI_JOB_VERSION		3
 #define	GDI_JOB_MAX_DEPS	4U
 #define	GDI_JOB_MAX_PER_CLIENT	32U
 #define	GDI_JOB_MAX_GLOBAL	128U
 #define	GDI_JOB_DELAY_MAX_NS	GDI_SYNC_DELAY_MAX_NS
+#define	GDI_JOB_TIMEOUT_MAX_NS	GDI_SYNC_DELAY_MAX_NS
 
 /*
  * Gate D controlled test execution sources.  They stand in for provider
@@ -194,6 +195,7 @@ typedef struct gdi_ioc_vm_destroy {
 #define	GDI_JOB_STATE_ACTIVE		2U
 #define	GDI_JOB_STATE_COMPLETED		3U
 #define	GDI_JOB_STATE_ERROR		4U
+#define	GDI_JOB_STATE_CANCELED		5U
 
 /*
  * gjs_token is a caller-chosen nonzero idempotency token.  While a job handle
@@ -217,6 +219,7 @@ typedef struct gdi_ioc_job_submit {
 	uint32_t gjs_queue_handle;
 	uint64_t gjs_token;
 	uint64_t gjs_signal_delay_ns;
+	uint64_t gjs_timeout_ns;
 	uint32_t gjs_dep_handles[GDI_JOB_MAX_DEPS];
 	uint64_t gjs_dep_points[GDI_JOB_MAX_DEPS];
 	uint64_t gjs_reserved1;
@@ -240,6 +243,13 @@ typedef struct gdi_ioc_job_destroy {
 	uint32_t gjd_reserved;
 } gdi_ioc_job_destroy_t;
 
+typedef struct gdi_ioc_job_cancel {
+	uint32_t gjc_size;
+	uint32_t gjc_version;
+	uint32_t gjc_handle;
+	uint32_t gjc_reserved;
+} gdi_ioc_job_cancel_t;
+
 #define	GDI_RESET_VERSION	1
 #define	GDI_RESET_FLAG_NONE	0x00000000U
 #define	GDI_RESET_FLAG_TEST_FAIL 0x00000001U
@@ -260,6 +270,7 @@ typedef struct gdi_ioc_accel_reset {
 #define	GDI_IOC_JOB_SUBMIT	_IOWR('G', 0x48, gdi_ioc_job_submit_t)
 #define	GDI_IOC_JOB_QUERY	_IOWR('G', 0x49, gdi_ioc_job_query_t)
 #define	GDI_IOC_JOB_DESTROY	_IOW('G', 0x4a, gdi_ioc_job_destroy_t)
+#define	GDI_IOC_JOB_CANCEL	_IOW('G', 0x4d, gdi_ioc_job_cancel_t)
 #define	GDI_IOC_ACCEL_RESET	_IOW('G', 0x4b, gdi_ioc_accel_reset_t)
 #define	GDI_IOC_ENGINE_QUERY	_IOWR('G', 0x4c, gdi_ioc_engine_query_t)
 #define	GDI_IOC_QUEUE_CREATE	_IOWR('G', 0x45, gdi_ioc_queue_create_t)

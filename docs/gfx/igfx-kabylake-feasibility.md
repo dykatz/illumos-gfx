@@ -1029,3 +1029,13 @@ for runtime validation of the new topology and multi-plane path. An approved `./
 display restores with zero failures/mismatches, zero pipe-off timeouts, three
 audio selftests and clean host teardown. Visual/sink-dependent HDR/VRR/DP/MST/
 DSC validation remains pending or capability-gated.
+
+
+## Accelerator `I01` hardening implementation checkpoint
+
+Implemented job cancellation and timeout UAPI/core/provider handling,
+stuck-job cancel/timeout support, failed-reset wedging and reset recovery,
+active-job VM mapping protection, PPGTT allocation rollback with controlled
+fault-injection hook, multi-process GPUVM isolation tests, and active-scanout
+fault-containment/reset-stress tests. Static validation passed; hardware
+runtime validation is pending explicit approval.

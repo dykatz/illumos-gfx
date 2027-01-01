@@ -175,6 +175,18 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_isolation" \
 		    "$TESTDIR/gate_f_igfx_isolation.o" \
 		    "$TESTDIR/gate_f_igfx_isolation.d" \
+		    "$TESTDIR/gate_f_igfx_cancel" \
+		    "$TESTDIR/gate_f_igfx_cancel.o" \
+		    "$TESTDIR/gate_f_igfx_cancel.d" \
+		    "$TESTDIR/gate_f_igfx_gpuvm" \
+		    "$TESTDIR/gate_f_igfx_gpuvm.o" \
+		    "$TESTDIR/gate_f_igfx_gpuvm.d" \
+		    "$TESTDIR/gate_f_igfx_fault_scanout" \
+		    "$TESTDIR/gate_f_igfx_fault_scanout.o" \
+		    "$TESTDIR/gate_f_igfx_fault_scanout.d" \
+		    "$TESTDIR/gate_f_igfx_reset_stress" \
+		    "$TESTDIR/gate_f_igfx_reset_stress.o" \
+		    "$TESTDIR/gate_f_igfx_reset_stress.d" \
 		    "$TESTDIR/gate_f_igfx_display" \
 		    "$TESTDIR/gate_f_igfx_display.o" \
 		    "$TESTDIR/gate_f_igfx_display.d" \
@@ -483,6 +495,7 @@ run_synthetic_tests()
 	"$TESTDIR/gate_d_withdraw" "$@"
 	"$TESTDIR/gate_d_vm" "$@"
 	"$TESTDIR/gate_d_job" "$@"
+	"$TESTDIR/gate_d_job_cancel" "$@"
 	"$TESTDIR/gate_d_sched" "$@"
 	"$TESTDIR/gate_d_race" "$@"
 	"$TESTDIR/gate_e_display" "$@"
@@ -620,7 +633,7 @@ igfx_setup()
 		$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\n" \
 		    > /kernel/drv/igfx.conf'
 	else
-		$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\n" \
+		$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_fault_inject=1;\n" \
 		    > /kernel/drv/igfx.conf'
 	fi
 	$PRIV /usr/sbin/add_drv -i "$IGFX_PCI_ALIAS" \
@@ -940,6 +953,8 @@ run_igfx_tests()
 	igfx_setup
 	"$TESTDIR/gate_f_igfx_provider" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
+	"$TESTDIR/gate_f_igfx_cancel" "$IGFX_RENDER_NODE"
+	"$TESTDIR/gate_f_igfx_gpuvm" "$IGFX_RENDER_NODE"
 	iso_fault_before=$(dmesg 2>/dev/null |
 	    grep -c 'igfx: job engine fault' || true)
 	"$TESTDIR/gate_f_igfx_isolation" "$IGFX_RENDER_NODE"
@@ -959,6 +974,9 @@ run_igfx_tests()
 	"$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_fault_scanout" "$IGFX_DISPLAY_NODE" \
+	    "$IGFX_RENDER_NODE"
+	"$TESTDIR/gate_f_igfx_reset_stress" "$IGFX_RENDER_NODE"
 	"$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
 	igfx_recovery_withdrawal

@@ -793,3 +793,16 @@ host cleanup was clean. The run is commit/register/lifecycle evidence for the
 multi-plane/overlay/cursor and scaling/alpha/z-order paths; visual output and
 sink-dependent HDR/VRR/DP/MST/DSC behavior remain unvalidated or
 capability-gated and are not full `I02`/`C10` evidence.
+
+
+## Accelerator `I01` hardening implementation checkpoint
+
+The `igfx` accelerator path now implements explicit userspace job
+cancellation, per-job timeout terminalization, stuck-job cancel/timeout
+support, failed-reset wedging and reset recovery, active-job mapping mutation
+protection, provider PPGTT allocation rollback with a controlled
+fault-injection hook, multi-process GPUVM isolation tests and display-survival
+fault-containment/reset-stress tests. The hardening contract and error matrix
+are in `docs/gfx/accelerator-hardening.md`. Static validation passed
+(`cstyle`, `smatch`, kernel/libgfx/test builds, `ksh93 -n`, 32/64-bit UAPI
+layout check); hardware runtime validation is pending explicit approval.

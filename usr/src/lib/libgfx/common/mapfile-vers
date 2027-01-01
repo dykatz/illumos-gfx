@@ -34,6 +34,7 @@ SYMBOL_VERSION GDI_1.0 {
         gdi_job_submit;
         gdi_job_query;
         gdi_job_destroy;
+        gdi_job_cancel;
         gdi_accel_reset;
         gdi_engine_query;
         gdi_queue_create;
