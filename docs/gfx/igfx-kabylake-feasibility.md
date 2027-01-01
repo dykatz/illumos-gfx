@@ -869,9 +869,14 @@ display-only cycles; the HDMIB kernel log reported
 failures/mismatches, zero pipe-off timeouts and two accelerator resets.  GDI
 audio consumer registration/binding and display-provider enable/disable
 callbacks are implemented in core (`gdi_audio.h`, display ops v5) with a
-synthetic `vgfx` attach-time self-test; runtime revalidation of this contract
-is pending.  `igfx` GPU display-audio register programming, `igfx` audio
-enable/disable callbacks and actual `audiohd` playback remain unimplemented.
+synthetic `vgfx` attach-time self-test.  An approved `./run-tests.sh --igfx`
+run passed (`rc=0`) with the synthetic consumer self-test executing during
+`vgfx`/`vgfxd` module load, all existing tests passing, and
+`gate-f-igfx-audio: ok connectors=4 audio=1 sads=1 eld=32` in full and
+display-only cycles (43 restores, zero failures/mismatches, zero pipe-off
+timeouts, two accelerator resets).  `igfx` GPU display-audio register
+programming, `igfx` audio enable/disable callbacks and actual `audiohd`
+playback remain unimplemented.
 
 P0.3 display lifecycle hardening is implemented and hardware-validated:
 `run-tests.sh --igfx` runs a second display-only attach (`bringup_display=1`

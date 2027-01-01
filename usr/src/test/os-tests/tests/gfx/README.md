@@ -222,7 +222,8 @@ endpoint notification, bind/invalid-bind, configuration validation,
 enable/disable provider callbacks, controlled enable/disable failure
 preservation, idempotent disable, unbind-while-enabled rejection and
 unregister-while-enabled auto-disable.  A module attach failure indicates the
-core audio-consumer contract regressed.
+core audio-consumer contract regressed. An approved `./run-tests.sh --igfx`
+run passed with the self-test executing during `vgfx`/`vgfxd` module load.
 
 ### Gate E split-provider topology
 

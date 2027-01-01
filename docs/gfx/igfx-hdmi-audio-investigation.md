@@ -187,6 +187,16 @@ at the core contract level:
   failure preservation, idempotent disable, unbind-while-enabled rejection and
   unregister-while-enabled auto-disable.
 
+Runtime validation of this consumer contract: an approved
+`./run-tests.sh --igfx` run passed (`rc=0`) with the synthetic
+`vgfx`/`vgfxd` attach-time consumer self-test completing during module load,
+all existing synthetic and `igfx` tests passing, and
+`gate-f-igfx-audio: ok connectors=4 audio=1 sads=1 eld=32` in full and
+display-only cycles (43 successful restores, zero failures/mismatches, zero
+pipe-off timeouts, two accelerator resets).  Host cleanup left only product
+`gfx`/`gdi` loaded with no `igfx`/`vgfx*` artifacts, aliases, `display@2`
+path entry or `/dev/gfx` nodes.
+
 Still pending:
 
 - `igfx` GPU display-audio register programming (`AUD_*`, N/CTS, ELD

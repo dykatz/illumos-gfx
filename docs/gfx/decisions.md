@@ -493,10 +493,15 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   provider enable/disable callbacks are now implemented in `gdi` core
   (`gdi_audio.h`, display ops v5) with an attach-time synthetic `vgfx`
   consumer self-test covering binding, configuration validation, failure
-  preservation, idempotent disable and unregister auto-disable; runtime
-  revalidation of this new contract is pending.  `igfx` GPU `AUD_*` register
-  programming, `igfx` audio enable/disable callbacks and actual `audiohd`
-  playback remain unimplemented.
+  preservation, idempotent disable and unregister auto-disable.  An approved
+  `./run-tests.sh --igfx` runtime validation passed (`rc=0`): the synthetic
+  `vgfx`/`vgfxd` attach-time audio-consumer self-test passed during module
+  load, all existing synthetic and `igfx` display tests passed, and the
+  display-audio query reported `gate-f-igfx-audio: ok connectors=4 audio=1
+  sads=1 eld=32` in full and display-only cycles (43 restores, zero
+  failures/mismatches, zero pipe-off timeouts, two accelerator resets).
+  `igfx` GPU `AUD_*` register programming, `igfx` audio enable/disable
+  callbacks and actual `audiohd` playback remain unimplemented.
   An approved
   `./run-tests.sh --igfx` run passed (`rc=0`) with
   `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB
