@@ -36,6 +36,7 @@
 #include <sys/gdi/gdi_sync.h>
 #include <sys/gdi/gdi_accel.h>
 #include <sys/vnode.h>
+#include <sys/vfs.h>
 #include <sys/vfs_opreg.h>
 #include <sys/fcntl.h>
 #include <sys/mman.h>
@@ -9051,7 +9052,12 @@ gdi_export_create_fd(gdi_provider_inst_t *provider, uint32_t type,
 	}
 	vn_reinit(vp);
 	vn_setops(vp, gdi_export_vnodeops);
-	vp->v_type = VCHR;
+	/*
+	 * Attach the anonymous export vnode to the root VFS so VFS-level
+	 * checks (for example zone_enter's files_can_change_zones ->
+	 * vn_can_change_zones) have a valid v_vfsp and zone-safe vfsops.
+	 */
+	VN_SET_VFS_TYPE_DEV(vp, rootvfs, VCHR, 0);
 	vp->v_data = obj;
 	obj->geo_vnode = vp;
 

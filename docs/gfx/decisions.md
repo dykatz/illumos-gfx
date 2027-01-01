@@ -342,8 +342,12 @@ acceptance and Gate I ABI stabilization remain open.
   is implemented in core. The cross-zone runtime test (`gate_e_zone`, driven by
   `run-tests.sh --zones` or `--igfx --zones`) creates a temporary non-global
   zone, exposes the gfx device nodes, enters it from a forked child and checks
-  BO/fence/lease/delegation imports fail `EACCES`; it is statically validated
-  and pending runtime validation.
+  BO/fence/lease/delegation imports fail `EACCES`. Export FDs are anonymous
+  vnodes; they must be attached to `rootvfs` with `VN_SET_VFS_TYPE_DEV()` so
+  `zone_enter`'s `files_can_change_zones`/`vn_can_change_zones` path sees a
+  valid zone-safe `v_vfsp` (a NULL `v_vfsp` panics in `vfs_getops`). The
+  synthetic `--zones` path is runtime-validated; full `--igfx --zones`
+  validation is pending fault-matrix reset-failure cleanup investigation.
 - Hostile-client/credential-boundary coverage uses unprivileged child
   processes (`setuid(65534)` when the harness runs tests as root), malformed
   ioctl sweeps, wrong-node checks, cross-open handle rejection and handle

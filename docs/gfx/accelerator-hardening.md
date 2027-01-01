@@ -148,8 +148,10 @@ The following are intentionally deferred rather than implemented here:
   `run-tests.sh --zones` / `--igfx --zones` now create a temporary non-global
   zone, expose the `gfx` device nodes to it, and attempt cross-zone imports
   for BO, fence, lease and delegation exports from a `zone_enter()` child,
-  followed by same-zone import verification. Static validation passed; runtime
-  validation is pending explicit approval and zone provisioning preflight.
+  followed by same-zone import verification. Static validation passed and the
+  synthetic `--zones` path passed (`gate-e-zone: ok vgfx bo fence lease
+  delegation crosszone samezone`); full `--igfx --zones` validation is pending
+  fault-matrix reset-failure cleanup investigation.
 
 ## Validation status
 

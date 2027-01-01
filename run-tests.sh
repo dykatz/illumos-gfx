@@ -63,7 +63,6 @@ ZONE_PATH=
 ZONE_ROOTDIR=
 ZONE_CMDFILE=
 ZONE_PARENT=
-ZONE_PARENT_CREATED=0
 ZONE_CREATED=0
 IGFX_TMPDIR=
 IGFX_CLEANUP_NEEDED=0
@@ -96,7 +95,7 @@ usage()
 	print "  IGFX_DISPLAY_NODE display node (default: detect newly attached node)"
 	print "  IGFX_SOAK_CYCLES  accelerator soak cycles (default $IGFX_SOAK_CYCLES)"
 	print "  GFX_ZONE_TEMPLATE zonecfg template (default TRIBsparse)"
-	print "  GFX_ZONE_PARENT   parent directory for temporary zone root"
+	print "  GFX_ZONE_PARENT   ZFS mountpoint parent for temporary zone root"
 	print "  GFX_ZONE_STATE    zone state before test: running or ready (default running)"
 }
 
@@ -210,20 +209,22 @@ zone_cleanup()
 		    >/dev/null 2>&1 || true
 	fi
 	if [ -n "$ZONE_PATH" ]; then
+		ds=$(/usr/sbin/zfs list -H -o name "$ZONE_PATH" \
+		    2>/dev/null)
+		if [ -n "$ds" ]; then
+			$PRIV /usr/sbin/zfs destroy -r "$ds" \
+			    >/dev/null 2>&1 || true
+		fi
 		$PRIV /usr/bin/rm -rf "$ZONE_PATH" >/dev/null 2>&1 || true
 	fi
 	if [ -n "$ZONE_CMDFILE" ]; then
 		rm -f "$ZONE_CMDFILE"
-	fi
-	if [ "$ZONE_PARENT_CREATED" -eq 1 ] && [ -n "$ZONE_PARENT" ]; then
-		$PRIV /usr/bin/rmdir "$ZONE_PARENT" >/dev/null 2>&1 || true
 	fi
 	ZONE_NAME=
 	ZONE_PATH=
 	ZONE_ROOTDIR=
 	ZONE_CMDFILE=
 	ZONE_PARENT=
-	ZONE_PARENT_CREATED=0
 	ZONE_CREATED=0
 }
 
@@ -535,11 +536,24 @@ zone_setup()
 		    "set GFX_ZONE_TEMPLATE."
 		return 1
 	fi
-	parent=${GFX_ZONE_PARENT:-/var/zones}
-	if [ ! -d "$parent" ]; then
-		$PRIV /usr/bin/mkdir -p "$parent" || return 1
-		$PRIV /usr/bin/chmod 700 "$parent" || return 1
-		ZONE_PARENT_CREATED=1
+	parent=${GFX_ZONE_PARENT:-}
+	if [ -z "$parent" ]; then
+		if /usr/sbin/zfs list -H -t filesystem -o mountpoint \
+		    2>/dev/null | grep -Fxq "/export"; then
+			parent=/export
+		else
+			parent=$(/usr/sbin/zfs list -H -t filesystem \
+			    -o mountpoint 2>/dev/null |
+			    awk '$1 != "/" && $1 != "legacy" &&
+			    $1 != "-" && $1 != "none" {print $1; exit}')
+		fi
+	fi
+	if [ -z "$parent" ] || [ ! -d "$parent" ] ||
+	    ! /usr/sbin/zfs list -H -t filesystem -o mountpoint \
+	    2>/dev/null | grep -Fxq "$parent"; then
+		print -u2 "GFX_ZONE_PARENT must be an existing ZFS " \
+		    "filesystem mountpoint (default /export)."
+		return 1
 	fi
 	ZONE_PARENT="$parent"
 	name=${GFX_ZONE_NAME:-gfx-xzone-$$}
@@ -628,27 +642,16 @@ zone_node_name()
 zone_resolve_node()
 {
 	name=$1
-	actual="$ZONE_ROOTDIR/devices/pseudo/gfx@0:$name"
-	linkdir="$ZONE_ROOTDIR/dev/gfx"
-	link="$linkdir/$name"
-
-	if [ -e "$link" ]; then
-		$PRIV /usr/bin/chmod 0666 "$link" >/dev/null 2>&1 || true
-		ZONE_RESOLVED_PATH="/dev/gfx/$name"
-		return 0
-	fi
-	if [ -e "$actual" ]; then
-		$PRIV /usr/bin/chmod 0666 "$actual" >/dev/null 2>&1 || true
-		if $PRIV /usr/bin/mkdir -p "$linkdir" >/dev/null 2>&1 &&
-		    $PRIV /usr/bin/ln -sf \
-		    "../../devices/pseudo/gfx@0:$name" "$link" \
-		    >/dev/null 2>&1 && [ -e "$link" ]; then
-			ZONE_RESOLVED_PATH="/dev/gfx/$name"
-		else
-			ZONE_RESOLVED_PATH="/devices/pseudo/gfx@0:$name"
+	for path in "/dev/gfx/$name" "/dev/$name" \
+	    "/devices/pseudo/gfx@0:$name"; do
+		if $PRIV /usr/sbin/zlogin -S "$ZONE_NAME" \
+		    /usr/bin/test -e "$path" >/dev/null 2>&1; then
+			$PRIV /usr/sbin/zlogin -S "$ZONE_NAME" \
+			    /usr/bin/chmod 0666 "$path" >/dev/null 2>&1 || true
+			ZONE_RESOLVED_PATH="$path"
+			return 0
 		fi
-		return 0
-	fi
+	done
 	return 1
 }
 
@@ -674,6 +677,26 @@ run_zone_case()
 	    "$zdisp" "$zrender" "$label"
 }
 
+zone_link_igfx_nodes()
+{
+	for path in "$IGFX_DISPLAY_NODE" "$IGFX_RENDER_NODE"; do
+		[ -n "$path" ] || continue
+		name=$(zone_node_name "$path")
+		$PRIV /usr/bin/mkdir -p /dev/gfx
+		$PRIV /usr/bin/ln -sf \
+		    "../../devices/pseudo/gfx@0:$name" "/dev/gfx/$name"
+	done
+}
+
+zone_unlink_igfx_nodes()
+{
+	for path in "$IGFX_DISPLAY_NODE" "$IGFX_RENDER_NODE"; do
+		[ -n "$path" ] || continue
+		name=$(zone_node_name "$path")
+		$PRIV /usr/bin/rm -f "/dev/gfx/$name" >/dev/null 2>&1 || true
+	done
+}
+
 run_cross_zone_tests()
 {
 	mode=${1:-synthetic}
@@ -686,8 +709,14 @@ run_cross_zone_tests()
 		return 1
 	fi
 	resume_syseventd
+	if [ "$mode" = "full" ]; then
+		zone_link_igfx_nodes
+	fi
 	if ! zone_setup; then
 		zone_cleanup
+		if [ "$mode" = "full" ]; then
+			zone_unlink_igfx_nodes
+		fi
 		if [ "$IGFX_MODE" -eq 1 ]; then
 			pause_syseventd
 		fi
@@ -704,6 +733,9 @@ run_cross_zone_tests()
 		fi
 	fi
 	zone_cleanup
+	if [ "$mode" = "full" ]; then
+		zone_unlink_igfx_nodes
+	fi
 	if [ "$IGFX_MODE" -eq 1 ]; then
 		pause_syseventd
 	fi

@@ -33,6 +33,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <zone.h>
+#include <libcontract.h>
+#include <sys/contract/process.h>
 #include <libgfx.h>
 
 #define	ZONE_BO_BYTES		8192ULL
@@ -128,6 +130,30 @@ out:
 	if (bo.gbc_handle != 0)
 		(void) gdi_bo_destroy(render, bo.gbc_handle);
 	return (rc);
+}
+
+static int
+zone_enter_template(void)
+{
+	int fd;
+
+	fd = open("/system/contract/process/template", O_RDWR);
+	if (fd < 0) {
+		(void) fprintf(stderr, "open process contract template: %s\n",
+		    strerror(errno));
+		return (-1);
+	}
+	if (ct_tmpl_set_critical(fd, 0) != 0 ||
+	    ct_tmpl_set_informative(fd, 0) != 0 ||
+	    ct_pr_tmpl_set_fatal(fd, CT_PR_EV_HWERR) != 0 ||
+	    ct_pr_tmpl_set_param(fd, CT_PR_PGRPONLY | CT_PR_REGENT) != 0 ||
+	    ct_tmpl_activate(fd) != 0) {
+		(void) fprintf(stderr, "configure process contract template "
+		    "failed: %s\n", strerror(errno));
+		(void) close(fd);
+		return (-1);
+	}
+	return (fd);
 }
 
 static int
@@ -319,6 +345,7 @@ main(int argc, char *argv[])
 	int lease_fd = -1;
 	int delegation_fd = -1;
 	int result_pipe[2] = { -1, -1 };
+	int tmpl_fd = -1;
 	int display = -1;
 	int render = -1;
 	pid_t pid;
@@ -377,17 +404,28 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "pipe: %s\n", strerror(errno));
 		goto out;
 	}
+	tmpl_fd = zone_enter_template();
+	if (tmpl_fd < 0)
+		goto out;
 	pid = fork();
 	if (pid < 0) {
 		(void) fprintf(stderr, "fork: %s\n", strerror(errno));
+		(void) ct_tmpl_clear(tmpl_fd);
+		(void) close(tmpl_fd);
+		tmpl_fd = -1;
 		goto out;
 	}
 	if (pid == 0) {
 		(void) close(result_pipe[0]);
+		(void) ct_tmpl_clear(tmpl_fd);
+		(void) close(tmpl_fd);
 		_exit(zone_child(zone_display_path, zone_render_path, zoneid,
 		    bo_fd, sync_fd, lease_fd, delegation_fd, result_pipe[1],
 		    display, render));
 	}
+	(void) ct_tmpl_clear(tmpl_fd);
+	(void) close(tmpl_fd);
+	tmpl_fd = -1;
 	(void) close(result_pipe[1]);
 	result_pipe[1] = -1;
 	if (read(result_pipe[0], &result, 1) != 1)
@@ -406,6 +444,10 @@ main(int argc, char *argv[])
 	    "crosszone samezone\n", label);
 	rc = EXIT_SUCCESS;
 out:
+	if (tmpl_fd >= 0) {
+		(void) ct_tmpl_clear(tmpl_fd);
+		(void) close(tmpl_fd);
+	}
 	if (result_pipe[0] >= 0)
 		(void) close(result_pipe[0]);
 	if (result_pipe[1] >= 0)

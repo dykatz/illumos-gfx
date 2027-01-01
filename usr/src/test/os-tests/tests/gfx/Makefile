@@ -136,7 +136,7 @@ gate_e_authority: gate_e_authority.o
 	$(LINK.c) -o $@ gate_e_authority.o $(LDLIBS)
 
 gate_e_zone: gate_e_zone.o
-	$(LINK.c) -o $@ gate_e_zone.o $(LDLIBS)
+	$(LINK.c) -o $@ gate_e_zone.o $(LDLIBS) -lcontract
 
 gate_f_igfx_provider: gate_f_igfx_provider.o
 	$(LINK.c) -o $@ gate_f_igfx_provider.o $(LDLIBS)
