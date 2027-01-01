@@ -709,6 +709,79 @@ gdi_display_modes(int fd, uint32_t connector_id,
 }
 
 int
+gdi_display_topology_v2(int fd, gdi_ioc_display_topology_v2_t *out)
+{
+	gdi_ioc_display_topology_v2_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdt2_size = sizeof (ent);
+	ent.gdt2_version = GDI_DISPLAY_V2_VERSION;
+	if (ioctl(fd, GDI_IOC_DISPLAY_TOPOLOGY_V2, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gdi_display_modes_v2(int fd, uint32_t connector_id, uint32_t offset,
+    uint32_t count, gdi_ioc_display_modes_v2_t *out)
+{
+	gdi_ioc_display_modes_v2_t ent;
+
+	if (out == NULL || count == 0 ||
+	    count > GDI_DISPLAY_V2_MODE_BATCH) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdm2_size = sizeof (ent);
+	ent.gdm2_version = GDI_DISPLAY_V2_VERSION;
+	ent.gdm2_connector_id = connector_id;
+	ent.gdm2_offset = offset;
+	ent.gdm2_count = count;
+	if (ioctl(fd, GDI_IOC_DISPLAY_MODES_V2, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
+gdi_display_commit_v2(int fd, gdi_ioc_display_commit_v2_t *ent)
+{
+	if (ent == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	ent->gdc2_size = sizeof (*ent);
+	ent->gdc2_version = GDI_DISPLAY_V2_VERSION;
+	return (ioctl(fd, GDI_IOC_DISPLAY_COMMIT_V2, ent));
+}
+
+int
+gdi_display_commit_query_v2(int fd, uint32_t handle,
+    gdi_ioc_display_commit_query_v2_t *out)
+{
+	gdi_ioc_display_commit_query_v2_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdcq2_size = sizeof (ent);
+	ent.gdcq2_version = GDI_DISPLAY_V2_VERSION;
+	ent.gdcq2_handle = handle;
+	if (ioctl(fd, GDI_IOC_DISPLAY_COMMIT_QUERY_V2, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
 gdi_display_audio(int fd, uint32_t connector_id,
     gdi_ioc_display_audio_t *out)
 {

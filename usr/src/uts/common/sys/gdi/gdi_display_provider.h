@@ -15,8 +15,8 @@
 #include <sys/gdi/gdi_audio.h>
 #include <sys/gdi/gdi_memory_provider.h>
 
-#define	GDI_DISPLAY_PROVIDER_VERSION	3
-#define	GDI_DISPLAY_OPS_VERSION		5
+#define	GDI_DISPLAY_PROVIDER_VERSION	4
+#define	GDI_DISPLAY_OPS_VERSION		6
 
 #define	GDI_DISPLAY_COMPLETE_OK		0U
 #define	GDI_DISPLAY_COMPLETE_ERROR	1U
@@ -50,6 +50,48 @@ typedef struct gdi_display_state {
 	uint32_t gds_reserved0;
 	gdi_display_state_plane_t gds_planes[GDI_DISPLAY_MAX_PLANES];
 } gdi_display_state_t;
+
+typedef struct gdi_display_state_plane_v2 {
+	uint32_t gdsp2_plane_id;
+	uint32_t gdsp2_head_id;
+	uint32_t gdsp2_format;
+	uint32_t gdsp2_flags;
+	uint32_t gdsp2_bo_id;
+	uint32_t gdsp2_mode_id;
+	uint32_t gdsp2_src_x;
+	uint32_t gdsp2_src_y;
+	uint32_t gdsp2_src_width;
+	uint32_t gdsp2_src_height;
+	uint32_t gdsp2_dst_x;
+	uint32_t gdsp2_dst_y;
+	uint32_t gdsp2_dst_width;
+	uint32_t gdsp2_dst_height;
+	uint32_t gdsp2_rotation;
+	uint32_t gdsp2_alpha;
+	uint32_t gdsp2_zorder;
+	uint32_t gdsp2_color_space;
+	uint32_t gdsp2_colorimetry;
+	uint32_t gdsp2_transfer;
+	uint32_t gdsp2_bpc;
+	uint64_t gdsp2_stride;
+	uint64_t gdsp2_offset;
+	uint64_t gdsp2_modifier;
+	uint64_t gdsp2_bo_size;
+	void *gdsp2_bo_kvaddr;
+	char gdsp2_domain[GDI_MEMORY_DOMAIN_NAME_MAX];
+	uint32_t gdsp2_reserved[4];
+} gdi_display_state_plane_v2_t;
+
+typedef struct gdi_display_state_v2 {
+	uint32_t gds2_head_count;
+	uint32_t gds2_plane_count;
+	uint32_t gds2_reserved0;
+	uint32_t gds2_reserved1;
+	gdi_display_head_v2_state_t
+	    gds2_heads[GDI_DISPLAY_V2_MAX_HEADS];
+	gdi_display_state_plane_v2_t
+	    gds2_planes[GDI_DISPLAY_V2_MAX_PLANES];
+} gdi_display_state_v2_t;
 
 typedef struct gdi_display_ops gdi_display_ops_t;
 typedef struct gdi_display_provider gdi_display_provider_t;
@@ -98,6 +140,19 @@ struct gdi_display_ops {
 	    const gdi_audio_config_t *config);
 	int (*gdo_audio_disable)(void *priv, uint32_t connector_id,
 	    uint32_t flags);
+	/*
+	 * Full display contract v2 callbacks.  All three must be supplied
+	 * together.  gdo_get_modes_v2 supports a zero modes/max_modes query
+	 * to return only the total mode count.
+	 */
+	int (*gdo_get_modes_v2)(void *priv, uint32_t connector_id,
+	    uint32_t offset, gdi_display_mode_v2_desc_t *modes,
+	    uint32_t max_modes, uint32_t *totalp);
+	int (*gdo_validate_v2)(void *priv,
+	    const gdi_display_state_v2_t *state);
+	int (*gdo_commit_v2)(void *priv, uint64_t commit_id,
+	    const gdi_display_state_v2_t *state, uint32_t flags,
+	    uint64_t delay_ns);
 };
 
 struct gdi_display_provider {
@@ -113,6 +168,21 @@ struct gdi_display_provider {
 	uint32_t gdp_plane_count;
 	const gdi_display_ops_t *gdp_ops;
 	void *gdp_priv;
+	/*
+	 * Full display contract v2 topology.  Providers may supply both the
+	 * v1 compatibility arrays and the v2 arrays; core registers the v2
+	 * path only when the v2 arrays and v2 callbacks are present.
+	 */
+	const gdi_display_connector_v2_desc_t *gdp_connectors_v2;
+	uint32_t gdp_connector_count_v2;
+	const gdi_display_encoder_v2_desc_t *gdp_encoders_v2;
+	uint32_t gdp_encoder_count_v2;
+	const gdi_display_head_v2_desc_t *gdp_heads_v2;
+	uint32_t gdp_head_count_v2;
+	const gdi_display_plane_v2_desc_t *gdp_planes_v2;
+	uint32_t gdp_plane_count_v2;
+	uint32_t gdp_display_flags;
+	uint32_t gdp_reserved[4];
 };
 
 #ifdef _KERNEL

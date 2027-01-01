@@ -346,7 +346,28 @@
 #define	IGFX_DSPCNTR_FORMAT_MASK	(0xfU << 24)
 #define	IGFX_DSPCNTR_FORMAT_XRGB8888	(4U << 24)
 #define	IGFX_DSPCNTR_FORMAT_XBGR8888	(5U << 24)
+#define	IGFX_DSPCNTR_FORMAT_XRGB2101010	(2U << 24)
 #define	IGFX_DSPSTRIDE_SHIFT		6U
+
+/* Generalized transcoder/port register helpers. */
+#define	IGFX_TRANS_DDI_FUNC_CTL(trans)	\
+	(0x60400U + ((uint32_t)(trans) * 0x1000U))
+#define	IGFX_CHICKEN_TRANS(trans)	\
+	(0x420c0U + ((uint32_t)(trans) * 4U))
+#define	IGFX_HSW_VIDEO_DIP_CTL(trans)	\
+	(0x60200U + ((uint32_t)(trans) * 0x1000U))
+#define	IGFX_HSW_VIDEO_DIP_GCP(trans)	\
+	(0x60210U + ((uint32_t)(trans) * 0x1000U))
+#define	IGFX_HSW_VIDEO_DIP_AVI_DATA(trans)	\
+	(0x60220U + ((uint32_t)(trans) * 0x1000U))
+#define	IGFX_PORT_CLK_SEL(port)		\
+	(0x46100U + ((uint32_t)(port) * 4U))
+#define	IGFX_TRANS_CLK_SEL(trans)	\
+	(0x46140U + ((uint32_t)(trans) * 4U))
+#define	IGFX_DPLL_CFGCR1(id)		\
+	((id) == 1 ? 0x6c040U : ((id) == 2 ? 0x6c048U : 0x6c050U))
+#define	IGFX_DPLL_CFGCR2(id)		\
+	((id) == 1 ? 0x6c044U : ((id) == 2 ? 0x6c04cU : 0x6c054U))
 
 /*
  * Display audio registers for the restricted HDMIB/DDI B/transcoder A path.

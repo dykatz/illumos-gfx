@@ -735,3 +735,31 @@ These references support the design constraints; they are not a promise that the
 ## Final instruction to the implementation agent
 
 Continue implementation incrementally: preserve first-class display and accelerator provider roles and memory-domain ownership, then validate the hard contracts through distinct providers and existing userspace. Preserve the requested Intel, NVIDIA and VirtualBox targets while narrowing initial device support. Exercise both combined-driver and separate-provider split topologies before the ABI settles, without using LDI as the internal peer transport. Treat memory safety, unprivileged isolation, lifetime correctness and truthful test evidence as release requirements. Hardware knowledge belongs behind providers; display and accelerator roles must remain independently usable and independently recoverable where hardware permits; shared semantics must survive all four architectural cases.
+
+
+## Full display contract v2 implementation checkpoint
+
+The full display scope plan has begun implementation as a versioned v2
+contract rather than changing the v1 compatibility subset in place:
+
+- `GDI_IOC_DISPLAY_TOPOLOGY_V2`, `GDI_IOC_DISPLAY_MODES_V2`,
+  `GDI_IOC_DISPLAY_COMMIT_V2` and `GDI_IOC_DISPLAY_COMMIT_QUERY_V2` provide
+  capability-driven multi-connector/encoder/head/plane topology, batched
+  extended modes, multi-plane/multi-head atomic commits, scaling, rotation,
+  alpha/z-order, extended formats, HDR/VRR/color properties and release-fence
+  semantics.
+- Provider contract version 4 / display ops version 6 adds v2 topology
+  arrays and `gdo_get_modes_v2`, `gdo_validate_v2` and `gdo_commit_v2`.
+- Core validates structural state and delegates hardware constraints to the
+  provider; the synthetic `vgfx` provider implements the full v2 feature set.
+- `gate_e_display_v2` validates the synthetic full contract (topology, batched
+  modes, multi-plane/multi-head, scaling/rotation/alpha/z-order, HDR/VRR and
+  negative cases).
+- `igfx` builds v2 topology/modes from VBT/EDID and implements dynamic
+  connector/DDI selection for the v2 primary-plane HDMI path, with capability
+  descriptors advertising only the currently implemented path. Hardware
+  multi-plane/scaling/HDR/VRR, DP link training and broader connector/clock
+  support remain follow-up work before retiring the v1 compatibility subset
+  and claiming full `I02`/`C10`.
+- Static validation (`cstyle`, `smatch`, kernel/libgfx/test builds) passed;
+  runtime validation is pending explicit approval.

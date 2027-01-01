@@ -47,6 +47,70 @@
 	(GDI_FORMAT_XRGB8888 | GDI_FORMAT_ARGB8888 | GDI_FORMAT_XBGR8888)
 
 /*
+ * Extended full-display formats.  These are valid in the v2 display
+ * contract and in provider plane capability descriptors; the v1 contract
+ * keeps its original three-format mask for compatibility.
+ */
+#define	GDI_FORMAT_XRGB2101010		0x00000008U
+#define	GDI_FORMAT_ARGB2101010		0x00000010U
+#define	GDI_FORMAT_XBGR2101010		0x00000020U
+#define	GDI_FORMAT_YUV444_8		0x00000040U
+#define	GDI_FORMAT_YUV444_10		0x00000080U
+#define	GDI_FORMAT_YUV422_8		0x00000100U
+#define	GDI_FORMAT_YUV420_8		0x00000200U
+#define	GDI_FORMAT_YUV420_10		0x00000400U
+#define	GDI_FORMAT_XRGB16161616		0x00000800U
+#define	GDI_FORMAT_EXT_MASK		\
+	(GDI_FORMAT_XRGB2101010 | GDI_FORMAT_ARGB2101010 | \
+	GDI_FORMAT_XBGR2101010 | GDI_FORMAT_YUV444_8 | \
+	GDI_FORMAT_YUV444_10 | GDI_FORMAT_YUV422_8 | \
+	GDI_FORMAT_YUV420_8 | GDI_FORMAT_YUV420_10 | \
+	GDI_FORMAT_XRGB16161616)
+#define	GDI_FORMAT_ALL_MASK		(GDI_FORMAT_MASK | GDI_FORMAT_EXT_MASK)
+
+#define	GDI_COLOR_SPACE_RGB		0U
+#define	GDI_COLOR_SPACE_YCBCR444	1U
+#define	GDI_COLOR_SPACE_YCBCR422	2U
+#define	GDI_COLOR_SPACE_YCBCR420	3U
+#define	GDI_COLOR_SPACE_MASK		0x3U
+
+#define	GDI_COLORIMETRY_BT601		0U
+#define	GDI_COLORIMETRY_BT709		1U
+#define	GDI_COLORIMETRY_BT2020		2U
+#define	GDI_COLORIMETRY_MASK		0x3U
+
+#define	GDI_TRANSFER_SDR		0U
+#define	GDI_TRANSFER_PQ			1U
+#define	GDI_TRANSFER_HLG		2U
+#define	GDI_TRANSFER_MASK		0x3U
+
+#define	GDI_ROTATION_NONE		0U
+#define	GDI_ROTATION_90			1U
+#define	GDI_ROTATION_180		2U
+#define	GDI_ROTATION_270		3U
+#define	GDI_ROTATION_FLIP_H		4U
+#define	GDI_ROTATION_FLIP_V		8U
+#define	GDI_ROTATION_MASK		0xfU
+
+#define	GDI_DISPLAY_PLANE_FLAG_NONE	0U
+#define	GDI_DISPLAY_PLANE_FLAG_PRIMARY	0x00000001U
+#define	GDI_DISPLAY_PLANE_FLAG_CURSOR	0x00000002U
+#define	GDI_DISPLAY_PLANE_FLAG_OVERLAY	0x00000004U
+#define	GDI_DISPLAY_PLANE_FLAG_ALPHA	0x00000008U
+#define	GDI_DISPLAY_PLANE_FLAG_PREMULT	0x00000010U
+#define	GDI_DISPLAY_PLANE_FLAGS_MASK	0x0000001fU
+
+#define	GDI_DISPLAY_HEAD_FLAG_NONE	0U
+#define	GDI_DISPLAY_HEAD_FLAG_VRR	0x00000001U
+#define	GDI_DISPLAY_HEAD_FLAG_HDR	0x00000002U
+#define	GDI_DISPLAY_HEAD_FLAGS_MASK	0x00000003U
+
+#define	GDI_DISPLAY_HDR_FLAG_NONE	0U
+#define	GDI_DISPLAY_HDR_FLAG_STATIC	0x00000001U
+#define	GDI_DISPLAY_HDR_FLAG_DYNAMIC	0x00000002U
+#define	GDI_DISPLAY_HDR_FLAGS_MASK	0x00000003U
+
+/*
  * Display mode descriptors reported by a provider for a connector.  Timing
  * fields are explicit (not an opaque mode index) so userspace and the core
  * can validate a commit against the provider's actual timing model.  The
@@ -428,6 +492,9 @@ typedef struct gdi_ioc_display_lease {
 #define	GDI_DISPLAY_EVENT_DISPLAY_LOST	6U
 /* gde_object_id is the connector id; gde_data0 is the new status. */
 #define	GDI_DISPLAY_EVENT_CONNECTOR_CHANGED	7U
+#define	GDI_DISPLAY_EVENT_LINK_CHANGED		8U
+#define	GDI_DISPLAY_EVENT_MODE_CHANGED		9U
+#define	GDI_DISPLAY_EVENT_TOPOLOGY_CHANGED	10U
 
 typedef struct gdi_display_event {
 	uint32_t gde_size;
@@ -453,6 +520,313 @@ typedef struct gdi_ioc_display_event_read {
 	uint32_t ger_reserved3;
 	gdi_display_event_t ger_events[GDI_DISPLAY_EVENT_READ_MAX];
 } gdi_ioc_display_event_read_t;
+
+/*
+ * Full display contract v2.  The v1 structures above remain a compatibility
+ * subset for existing restricted-path tests; v2 exposes a capability-driven
+ * topology graph, extended modes and atomic multi-plane/multi-head commits.
+ */
+#define	GDI_DISPLAY_V2_VERSION		2U
+#define	GDI_DISPLAY_V2_MAX_CONNECTORS	8U
+#define	GDI_DISPLAY_V2_MAX_ENCODERS	8U
+#define	GDI_DISPLAY_V2_MAX_HEADS	8U
+#define	GDI_DISPLAY_V2_MAX_PLANES	16U
+#define	GDI_DISPLAY_V2_MAX_MODES	256U
+#define	GDI_DISPLAY_V2_MAX_FORMATS	32U
+#define	GDI_DISPLAY_V2_MODE_BATCH	32U
+
+#define	GDI_DISPLAY_CAP_HOTPLUG		0x00000001U
+#define	GDI_DISPLAY_CAP_HDR_STATIC	0x00000002U
+#define	GDI_DISPLAY_CAP_HDR_DYNAMIC	0x00000004U
+#define	GDI_DISPLAY_CAP_VRR		0x00000008U
+#define	GDI_DISPLAY_CAP_MST		0x00000010U
+#define	GDI_DISPLAY_CAP_DSC		0x00000020U
+#define	GDI_DISPLAY_CAP_SCALING		0x00000040U
+#define	GDI_DISPLAY_CAP_ROTATION	0x00000080U
+#define	GDI_DISPLAY_CAP_MULTI_PLANE	0x00000100U
+#define	GDI_DISPLAY_CAP_ALPHA_BLEND	0x00000200U
+#define	GDI_DISPLAY_CAP_ZORDER		0x00000400U
+#define	GDI_DISPLAY_CAP_CURSOR		0x00000800U
+#define	GDI_DISPLAY_CAP_YCBCR		0x00001000U
+#define	GDI_DISPLAY_CAP_10BIT		0x00002000U
+#define	GDI_DISPLAY_CAP_12BIT		0x00004000U
+#define	GDI_DISPLAY_CAP_COLOR_MGMT	0x00008000U
+#define	GDI_DISPLAY_CAP_COMPLEX_TOPOLOGY	0x00010000U
+#define	GDI_DISPLAY_CAP_MASK		0x0001ffffU
+
+#define	GDI_CONNECTOR_CAP_HOTPLUG	0x00000001U
+#define	GDI_CONNECTOR_CAP_HDR_STATIC	0x00000002U
+#define	GDI_CONNECTOR_CAP_HDR_DYNAMIC	0x00000004U
+#define	GDI_CONNECTOR_CAP_VRR		0x00000008U
+#define	GDI_CONNECTOR_CAP_MST		0x00000010U
+#define	GDI_CONNECTOR_CAP_DSC		0x00000020U
+#define	GDI_CONNECTOR_CAP_AUDIO		0x00000040U
+#define	GDI_CONNECTOR_CAP_SCDC		0x00000080U
+#define	GDI_CONNECTOR_CAP_HDMI20	0x00000100U
+#define	GDI_CONNECTOR_CAP_DP		0x00000200U
+#define	GDI_CONNECTOR_CAP_EDP		0x00000400U
+#define	GDI_CONNECTOR_CAP_YCBCR420	0x00000800U
+#define	GDI_CONNECTOR_CAP_MASK		0x00000fffU
+
+#define	GDI_HEAD_CAP_HDR		0x00000001U
+#define	GDI_HEAD_CAP_VRR		0x00000002U
+#define	GDI_HEAD_CAP_MULTI_PLANE	0x00000004U
+#define	GDI_HEAD_CAP_SCALING		0x00000008U
+#define	GDI_HEAD_CAP_ROTATION		0x00000010U
+#define	GDI_HEAD_CAP_COLOR_MGMT		0x00000020U
+#define	GDI_HEAD_CAP_MASK		0x0000003fU
+
+#define	GDI_PLANE_CAP_PRIMARY		0x00000001U
+#define	GDI_PLANE_CAP_CURSOR		0x00000002U
+#define	GDI_PLANE_CAP_OVERLAY		0x00000004U
+#define	GDI_PLANE_CAP_SCALING		0x00000008U
+#define	GDI_PLANE_CAP_ROTATION		0x00000010U
+#define	GDI_PLANE_CAP_ALPHA		0x00000020U
+#define	GDI_PLANE_CAP_ZORDER		0x00000040U
+#define	GDI_PLANE_CAP_HDR		0x00000080U
+#define	GDI_PLANE_CAP_COLOR_MGMT	0x00000100U
+#define	GDI_PLANE_CAP_TILING		0x00000200U
+#define	GDI_PLANE_CAP_MASK		0x000003ffU
+
+#define	GDI_ENCODER_TYPE_HDMI		1U
+#define	GDI_ENCODER_TYPE_DP		2U
+#define	GDI_ENCODER_TYPE_EDP		3U
+#define	GDI_ENCODER_TYPE_VGA		4U
+#define	GDI_ENCODER_TYPE_VIRTUAL	5U
+#define	GDI_ENCODER_TYPE_MASK		0x7U
+
+#define	GDI_DISPLAY_MODE_V2_FLAG_INTERLACED	0x00000001U
+#define	GDI_DISPLAY_MODE_V2_FLAG_HSYNC_POSITIVE	0x00000002U
+#define	GDI_DISPLAY_MODE_V2_FLAG_VSYNC_POSITIVE	0x00000004U
+#define	GDI_DISPLAY_MODE_V2_FLAG_PREFERRED	0x00000008U
+#define	GDI_DISPLAY_MODE_V2_FLAG_REDUCED_BLANKING	0x00000010U
+#define	GDI_DISPLAY_MODE_V2_FLAG_YCBCR444	0x00000020U
+#define	GDI_DISPLAY_MODE_V2_FLAG_YCBCR422	0x00000040U
+#define	GDI_DISPLAY_MODE_V2_FLAG_YCBCR420	0x00000080U
+#define	GDI_DISPLAY_MODE_V2_FLAG_HDR_STATIC	0x00000100U
+#define	GDI_DISPLAY_MODE_V2_FLAG_HDR_HLG		0x00000200U
+#define	GDI_DISPLAY_MODE_V2_FLAG_VRR		0x00000400U
+#define	GDI_DISPLAY_MODE_V2_FLAG_CEA		0x00000800U
+#define	GDI_DISPLAY_MODE_V2_FLAG_DISPLAYID	0x00001000U
+#define	GDI_DISPLAY_MODE_V2_FLAGS_MASK		0x00001fffU
+
+typedef struct gdi_display_hdr_metadata {
+	uint32_t gdhm_flags;
+	uint32_t gdhm_eotf;
+	uint32_t gdhm_colorimetry;
+	uint32_t gdhm_max_cll;
+	uint32_t gdhm_max_fall;
+	uint32_t gdhm_mastering_max_luminance;
+	uint32_t gdhm_mastering_min_luminance;
+	uint32_t gdhm_reserved0;
+	uint32_t gdhm_primaries_x[3];
+	uint32_t gdhm_primaries_y[3];
+	uint32_t gdhm_white_x;
+	uint32_t gdhm_white_y;
+	uint32_t gdhm_reserved[2];
+} gdi_display_hdr_metadata_t;
+
+typedef struct gdi_display_connector_v2_desc {
+	uint32_t gdcd2_id;
+	uint32_t gdcd2_type;
+	uint32_t gdcd2_status;
+	uint32_t gdcd2_capabilities;
+	uint32_t gdcd2_max_lanes;
+	uint32_t gdcd2_max_link_rate_khz;
+	uint32_t gdcd2_vrr_min_hz;
+	uint32_t gdcd2_vrr_max_hz;
+	uint32_t gdcd2_reserved[4];
+	char gdcd2_name[GDI_DISPLAY_NAME_MAX];
+} gdi_display_connector_v2_desc_t;
+
+typedef struct gdi_display_encoder_v2_desc {
+	uint32_t gdde2_id;
+	uint32_t gdde2_type;
+	uint32_t gdde2_connector_id;
+	uint32_t gdde2_capabilities;
+	uint32_t gdde2_reserved[4];
+} gdi_display_encoder_v2_desc_t;
+
+typedef struct gdi_display_head_v2_desc {
+	uint32_t gdhd2_id;
+	uint32_t gdhd2_connector_id;
+	uint32_t gdhd2_encoder_id;
+	uint32_t gdhd2_capabilities;
+	uint32_t gdhd2_max_width;
+	uint32_t gdhd2_max_height;
+	uint32_t gdhd2_max_pixel_clock_khz;
+	uint32_t gdhd2_max_planes;
+	uint32_t gdhd2_vrr_min_hz;
+	uint32_t gdhd2_vrr_max_hz;
+	uint32_t gdhd2_reserved[4];
+} gdi_display_head_v2_desc_t;
+
+typedef struct gdi_display_plane_v2_desc {
+	uint32_t gdpd2_id;
+	uint32_t gdpd2_head_id;
+	uint32_t gdpd2_head_mask;
+	uint32_t gdpd2_flags;
+	uint32_t gdpd2_capabilities;
+	uint32_t gdpd2_formats[GDI_DISPLAY_V2_MAX_FORMATS];
+	uint32_t gdpd2_format_count;
+	uint32_t gdpd2_max_width;
+	uint32_t gdpd2_max_height;
+	uint32_t gdpd2_stride_align;
+	uint32_t gdpd2_scale_max_num;
+	uint32_t gdpd2_scale_max_den;
+	uint32_t gdpd2_rotation_mask;
+	uint32_t gdpd2_max_zorder;
+	uint32_t gdpd2_reserved[4];
+} gdi_display_plane_v2_desc_t;
+
+typedef struct gdi_ioc_display_topology_v2 {
+	uint32_t gdt2_size;
+	uint32_t gdt2_version;
+	uint32_t gdt2_generation;
+	uint32_t gdt2_powered;
+	uint32_t gdt2_flags;
+	uint32_t gdt2_connector_count;
+	uint32_t gdt2_encoder_count;
+	uint32_t gdt2_head_count;
+	uint32_t gdt2_plane_count;
+	uint32_t gdt2_reserved0;
+	gdi_display_connector_v2_desc_t
+	    gdt2_connectors[GDI_DISPLAY_V2_MAX_CONNECTORS];
+	gdi_display_encoder_v2_desc_t
+	    gdt2_encoders[GDI_DISPLAY_V2_MAX_ENCODERS];
+	gdi_display_head_v2_desc_t gdt2_heads[GDI_DISPLAY_V2_MAX_HEADS];
+	gdi_display_plane_v2_desc_t gdt2_planes[GDI_DISPLAY_V2_MAX_PLANES];
+	uint64_t gdt2_reserved1[4];
+} gdi_ioc_display_topology_v2_t;
+
+typedef struct gdi_display_mode_v2_desc {
+	uint32_t gdmd2_id;
+	uint32_t gdmd2_connector_id;
+	uint32_t gdmd2_flags;
+	uint32_t gdmd2_width;
+	uint32_t gdmd2_height;
+	uint32_t gdmd2_refresh_hz;
+	uint32_t gdmd2_pixel_clock_khz;
+	uint32_t gdmd2_htotal;
+	uint32_t gdmd2_hblank;
+	uint32_t gdmd2_hsync_start;
+	uint32_t gdmd2_hsync_end;
+	uint32_t gdmd2_vtotal;
+	uint32_t gdmd2_vblank;
+	uint32_t gdmd2_vsync_start;
+	uint32_t gdmd2_vsync_end;
+	uint32_t gdmd2_vic;
+	uint32_t gdmd2_bpc;
+	uint32_t gdmd2_color_space;
+	uint32_t gdmd2_colorimetry;
+	uint32_t gdmd2_vrr_min_hz;
+	uint32_t gdmd2_vrr_max_hz;
+	uint32_t gdmd2_link_rate_khz;
+	uint32_t gdmd2_reserved[4];
+} gdi_display_mode_v2_desc_t;
+
+typedef struct gdi_ioc_display_modes_v2 {
+	uint32_t gdm2_size;
+	uint32_t gdm2_version;
+	uint32_t gdm2_connector_id;
+	uint32_t gdm2_offset;
+	uint32_t gdm2_count;
+	uint32_t gdm2_total_count;
+	uint32_t gdm2_reserved0[2];
+	gdi_display_mode_v2_desc_t
+	    gdm2_modes[GDI_DISPLAY_V2_MODE_BATCH];
+} gdi_ioc_display_modes_v2_t;
+
+typedef struct gdi_display_head_v2_state {
+	uint32_t gdhs2_head_id;
+	uint32_t gdhs2_connector_id;
+	uint32_t gdhs2_mode_id;
+	uint32_t gdhs2_flags;
+	uint32_t gdhs2_color_space;
+	uint32_t gdhs2_colorimetry;
+	uint32_t gdhs2_transfer;
+	uint32_t gdhs2_bpc;
+	uint32_t gdhs2_vrr_min_hz;
+	uint32_t gdhs2_vrr_max_hz;
+	gdi_display_hdr_metadata_t gdhs2_hdr;
+	uint32_t gdhs2_reserved[4];
+} gdi_display_head_v2_state_t;
+
+typedef struct gdi_display_plane_v2_state {
+	uint32_t gdps2_plane_id;
+	uint32_t gdps2_head_id;
+	uint32_t gdps2_format;
+	uint32_t gdps2_flags;
+	uint32_t gdps2_bo_handle;
+	uint32_t gdps2_mode_id;
+	uint32_t gdps2_src_x;
+	uint32_t gdps2_src_y;
+	uint32_t gdps2_src_width;
+	uint32_t gdps2_src_height;
+	uint32_t gdps2_dst_x;
+	uint32_t gdps2_dst_y;
+	uint32_t gdps2_dst_width;
+	uint32_t gdps2_dst_height;
+	uint32_t gdps2_rotation;
+	uint32_t gdps2_alpha;
+	uint32_t gdps2_zorder;
+	uint32_t gdps2_color_space;
+	uint32_t gdps2_colorimetry;
+	uint32_t gdps2_transfer;
+	uint32_t gdps2_bpc;
+	uint64_t gdps2_stride;
+	uint64_t gdps2_offset;
+	uint64_t gdps2_modifier;
+	uint32_t gdps2_reserved[4];
+} gdi_display_plane_v2_state_t;
+
+typedef struct gdi_ioc_display_commit_v2 {
+	uint32_t gdc2_size;
+	uint32_t gdc2_version;
+	uint32_t gdc2_flags;
+	uint32_t gdc2_plane_count;
+	uint32_t gdc2_head_count;
+	uint32_t gdc2_dep_count;
+	uint32_t gdc2_handle;
+	uint32_t gdc2_commit_id;
+	uint32_t gdc2_state;
+	uint32_t gdc2_completion_fence_handle;
+	uint32_t gdc2_completion_fence_id;
+	uint32_t gdc2_release_fence_handle;
+	uint32_t gdc2_release_fence_id;
+	uint64_t gdc2_delay_ns;
+	uint64_t gdc2_timeout_ns;
+	uint64_t gdc2_dep_points[GDI_DISPLAY_MAX_DEPS];
+	uint32_t gdc2_dep_handles[GDI_DISPLAY_MAX_DEPS];
+	gdi_display_head_v2_state_t
+	    gdc2_heads[GDI_DISPLAY_V2_MAX_HEADS];
+	gdi_display_plane_v2_state_t
+	    gdc2_planes[GDI_DISPLAY_V2_MAX_PLANES];
+	uint32_t gdc2_reserved0;
+	uint32_t gdc2_reserved2;
+	uint64_t gdc2_reserved1[4];
+} gdi_ioc_display_commit_v2_t;
+
+typedef struct gdi_ioc_display_commit_query_v2 {
+	uint32_t gdcq2_size;
+	uint32_t gdcq2_version;
+	uint32_t gdcq2_handle;
+	uint32_t gdcq2_commit_id;
+	uint32_t gdcq2_state;
+	uint32_t gdcq2_flags;
+	uint32_t gdcq2_plane_count;
+	uint32_t gdcq2_head_count;
+	uint64_t gdcq2_reserved[4];
+} gdi_ioc_display_commit_query_v2_t;
+
+#define	GDI_IOC_DISPLAY_TOPOLOGY_V2	_IOWR('G', 0x61, \
+	    gdi_ioc_display_topology_v2_t)
+#define	GDI_IOC_DISPLAY_MODES_V2	_IOWR('G', 0x62, \
+	    gdi_ioc_display_modes_v2_t)
+#define	GDI_IOC_DISPLAY_COMMIT_V2	_IOWR('G', 0x63, \
+	    gdi_ioc_display_commit_v2_t)
+#define	GDI_IOC_DISPLAY_COMMIT_QUERY_V2	_IOWR('G', 0x65, \
+	    gdi_ioc_display_commit_query_v2_t)
 
 #define	GDI_IOC_DISPLAY_TOPOLOGY	_IOWR('G', 0x50, \
 	    gdi_ioc_display_topology_t)

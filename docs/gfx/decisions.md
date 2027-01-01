@@ -718,3 +718,40 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
 - Invalid display lease acquire flag combination: `EINVAL`
 - Unknown display lease handle: `EBADF`
 - Cross-provider display lease import: `EINVAL`
+
+
+## Full display contract v2 (implementation checkpoint)
+
+The restricted single-connector/head/plane display contract is retained only
+as the v1 compatibility subset. A versioned v2 display contract now exists in
+`gdi_display.h` and `gdi_display_provider.h` (provider version 4, display ops
+version 6) with:
+
+- capability-driven connector/encoder/head/plane topology up to 8 connectors,
+  8 encoders, 8 heads and 16 planes;
+- extended plane formats, modifiers, source/destination rectangles, scaling
+  limits, rotation, alpha/blending and z-order;
+- batched mode queries with CEA/DisplayID/HDR/VRR/color flags and explicit
+  timing/link fields;
+- atomic multi-plane and multi-head commits with HDR static metadata, color
+  space/colorimetry/transfer properties, VRR ranges and per-commit release
+  fences;
+- core structural validation plus provider hardware validation, with
+  capability-based fail-closed errors rather than a permanent restricted-path
+  check.
+
+The synthetic `vgfx` provider advertises the full v2 feature set and
+`gate_e_display_v2` covers topology, batched modes, multi-plane scaling/
+rotation/alpha/z-order, multi-head commits, extended formats, HDR/VRR and
+negative validation. `igfx` now builds its v2 topology from VBT connectors
+with capability descriptors and v2 modes from parsed EDID detailed timings,
+and implements a v2 primary-plane validation/commit path that selects the
+connector/DDI dynamically (DDI A/B HDMI) instead of the legacy selected
+connector/DDI B path. `igfx` advertises only the v2 capabilities its current
+hardware path implements; hardware multi-plane/scaling/HDR/VRR and DP link
+training remain follow-up work before full `I02`/`C10` claims.
+
+`gate_f_igfx_display_v2` is the hardware test for the igfx v2 query and
+dynamic primary commit path. Static validation (`cstyle`, `smatch`, kernel
+module builds, libgfx and test builds) passed; runtime validation awaits
+explicit approval for module loading/hardware execution.

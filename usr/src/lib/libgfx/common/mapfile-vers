@@ -40,14 +40,18 @@ SYMBOL_VERSION GDI_1.0 {
         gdi_queue_query;
         gdi_queue_destroy;
         gdi_display_topology;
+        gdi_display_topology_v2;
         gdi_display_modes;
+        gdi_display_modes_v2;
         gdi_display_audio;
         gdi_display_stats;
         gdi_display_owner_acquire;
         gdi_display_owner_release;
         gdi_display_owner_query;
         gdi_display_commit;
+        gdi_display_commit_v2;
         gdi_display_commit_query;
+        gdi_display_commit_query_v2;
         gdi_display_commit_destroy;
         gdi_display_set_power;
         gdi_display_reset;

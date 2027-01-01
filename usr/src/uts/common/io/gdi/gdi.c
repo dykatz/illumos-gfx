@@ -77,6 +77,7 @@ typedef struct gdi_scanout {
 	struct gdi_bo *gs_bo;
 	struct gdi_sync *gs_release_fence;
 	uint32_t gs_plane_id;
+	uint32_t gs_head_id;
 	uint32_t gs_commit_id;
 	boolean_t gs_active;
 } gdi_scanout_t;
@@ -108,6 +109,20 @@ typedef struct gdi_provider_inst {
 	    gpi_connectors[GDI_DISPLAY_MAX_CONNECTORS];
 	gdi_display_head_desc_t gpi_heads[GDI_DISPLAY_MAX_HEADS];
 	gdi_display_plane_desc_t gpi_planes[GDI_DISPLAY_MAX_PLANES];
+	uint32_t gpi_connector_count_v2;
+	uint32_t gpi_encoder_count_v2;
+	uint32_t gpi_head_count_v2;
+	uint32_t gpi_plane_count_v2;
+	uint32_t gpi_display_flags;
+	boolean_t gpi_has_display_v2;
+	gdi_display_connector_v2_desc_t
+	    gpi_connectors_v2[GDI_DISPLAY_V2_MAX_CONNECTORS];
+	gdi_display_encoder_v2_desc_t
+	    gpi_encoders_v2[GDI_DISPLAY_V2_MAX_ENCODERS];
+	gdi_display_head_v2_desc_t
+	    gpi_heads_v2[GDI_DISPLAY_V2_MAX_HEADS];
+	gdi_display_plane_v2_desc_t
+	    gpi_planes_v2[GDI_DISPLAY_V2_MAX_PLANES];
 	boolean_t gpi_has_display_ops;
 	gdi_display_ops_t gpi_display_ops;
 	void *gpi_display_priv;
@@ -123,7 +138,7 @@ typedef struct gdi_provider_inst {
 	uint64_t gpi_display_power_off_count;
 	uint64_t gpi_display_leases_revoked;
 	uint64_t gpi_display_events_dropped;
-	struct gdi_scanout gpi_scanouts[GDI_DISPLAY_MAX_PLANES];
+	struct gdi_scanout gpi_scanouts[GDI_DISPLAY_V2_MAX_PLANES];
 	struct gdi_display_lease *gpi_display_owner_lease;
 	uint32_t gpi_refcount;
 	boolean_t gpi_published;
@@ -364,8 +379,12 @@ typedef struct gdi_display_commit {
 	uint64_t gdc_delay_ns;
 	uint64_t gdc_owner_gen;
 	boolean_t gdc_provider_active;
+	boolean_t gdc_v2;
+	uint32_t gdc_head_count;
 	gdi_display_state_t gdc_state_snapshot;
+	gdi_display_state_v2_t gdc_state_v2;
 	gdi_bo_t *gdc_bos[GDI_DISPLAY_MAX_PLANES];
+	gdi_bo_t *gdc_bos_v2[GDI_DISPLAY_V2_MAX_PLANES];
 	gdi_sync_t *gdc_deps[GDI_DISPLAY_MAX_DEPS];
 	uint64_t gdc_dep_points[GDI_DISPLAY_MAX_DEPS];
 	gdi_sync_t *gdc_completion_fence;
@@ -558,14 +577,18 @@ static void gdi_display_event_pollwake_locked(gdi_provider_inst_t *);
 static int gdi_display_scanout_release_locked(gdi_provider_inst_t *,
     boolean_t);
 static int gdi_ioc_display_topology(dev_t, intptr_t, int);
+static int gdi_ioc_display_topology_v2(dev_t, intptr_t, int);
 static int gdi_ioc_display_modes(dev_t, intptr_t, int);
+static int gdi_ioc_display_modes_v2(dev_t, intptr_t, int);
 static int gdi_ioc_display_audio(dev_t, intptr_t, int);
 static int gdi_ioc_display_stats(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_acquire(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_release(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_query(dev_t, intptr_t, int);
 static int gdi_ioc_display_commit(dev_t, intptr_t, int);
+static int gdi_ioc_display_commit_v2(dev_t, intptr_t, int);
 static int gdi_ioc_display_commit_query(dev_t, intptr_t, int);
+static int gdi_ioc_display_commit_query_v2(dev_t, intptr_t, int);
 static int gdi_ioc_display_commit_destroy(dev_t, intptr_t, int);
 static int gdi_ioc_display_set_power(dev_t, intptr_t, int);
 static int gdi_ioc_display_reset(dev_t, intptr_t, int);
@@ -1085,6 +1108,9 @@ gdi_display_descs_validate(const gdi_display_provider_t *dprov)
 static int
 gdi_display_ops_validate(const gdi_display_ops_t *ops, void *priv)
 {
+	boolean_t any_v2;
+	boolean_t all_v2;
+
 	if (ops == NULL)
 		return (EINVAL);
 	if (ops->gdo_size != sizeof (*ops) ||
@@ -1097,6 +1123,160 @@ gdi_display_ops_validate(const gdi_display_ops_t *ops, void *priv)
 	if ((ops->gdo_audio_enable != NULL ||
 	    ops->gdo_audio_disable != NULL) && ops->gdo_get_audio == NULL)
 		return (EINVAL);
+	any_v2 = (ops->gdo_get_modes_v2 != NULL ||
+	    ops->gdo_validate_v2 != NULL || ops->gdo_commit_v2 != NULL);
+	all_v2 = (ops->gdo_get_modes_v2 != NULL &&
+	    ops->gdo_validate_v2 != NULL && ops->gdo_commit_v2 != NULL);
+	if (any_v2 && !all_v2)
+		return (EINVAL);
+	return (0);
+}
+
+static int
+gdi_display_v2_descs_validate(const gdi_display_provider_t *dprov)
+{
+	const gdi_display_connector_v2_desc_t *c;
+	const gdi_display_encoder_v2_desc_t *e;
+	const gdi_display_head_v2_desc_t *h;
+	const gdi_display_plane_v2_desc_t *pl;
+	uint32_t i;
+	uint32_t j;
+	uint32_t k;
+	uint32_t mask;
+
+	if (dprov->gdp_connectors_v2 == NULL &&
+	    dprov->gdp_encoders_v2 == NULL &&
+	    dprov->gdp_heads_v2 == NULL &&
+	    dprov->gdp_planes_v2 == NULL &&
+	    dprov->gdp_connector_count_v2 == 0 &&
+	    dprov->gdp_encoder_count_v2 == 0 &&
+	    dprov->gdp_head_count_v2 == 0 &&
+	    dprov->gdp_plane_count_v2 == 0 &&
+	    dprov->gdp_display_flags == 0)
+		return (0);
+	if (dprov->gdp_connectors_v2 == NULL ||
+	    dprov->gdp_connector_count_v2 == 0 ||
+	    dprov->gdp_connector_count_v2 >
+	    GDI_DISPLAY_V2_MAX_CONNECTORS ||
+	    dprov->gdp_encoders_v2 == NULL ||
+	    dprov->gdp_encoder_count_v2 == 0 ||
+	    dprov->gdp_encoder_count_v2 > GDI_DISPLAY_V2_MAX_ENCODERS ||
+	    dprov->gdp_heads_v2 == NULL ||
+	    dprov->gdp_head_count_v2 == 0 ||
+	    dprov->gdp_head_count_v2 > GDI_DISPLAY_V2_MAX_HEADS ||
+	    dprov->gdp_planes_v2 == NULL ||
+	    dprov->gdp_plane_count_v2 == 0 ||
+	    dprov->gdp_plane_count_v2 > GDI_DISPLAY_V2_MAX_PLANES ||
+	    (dprov->gdp_display_flags & ~GDI_DISPLAY_CAP_MASK) != 0 ||
+	    dprov->gdp_ops == NULL ||
+	    dprov->gdp_ops->gdo_get_modes_v2 == NULL ||
+	    dprov->gdp_ops->gdo_validate_v2 == NULL ||
+	    dprov->gdp_ops->gdo_commit_v2 == NULL)
+		return (EINVAL);
+	for (i = 0; i < dprov->gdp_connector_count_v2; i++) {
+		c = &dprov->gdp_connectors_v2[i];
+		if (c->gdcd2_id != i ||
+		    c->gdcd2_type < GDI_DISPLAY_CONNECTOR_VIRTUAL ||
+		    c->gdcd2_type > GDI_DISPLAY_CONNECTOR_DSI ||
+		    c->gdcd2_status > GDI_DISPLAY_CONNECTOR_UNKNOWN ||
+		    (c->gdcd2_capabilities & ~GDI_CONNECTOR_CAP_MASK) != 0 ||
+		    c->gdcd2_name[0] == '\0' ||
+		    strnlen(c->gdcd2_name, GDI_DISPLAY_NAME_MAX) >=
+		    GDI_DISPLAY_NAME_MAX)
+			return (EINVAL);
+		if ((c->gdcd2_capabilities & GDI_CONNECTOR_CAP_VRR) != 0) {
+			if (c->gdcd2_vrr_min_hz == 0 ||
+			    c->gdcd2_vrr_max_hz < c->gdcd2_vrr_min_hz)
+				return (EINVAL);
+		} else if (c->gdcd2_vrr_min_hz != 0 ||
+		    c->gdcd2_vrr_max_hz != 0) {
+			return (EINVAL);
+		}
+		for (j = 0; j < 4; j++) {
+			if (c->gdcd2_reserved[j] != 0)
+				return (EINVAL);
+		}
+	}
+	for (i = 0; i < dprov->gdp_encoder_count_v2; i++) {
+		e = &dprov->gdp_encoders_v2[i];
+		if (e->gdde2_id != i ||
+		    e->gdde2_type < GDI_ENCODER_TYPE_HDMI ||
+		    e->gdde2_type > GDI_ENCODER_TYPE_VIRTUAL ||
+		    e->gdde2_connector_id >=
+		    dprov->gdp_connector_count_v2 ||
+		    (e->gdde2_capabilities & ~GDI_CONNECTOR_CAP_MASK) != 0)
+			return (EINVAL);
+		for (j = 0; j < 4; j++) {
+			if (e->gdde2_reserved[j] != 0)
+				return (EINVAL);
+		}
+	}
+	for (i = 0; i < dprov->gdp_head_count_v2; i++) {
+		h = &dprov->gdp_heads_v2[i];
+		if (h->gdhd2_id != i ||
+		    h->gdhd2_connector_id >=
+		    dprov->gdp_connector_count_v2 ||
+		    h->gdhd2_encoder_id >=
+		    dprov->gdp_encoder_count_v2 ||
+		    (h->gdhd2_capabilities & ~GDI_HEAD_CAP_MASK) != 0 ||
+		    h->gdhd2_max_width == 0 || h->gdhd2_max_height == 0 ||
+		    h->gdhd2_max_pixel_clock_khz == 0 ||
+		    h->gdhd2_max_planes == 0 ||
+		    h->gdhd2_max_planes > GDI_DISPLAY_V2_MAX_PLANES)
+			return (EINVAL);
+		e = &dprov->gdp_encoders_v2[h->gdhd2_encoder_id];
+		if (e->gdde2_connector_id != h->gdhd2_connector_id)
+			return (EINVAL);
+		if ((h->gdhd2_capabilities & GDI_HEAD_CAP_VRR) != 0) {
+			if (h->gdhd2_vrr_min_hz == 0 ||
+			    h->gdhd2_vrr_max_hz < h->gdhd2_vrr_min_hz)
+				return (EINVAL);
+		} else if (h->gdhd2_vrr_min_hz != 0 ||
+		    h->gdhd2_vrr_max_hz != 0) {
+			return (EINVAL);
+		}
+		for (j = 0; j < 4; j++) {
+			if (h->gdhd2_reserved[j] != 0)
+				return (EINVAL);
+		}
+	}
+	mask = (1U << dprov->gdp_head_count_v2) - 1U;
+	for (i = 0; i < dprov->gdp_plane_count_v2; i++) {
+		pl = &dprov->gdp_planes_v2[i];
+		if (pl->gdpd2_id != i ||
+		    pl->gdpd2_head_id >= dprov->gdp_head_count_v2 ||
+		    pl->gdpd2_head_mask == 0 ||
+		    (pl->gdpd2_head_mask & ~mask) != 0 ||
+		    (pl->gdpd2_head_mask & (1U << pl->gdpd2_head_id)) == 0 ||
+		    (pl->gdpd2_flags & ~GDI_DISPLAY_PLANE_FLAGS_MASK) != 0 ||
+		    (pl->gdpd2_capabilities & ~GDI_PLANE_CAP_MASK) != 0 ||
+		    pl->gdpd2_format_count == 0 ||
+		    pl->gdpd2_format_count > GDI_DISPLAY_V2_MAX_FORMATS ||
+		    pl->gdpd2_max_width == 0 || pl->gdpd2_max_height == 0 ||
+		    (pl->gdpd2_stride_align != 0 &&
+		    (pl->gdpd2_stride_align &
+		    (pl->gdpd2_stride_align - 1)) != 0) ||
+		    pl->gdpd2_scale_max_num == 0 ||
+		    pl->gdpd2_scale_max_den == 0 ||
+		    (pl->gdpd2_rotation_mask & ~((1U << 9) - 1U)) != 0 ||
+		    pl->gdpd2_max_zorder == 0)
+			return (EINVAL);
+		for (j = 0; j < 4; j++) {
+			if (pl->gdpd2_reserved[j] != 0)
+				return (EINVAL);
+		}
+		for (j = 0; j < pl->gdpd2_format_count; j++) {
+			uint32_t fmt = pl->gdpd2_formats[j];
+
+			if (fmt == 0 || (fmt & (fmt - 1)) != 0 ||
+			    (fmt & ~GDI_FORMAT_ALL_MASK) != 0)
+				return (EINVAL);
+			for (k = 0; k < j; k++) {
+				if (pl->gdpd2_formats[k] == fmt)
+					return (EINVAL);
+			}
+		}
+	}
 	return (0);
 }
 
@@ -1134,6 +1314,8 @@ gdi_provider_register_common(gdi_provider_role_t role, const void *desc,
 		if (error == 0)
 			error = gdi_display_ops_validate(dprov->gdp_ops,
 			    dprov->gdp_priv);
+		if (error == 0)
+			error = gdi_display_v2_descs_validate(dprov);
 	}
 	if (error != 0)
 		return (error);
@@ -1192,6 +1374,32 @@ gdi_provider_register_common(gdi_provider_role_t role, const void *desc,
 		    dprov->gdp_head_count * sizeof (gdi_display_head_desc_t));
 		(void) memcpy(p->gpi_planes, dprov->gdp_planes,
 		    dprov->gdp_plane_count * sizeof (gdi_display_plane_desc_t));
+		if (dprov->gdp_connectors_v2 != NULL) {
+			p->gpi_has_display_v2 = B_TRUE;
+			p->gpi_connector_count_v2 =
+			    dprov->gdp_connector_count_v2;
+			p->gpi_encoder_count_v2 =
+			    dprov->gdp_encoder_count_v2;
+			p->gpi_head_count_v2 = dprov->gdp_head_count_v2;
+			p->gpi_plane_count_v2 = dprov->gdp_plane_count_v2;
+			p->gpi_display_flags = dprov->gdp_display_flags;
+			(void) memcpy(p->gpi_connectors_v2,
+			    dprov->gdp_connectors_v2,
+			    dprov->gdp_connector_count_v2 *
+			    sizeof (gdi_display_connector_v2_desc_t));
+			(void) memcpy(p->gpi_encoders_v2,
+			    dprov->gdp_encoders_v2,
+			    dprov->gdp_encoder_count_v2 *
+			    sizeof (gdi_display_encoder_v2_desc_t));
+			(void) memcpy(p->gpi_heads_v2,
+			    dprov->gdp_heads_v2,
+			    dprov->gdp_head_count_v2 *
+			    sizeof (gdi_display_head_v2_desc_t));
+			(void) memcpy(p->gpi_planes_v2,
+			    dprov->gdp_planes_v2,
+			    dprov->gdp_plane_count_v2 *
+			    sizeof (gdi_display_plane_v2_desc_t));
+		}
 		if (dprov->gdp_ops != NULL) {
 			p->gpi_has_display_ops = B_TRUE;
 			p->gpi_display_ops = *dprov->gdp_ops;
@@ -1345,33 +1553,63 @@ gdi_display_provider_unregister(const gdi_display_provider_t *provider)
 	    provider));
 }
 
+static uint32_t
+gdi_display_head_connector_locked(gdi_provider_inst_t *p, uint32_t head_id)
+{
+	uint32_t j;
+
+	if (p->gpi_has_display_v2) {
+		for (j = 0; j < p->gpi_head_count_v2; j++) {
+			if (p->gpi_heads_v2[j].gdhd2_id == head_id)
+				return (p->gpi_heads_v2[j].gdhd2_connector_id);
+		}
+	}
+	for (j = 0; j < p->gpi_head_count; j++) {
+		if (p->gpi_heads[j].gdhd_id == head_id)
+			return (p->gpi_heads[j].gdhd_connector_id);
+	}
+	return (UINT32_MAX);
+}
+
+static uint32_t
+gdi_display_plane_head_locked(gdi_provider_inst_t *p, uint32_t plane_id)
+{
+	uint32_t j;
+
+	if (p->gpi_has_display_v2) {
+		for (j = 0; j < p->gpi_plane_count_v2; j++) {
+			if (p->gpi_planes_v2[j].gdpd2_id == plane_id)
+				return (p->gpi_planes_v2[j].gdpd2_head_id);
+		}
+	}
+	for (j = 0; j < p->gpi_plane_count; j++) {
+		if (p->gpi_planes[j].gdpd_id == plane_id)
+			return (p->gpi_planes[j].gdpd_head_id);
+	}
+	return (UINT32_MAX);
+}
+
 static boolean_t
 gdi_display_connector_scanout_locked(gdi_provider_inst_t *p,
     uint32_t connector_id)
 {
 	uint32_t i;
-	uint32_t j;
-	uint32_t head_id = UINT32_MAX;
+	uint32_t head_id;
 
-	for (i = 0; i < p->gpi_scanout_count; i++) {
+	for (i = 0; i < GDI_DISPLAY_V2_MAX_PLANES; i++) {
 		gdi_scanout_t *gs = &p->gpi_scanouts[i];
 
 		if (!gs->gs_active)
 			continue;
-		head_id = UINT32_MAX;
-		for (j = 0; j < p->gpi_plane_count; j++) {
-			if (p->gpi_planes[j].gdpd_id == gs->gs_plane_id) {
-				head_id = p->gpi_planes[j].gdpd_head_id;
-				break;
-			}
-		}
+		head_id = gs->gs_head_id;
+		if (head_id == UINT32_MAX)
+			head_id = gdi_display_plane_head_locked(p,
+			    gs->gs_plane_id);
 		if (head_id == UINT32_MAX)
 			continue;
-		for (j = 0; j < p->gpi_head_count; j++) {
-			if (p->gpi_heads[j].gdhd_id == head_id &&
-			    p->gpi_heads[j].gdhd_connector_id == connector_id)
-				return (B_TRUE);
-		}
+		if (gdi_display_head_connector_locked(p, head_id) ==
+		    connector_id)
+			return (B_TRUE);
 	}
 	return (B_FALSE);
 }
@@ -1381,27 +1619,21 @@ gdi_display_connector_commit_locked(gdi_provider_inst_t *p,
     gdi_display_commit_t *commit, uint32_t connector_id)
 {
 	uint32_t i;
-	uint32_t j;
-	uint32_t plane_id;
 	uint32_t head_id;
 
 	for (i = 0; i < commit->gdc_plane_count; i++) {
-		plane_id = commit->gdc_state_snapshot.gds_planes[i].
-		    gdsp_plane_id;
-		head_id = UINT32_MAX;
-		for (j = 0; j < p->gpi_plane_count; j++) {
-			if (p->gpi_planes[j].gdpd_id == plane_id) {
-				head_id = p->gpi_planes[j].gdpd_head_id;
-				break;
-			}
+		if (commit->gdc_v2) {
+			head_id = commit->gdc_state_v2.gds2_planes[i].
+			    gdsp2_head_id;
+		} else {
+			head_id = commit->gdc_state_snapshot.gds_planes[i].
+			    gdsp_head_id;
 		}
 		if (head_id == UINT32_MAX)
 			continue;
-		for (j = 0; j < p->gpi_head_count; j++) {
-			if (p->gpi_heads[j].gdhd_id == head_id &&
-			    p->gpi_heads[j].gdhd_connector_id == connector_id)
-				return (B_TRUE);
-		}
+		if (gdi_display_head_connector_locked(p, head_id) ==
+		    connector_id)
+			return (B_TRUE);
 	}
 	return (B_FALSE);
 }
@@ -1482,6 +1714,16 @@ gdi_display_provider_connector_changed(const gdi_display_provider_t *provider,
 		gdi_display_event_post_locked(p,
 		    GDI_DISPLAY_EVENT_CONNECTOR_CHANGED, connector_id,
 		    status, old_status);
+	}
+	if (p->gpi_has_display_v2) {
+		for (i = 0; i < p->gpi_connector_count_v2; i++) {
+			if (p->gpi_connectors_v2[i].gdcd2_id ==
+			    connector_id) {
+				p->gpi_connectors_v2[i].gdcd2_status =
+				    status;
+				break;
+			}
+		}
 	}
 	if (status != GDI_DISPLAY_CONNECTOR_CONNECTED) {
 		if (gdi_display_connector_scanout_locked(p, connector_id)) {
@@ -5567,11 +5809,60 @@ gdi_display_event_pollwake_locked(gdi_provider_inst_t *provider)
 	}
 }
 
+static boolean_t
+gdi_display_scanout_has_commit_locked(gdi_provider_inst_t *provider,
+    uint64_t commit_id)
+{
+	uint32_t i;
+
+	for (i = 0; i < GDI_DISPLAY_V2_MAX_PLANES; i++) {
+		if (provider->gpi_scanouts[i].gs_active &&
+		    provider->gpi_scanouts[i].gs_commit_id == commit_id)
+			return (B_TRUE);
+	}
+	return (B_FALSE);
+}
+
+static void
+gdi_display_scanout_release_entry_locked(gdi_provider_inst_t *provider,
+    gdi_scanout_t *gs)
+{
+	gdi_sync_t *fence;
+	uint64_t commit_id;
+
+	if (!gs->gs_active)
+		return;
+	commit_id = gs->gs_commit_id;
+	fence = gs->gs_release_fence;
+	gs->gs_active = B_FALSE;
+	gs->gs_plane_id = 0;
+	gs->gs_head_id = UINT32_MAX;
+	gs->gs_commit_id = 0;
+	gs->gs_release_fence = NULL;
+	if (gs->gs_bo != NULL) {
+		if (gs->gs_bo->gbo_scanout_count > 0)
+			gs->gs_bo->gbo_scanout_count--;
+		gdi_bo_release_locked(gs->gs_bo);
+		gs->gs_bo = NULL;
+	}
+	if (provider->gpi_scanout_count > 0)
+		provider->gpi_scanout_count--;
+	if (fence != NULL) {
+		if (!gdi_display_scanout_has_commit_locked(provider,
+		    commit_id)) {
+			gdi_sync_fence_signal_locked(fence);
+			gdi_display_event_post_locked(provider,
+			    GDI_DISPLAY_EVENT_SCANOUT_RELEASE,
+			    commit_id, 0, 0);
+		}
+		gdi_sync_release_locked(fence);
+	}
+}
+
 static int
 gdi_display_scanout_release_locked(gdi_provider_inst_t *provider,
     boolean_t quiesced)
 {
-	gdi_scanout_t *gs;
 	uint32_t i;
 
 	if (provider->gpi_scanout_count == 0)
@@ -5584,30 +5875,9 @@ gdi_display_scanout_release_locked(gdi_provider_inst_t *provider,
 				return (EIO);
 		}
 	}
-	for (i = 0; i < GDI_DISPLAY_MAX_PLANES; i++) {
-		gs = &provider->gpi_scanouts[i];
-		if (!gs->gs_active)
-			continue;
-		gs->gs_active = B_FALSE;
-		if (gs->gs_release_fence != NULL) {
-			gdi_sync_fence_signal_locked(gs->gs_release_fence);
-			gdi_display_event_post_locked(provider,
-			    GDI_DISPLAY_EVENT_SCANOUT_RELEASE,
-			    gs->gs_commit_id, 0, 0);
-			gdi_sync_release_locked(gs->gs_release_fence);
-			gs->gs_release_fence = NULL;
-		}
-		if (gs->gs_bo != NULL) {
-			if (gs->gs_bo->gbo_scanout_count > 0)
-				gs->gs_bo->gbo_scanout_count--;
-			gdi_bo_release_locked(gs->gs_bo);
-			gs->gs_bo = NULL;
-		}
-		if (provider->gpi_scanout_count > 0)
-			provider->gpi_scanout_count--;
-		gs->gs_plane_id = 0;
-		gs->gs_commit_id = 0;
-	}
+	for (i = 0; i < GDI_DISPLAY_V2_MAX_PLANES; i++)
+		gdi_display_scanout_release_entry_locked(provider,
+		    &provider->gpi_scanouts[i]);
 	return (0);
 }
 
@@ -5618,7 +5888,7 @@ gdi_display_scanout_find_locked(gdi_provider_inst_t *provider,
 	gdi_scanout_t *gs;
 	uint32_t i;
 
-	for (i = 0; i < GDI_DISPLAY_MAX_PLANES; i++) {
+	for (i = 0; i < GDI_DISPLAY_V2_MAX_PLANES; i++) {
 		gs = &provider->gpi_scanouts[i];
 		if (gs->gs_active && gs->gs_plane_id == plane_id)
 			return (gs);
@@ -5632,7 +5902,7 @@ gdi_display_scanout_alloc_locked(gdi_provider_inst_t *provider)
 	gdi_scanout_t *gs;
 	uint32_t i;
 
-	for (i = 0; i < GDI_DISPLAY_MAX_PLANES; i++) {
+	for (i = 0; i < GDI_DISPLAY_V2_MAX_PLANES; i++) {
 		gs = &provider->gpi_scanouts[i];
 		if (!gs->gs_active)
 			return (gs);
@@ -5641,14 +5911,51 @@ gdi_display_scanout_alloc_locked(gdi_provider_inst_t *provider)
 }
 
 static void
+gdi_display_scanout_install_locked(gdi_provider_inst_t *provider,
+    uint32_t plane_id, uint32_t head_id, gdi_bo_t *bo, uint32_t commit_id,
+    gdi_sync_t *release_fence)
+{
+	gdi_scanout_t *gs;
+
+	gs = gdi_display_scanout_find_locked(provider, plane_id);
+	if (gs != NULL)
+		gdi_display_scanout_release_entry_locked(provider, gs);
+	gs = gdi_display_scanout_alloc_locked(provider);
+	if (gs == NULL)
+		return;
+	gs->gs_active = B_TRUE;
+	gs->gs_plane_id = plane_id;
+	gs->gs_head_id = head_id;
+	gs->gs_commit_id = commit_id;
+	gs->gs_bo = bo;
+	if (gs->gs_bo != NULL) {
+		gdi_bo_hold_locked(gs->gs_bo);
+		gs->gs_bo->gbo_scanout_count++;
+	}
+	gs->gs_release_fence = release_fence;
+	if (gs->gs_release_fence != NULL)
+		gdi_sync_hold_locked(gs->gs_release_fence);
+	provider->gpi_scanout_count++;
+}
+
+static void
 gdi_display_commit_drop_refs_locked(gdi_display_commit_t *commit)
 {
 	uint32_t i;
 
-	for (i = 0; i < commit->gdc_plane_count; i++) {
-		if (commit->gdc_bos[i] != NULL) {
-			gdi_bo_release_locked(commit->gdc_bos[i]);
-			commit->gdc_bos[i] = NULL;
+	if (commit->gdc_v2) {
+		for (i = 0; i < commit->gdc_plane_count; i++) {
+			if (commit->gdc_bos_v2[i] != NULL) {
+				gdi_bo_release_locked(commit->gdc_bos_v2[i]);
+				commit->gdc_bos_v2[i] = NULL;
+			}
+		}
+	} else {
+		for (i = 0; i < commit->gdc_plane_count; i++) {
+			if (commit->gdc_bos[i] != NULL) {
+				gdi_bo_release_locked(commit->gdc_bos[i]);
+				commit->gdc_bos[i] = NULL;
+			}
 		}
 	}
 	for (i = 0; i < commit->gdc_dep_count; i++) {
@@ -5697,9 +6004,10 @@ gdi_display_commit_complete_locked(gdi_display_commit_t *commit,
     boolean_t success)
 {
 	gdi_provider_inst_t *provider = commit->gdc_provider;
-	gdi_scanout_t *gs;
 	uint32_t i;
 	uint32_t plane_id;
+	uint32_t head_id;
+	gdi_bo_t *bo;
 
 	if (commit->gdc_state != GDI_DISPLAY_STATE_ACTIVE ||
 	    !commit->gdc_provider_active) {
@@ -5714,44 +6022,22 @@ gdi_display_commit_complete_locked(gdi_display_commit_t *commit,
 	commit->gdc_state = GDI_DISPLAY_STATE_COMPLETED;
 	provider->gpi_display_commits_completed++;
 	for (i = 0; i < commit->gdc_plane_count; i++) {
-		plane_id = commit->gdc_state_snapshot.gds_planes[i].
-		    gdsp_plane_id;
-		gs = gdi_display_scanout_find_locked(provider, plane_id);
-		if (gs != NULL) {
-			if (gs->gs_release_fence != NULL) {
-				gdi_sync_fence_signal_locked(
-				    gs->gs_release_fence);
-				gdi_display_event_post_locked(provider,
-				    GDI_DISPLAY_EVENT_SCANOUT_RELEASE,
-				    gs->gs_commit_id, 0, 0);
-				gdi_sync_release_locked(
-				    gs->gs_release_fence);
-				gs->gs_release_fence = NULL;
-			}
-			if (gs->gs_bo != NULL) {
-				if (gs->gs_bo->gbo_scanout_count > 0)
-					gs->gs_bo->gbo_scanout_count--;
-				gdi_bo_release_locked(gs->gs_bo);
-				gs->gs_bo = NULL;
-			}
-			if (provider->gpi_scanout_count > 0)
-				provider->gpi_scanout_count--;
-			gs->gs_active = B_FALSE;
+		if (commit->gdc_v2) {
+			plane_id = commit->gdc_state_v2.gds2_planes[i].
+			    gdsp2_plane_id;
+			head_id = commit->gdc_state_v2.gds2_planes[i].
+			    gdsp2_head_id;
+			bo = commit->gdc_bos_v2[i];
+		} else {
+			plane_id = commit->gdc_state_snapshot.gds_planes[i].
+			    gdsp_plane_id;
+			head_id = commit->gdc_state_snapshot.gds_planes[i].
+			    gdsp_head_id;
+			bo = commit->gdc_bos[i];
 		}
-		gs = gdi_display_scanout_alloc_locked(provider);
-		if (gs == NULL)
-			continue;
-		gs->gs_active = B_TRUE;
-		gs->gs_plane_id = plane_id;
-		gs->gs_commit_id = commit->gdc_id;
-		gs->gs_bo = commit->gdc_bos[i];
-		if (gs->gs_bo != NULL) {
-			gdi_bo_hold_locked(gs->gs_bo);
-			gs->gs_bo->gbo_scanout_count++;
-		}
-		gs->gs_release_fence = commit->gdc_release_fence;
-		gdi_sync_hold_locked(gs->gs_release_fence);
-		provider->gpi_scanout_count++;
+		gdi_display_scanout_install_locked(provider, plane_id,
+		    head_id, bo, commit->gdc_id,
+		    commit->gdc_release_fence);
 	}
 	gdi_sync_fence_signal_locked(commit->gdc_completion_fence);
 	gdi_display_event_post_locked(provider,
@@ -5794,10 +6080,17 @@ gdi_display_activate_locked(gdi_display_commit_t *commit)
 	}
 	commit->gdc_state = GDI_DISPLAY_STATE_ACTIVE;
 	commit->gdc_provider_active = B_TRUE;
-	error = provider->gpi_display_ops.gdo_commit(
-	    provider->gpi_display_priv, (uint64_t)commit->gdc_id,
-	    &commit->gdc_state_snapshot, commit->gdc_flags,
-	    commit->gdc_delay_ns);
+	if (commit->gdc_v2) {
+		error = provider->gpi_display_ops.gdo_commit_v2(
+		    provider->gpi_display_priv, (uint64_t)commit->gdc_id,
+		    &commit->gdc_state_v2, commit->gdc_flags,
+		    commit->gdc_delay_ns);
+	} else {
+		error = provider->gpi_display_ops.gdo_commit(
+		    provider->gpi_display_priv, (uint64_t)commit->gdc_id,
+		    &commit->gdc_state_snapshot, commit->gdc_flags,
+		    commit->gdc_delay_ns);
+	}
 	if (error != 0) {
 		commit->gdc_provider_active = B_FALSE;
 		gdi_display_commit_terminalize_locked(commit, B_TRUE);
@@ -6088,6 +6381,201 @@ gdi_ioc_display_modes(dev_t dev, intptr_t arg, int mode)
 	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
 		return (EFAULT);
 	return (0);
+}
+
+static int
+gdi_ioc_display_topology_v2(dev_t dev, intptr_t arg, int mode)
+{
+	gdi_ioc_display_topology_v2_t *ent;
+	gdi_open_t *op;
+	gdi_provider_inst_t *p;
+	int error;
+
+	ent = kmem_zalloc(sizeof (*ent), KM_SLEEP);
+	if (ent == NULL)
+		return (ENOMEM);
+	if (ddi_copyin((void *)arg, ent, sizeof (*ent), mode) != 0) {
+		kmem_free(ent, sizeof (*ent));
+		return (EFAULT);
+	}
+	if (ent->gdt2_size != sizeof (*ent) ||
+	    ent->gdt2_version != GDI_DISPLAY_V2_VERSION ||
+	    ent->gdt2_reserved0 != 0 ||
+	    ent->gdt2_reserved1[0] != 0 || ent->gdt2_reserved1[1] != 0 ||
+	    ent->gdt2_reserved1[2] != 0 || ent->gdt2_reserved1[3] != 0) {
+		kmem_free(ent, sizeof (*ent));
+		return (EINVAL);
+	}
+	mutex_enter(&gdi_lock);
+	op = gdi_open_find_locked(getminor(dev));
+	error = gdi_open_display_role_locked(op);
+	if (error == 0 && op->go_provider->gpi_withdrawn)
+		error = ENXIO;
+	if (error == 0 && !op->go_provider->gpi_has_display_v2)
+		error = ENOTSUP;
+	if (error != 0) {
+		mutex_exit(&gdi_lock);
+		kmem_free(ent, sizeof (*ent));
+		return (error);
+	}
+	p = op->go_provider;
+	(void) memset(ent, 0, sizeof (*ent));
+	ent->gdt2_size = sizeof (*ent);
+	ent->gdt2_version = GDI_DISPLAY_V2_VERSION;
+	ent->gdt2_generation = (uint32_t)gdi_display_topology_gen;
+	ent->gdt2_powered = p->gpi_display_powered ? 1U : 0U;
+	ent->gdt2_flags = p->gpi_display_flags;
+	ent->gdt2_connector_count = p->gpi_connector_count_v2;
+	ent->gdt2_encoder_count = p->gpi_encoder_count_v2;
+	ent->gdt2_head_count = p->gpi_head_count_v2;
+	ent->gdt2_plane_count = p->gpi_plane_count_v2;
+	(void) memcpy(ent->gdt2_connectors, p->gpi_connectors_v2,
+	    p->gpi_connector_count_v2 *
+	    sizeof (gdi_display_connector_v2_desc_t));
+	(void) memcpy(ent->gdt2_encoders, p->gpi_encoders_v2,
+	    p->gpi_encoder_count_v2 *
+	    sizeof (gdi_display_encoder_v2_desc_t));
+	(void) memcpy(ent->gdt2_heads, p->gpi_heads_v2,
+	    p->gpi_head_count_v2 *
+	    sizeof (gdi_display_head_v2_desc_t));
+	(void) memcpy(ent->gdt2_planes, p->gpi_planes_v2,
+	    p->gpi_plane_count_v2 *
+	    sizeof (gdi_display_plane_v2_desc_t));
+	mutex_exit(&gdi_lock);
+
+	if (ddi_copyout(ent, (void *)arg, sizeof (*ent), mode) != 0)
+		error = EFAULT;
+	kmem_free(ent, sizeof (*ent));
+	return (error);
+}
+
+static int
+gdi_display_mode_v2_validate(const gdi_display_mode_v2_desc_t *m,
+    uint32_t connector_id, uint32_t index)
+{
+	if (m->gdmd2_id != index ||
+	    m->gdmd2_connector_id != connector_id ||
+	    (m->gdmd2_flags & ~GDI_DISPLAY_MODE_V2_FLAGS_MASK) != 0 ||
+	    m->gdmd2_width == 0 || m->gdmd2_height == 0 ||
+	    m->gdmd2_htotal <= m->gdmd2_width ||
+	    m->gdmd2_vtotal <= m->gdmd2_height ||
+	    m->gdmd2_hblank != m->gdmd2_htotal - m->gdmd2_width ||
+	    m->gdmd2_vblank != m->gdmd2_vtotal - m->gdmd2_height ||
+	    m->gdmd2_hsync_start < m->gdmd2_width ||
+	    m->gdmd2_hsync_end <= m->gdmd2_hsync_start ||
+	    m->gdmd2_hsync_end > m->gdmd2_htotal ||
+	    m->gdmd2_vsync_start < m->gdmd2_height ||
+	    m->gdmd2_vsync_end <= m->gdmd2_vsync_start ||
+	    m->gdmd2_vsync_end > m->gdmd2_vtotal ||
+	    m->gdmd2_pixel_clock_khz == 0 ||
+	    m->gdmd2_refresh_hz == 0 ||
+	    (m->gdmd2_bpc != 0 && m->gdmd2_bpc != 8 &&
+	    m->gdmd2_bpc != 10 && m->gdmd2_bpc != 12 &&
+	    m->gdmd2_bpc != 16) ||
+	    (m->gdmd2_color_space & ~GDI_COLOR_SPACE_MASK) != 0 ||
+	    (m->gdmd2_colorimetry & ~GDI_COLORIMETRY_MASK) != 0 ||
+	    m->gdmd2_vic > 255U ||
+	    ((m->gdmd2_flags & GDI_DISPLAY_MODE_V2_FLAG_VRR) != 0 ?
+	    (m->gdmd2_vrr_min_hz == 0 ||
+	    m->gdmd2_vrr_max_hz < m->gdmd2_vrr_min_hz) :
+	    (m->gdmd2_vrr_min_hz != 0 || m->gdmd2_vrr_max_hz != 0)) ||
+	    m->gdmd2_reserved[0] != 0 || m->gdmd2_reserved[1] != 0 ||
+	    m->gdmd2_reserved[2] != 0 || m->gdmd2_reserved[3] != 0)
+		return (EIO);
+	return (0);
+}
+
+static int
+gdi_ioc_display_modes_v2(dev_t dev, intptr_t arg, int mode)
+{
+	gdi_ioc_display_modes_v2_t *ent;
+	gdi_open_t *op;
+	gdi_provider_inst_t *p;
+	uint32_t i;
+	uint32_t total = 0;
+	uint32_t count;
+	int error = 0;
+	boolean_t found = B_FALSE;
+
+	ent = kmem_zalloc(sizeof (*ent), KM_SLEEP);
+	if (ent == NULL)
+		return (ENOMEM);
+	if (ddi_copyin((void *)arg, ent, sizeof (*ent), mode) != 0) {
+		kmem_free(ent, sizeof (*ent));
+		return (EFAULT);
+	}
+	if (ent->gdm2_size != sizeof (*ent) ||
+	    ent->gdm2_version != GDI_DISPLAY_V2_VERSION ||
+	    ent->gdm2_offset > GDI_DISPLAY_V2_MAX_MODES ||
+	    ent->gdm2_count == 0 ||
+	    ent->gdm2_count > GDI_DISPLAY_V2_MODE_BATCH ||
+	    ent->gdm2_reserved0[0] != 0 ||
+	    ent->gdm2_reserved0[1] != 0) {
+		kmem_free(ent, sizeof (*ent));
+		return (EINVAL);
+	}
+	mutex_enter(&gdi_lock);
+	op = gdi_open_find_locked(getminor(dev));
+	error = gdi_open_display_role_locked(op);
+	if (error == 0 && op->go_provider->gpi_withdrawn)
+		error = ENXIO;
+	if (error == 0 && !op->go_provider->gpi_has_display_v2)
+		error = ENOTSUP;
+	if (error != 0) {
+		mutex_exit(&gdi_lock);
+		kmem_free(ent, sizeof (*ent));
+		return (error);
+	}
+	p = op->go_provider;
+	for (i = 0; i < p->gpi_connector_count_v2; i++) {
+		if (p->gpi_connectors_v2[i].gdcd2_id ==
+		    ent->gdm2_connector_id) {
+			found = B_TRUE;
+			break;
+		}
+	}
+	if (!found) {
+		mutex_exit(&gdi_lock);
+		kmem_free(ent, sizeof (*ent));
+		return (ENOENT);
+	}
+	count = ent->gdm2_count;
+	(void) memset(ent->gdm2_modes, 0, sizeof (ent->gdm2_modes));
+	error = p->gpi_display_ops.gdo_get_modes_v2(
+	    p->gpi_display_priv, ent->gdm2_connector_id, ent->gdm2_offset,
+	    ent->gdm2_modes, count, &total);
+	if (error != 0) {
+		mutex_exit(&gdi_lock);
+		kmem_free(ent, sizeof (*ent));
+		return (error);
+	}
+	if (total > GDI_DISPLAY_V2_MAX_MODES ||
+	    ent->gdm2_offset > total) {
+		mutex_exit(&gdi_lock);
+		kmem_free(ent, sizeof (*ent));
+		return (EIO);
+	}
+	if (total - ent->gdm2_offset < count)
+		count = total - ent->gdm2_offset;
+	for (i = 0; i < count; i++) {
+		error = gdi_display_mode_v2_validate(&ent->gdm2_modes[i],
+		    ent->gdm2_connector_id, ent->gdm2_offset + i);
+		if (error != 0)
+			break;
+	}
+	if (error != 0) {
+		mutex_exit(&gdi_lock);
+		kmem_free(ent, sizeof (*ent));
+		return (error);
+	}
+	ent->gdm2_count = count;
+	ent->gdm2_total_count = total;
+	mutex_exit(&gdi_lock);
+
+	if (ddi_copyout(ent, (void *)arg, sizeof (*ent), mode) != 0)
+		error = EFAULT;
+	kmem_free(ent, sizeof (*ent));
+	return (error);
 }
 
 static int
@@ -7688,6 +8176,915 @@ fail:
 	mutex_exit(&gdi_lock);
 	return (error);
 }
+static uint32_t
+gdi_display_format_bpp(uint32_t format)
+{
+	switch (format) {
+	case GDI_FORMAT_XRGB8888:
+	case GDI_FORMAT_ARGB8888:
+	case GDI_FORMAT_XBGR8888:
+	case GDI_FORMAT_XRGB2101010:
+	case GDI_FORMAT_ARGB2101010:
+	case GDI_FORMAT_XBGR2101010:
+		return (4);
+	case GDI_FORMAT_XRGB16161616:
+		return (8);
+	case GDI_FORMAT_YUV444_8:
+		return (3);
+	case GDI_FORMAT_YUV444_10:
+	case GDI_FORMAT_YUV420_10:
+		return (4);
+	case GDI_FORMAT_YUV422_8:
+	case GDI_FORMAT_YUV420_8:
+		return (2);
+	default:
+		return (0);
+	}
+}
+
+static int
+gdi_display_v2_head_index_locked(gdi_provider_inst_t *p, uint32_t head_id)
+{
+	uint32_t i;
+
+	for (i = 0; i < p->gpi_head_count_v2; i++) {
+		if (p->gpi_heads_v2[i].gdhd2_id == head_id)
+			return ((int)i);
+	}
+	return (-1);
+}
+
+static int
+gdi_display_v2_plane_index_locked(gdi_provider_inst_t *p,
+    uint32_t plane_id)
+{
+	uint32_t i;
+
+	for (i = 0; i < p->gpi_plane_count_v2; i++) {
+		if (p->gpi_planes_v2[i].gdpd2_id == plane_id)
+			return ((int)i);
+	}
+	return (-1);
+}
+
+static int
+gdi_display_v2_connector_index_locked(gdi_provider_inst_t *p,
+    uint32_t connector_id)
+{
+	uint32_t i;
+
+	for (i = 0; i < p->gpi_connector_count_v2; i++) {
+		if (p->gpi_connectors_v2[i].gdcd2_id == connector_id)
+			return ((int)i);
+	}
+	return (-1);
+}
+
+static int
+gdi_ioc_display_commit_v2(dev_t dev, intptr_t arg, int mode)
+{
+	gdi_ioc_display_commit_v2_t *ent;
+	gdi_open_t *op;
+	gdi_provider_inst_t *p;
+	gdi_display_commit_t *commit = NULL;
+	gdi_display_handle_t *gdh = NULL;
+	gdi_sync_t *cfence = NULL;
+	gdi_sync_t *rfence = NULL;
+	gdi_sync_handle_t *csh = NULL;
+	gdi_sync_handle_t *rsh = NULL;
+	gdi_display_state_v2_t state;
+	gdi_display_plane_v2_state_t *ps;
+	gdi_display_plane_v2_desc_t *pd;
+	gdi_display_head_v2_state_t *hs;
+	gdi_display_head_v2_desc_t *hd;
+	gdi_display_connector_v2_desc_t *cd;
+	gdi_bo_handle_t *gbh;
+	gdi_bo_t *bo;
+	gdi_memory_domain_entry_t *domain;
+	gdi_sync_handle_t *dsh;
+	gdi_sync_t *dep_syncs[GDI_DISPLAY_MAX_DEPS];
+	uint64_t dep_points[GDI_DISPLAY_MAX_DEPS];
+	uint32_t dep_count = 0;
+	uint32_t i;
+	uint32_t j;
+	uint32_t handle;
+	uint32_t cfence_handle = 0;
+	uint32_t rfence_handle = 0;
+	uint32_t bpp;
+	uint32_t planes_per_head[GDI_DISPLAY_V2_MAX_HEADS];
+	uint32_t total_modes;
+	uint64_t end;
+	uint64_t src_end;
+	uint64_t us;
+	clock_t deadline = 0;
+	boolean_t validate_only;
+	boolean_t blocking;
+	boolean_t all_sat;
+	boolean_t any_err;
+	boolean_t infinite;
+	int hi;
+	int pi;
+	int ci;
+	int error = 0;
+
+	ent = kmem_zalloc(sizeof (*ent), KM_SLEEP);
+	if (ent == NULL)
+		return (ENOMEM);
+	if (ddi_copyin((void *)arg, ent, sizeof (*ent), mode) != 0) {
+		kmem_free(ent, sizeof (*ent));
+		return (EFAULT);
+	}
+	if (ent->gdc2_size != sizeof (*ent) ||
+	    ent->gdc2_version != GDI_DISPLAY_V2_VERSION ||
+	    (ent->gdc2_flags & ~GDI_DISPLAY_COMMIT_FLAGS_MASK) != 0 ||
+	    ent->gdc2_plane_count == 0 ||
+	    ent->gdc2_plane_count > GDI_DISPLAY_V2_MAX_PLANES ||
+	    ent->gdc2_head_count == 0 ||
+	    ent->gdc2_head_count > GDI_DISPLAY_V2_MAX_HEADS ||
+	    ent->gdc2_dep_count > GDI_DISPLAY_MAX_DEPS ||
+	    ent->gdc2_reserved0 != 0 || ent->gdc2_reserved2 != 0 ||
+	    ent->gdc2_reserved1[0] != 0 || ent->gdc2_reserved1[1] != 0 ||
+	    ent->gdc2_reserved1[2] != 0 || ent->gdc2_reserved1[3] != 0) {
+		kmem_free(ent, sizeof (*ent));
+		return (EINVAL);
+	}
+	validate_only =
+	    (ent->gdc2_flags & GDI_DISPLAY_COMMIT_FLAG_VALIDATE) != 0;
+	blocking = (ent->gdc2_flags & GDI_DISPLAY_COMMIT_FLAG_BLOCKING) != 0;
+	if (validate_only &&
+	    (ent->gdc2_flags & (GDI_DISPLAY_COMMIT_FLAG_BLOCKING |
+	    GDI_DISPLAY_COMMIT_FLAG_TEST_MASK)) != 0) {
+		kmem_free(ent, sizeof (*ent));
+		return (EINVAL);
+	}
+	if (validate_only && ent->gdc2_dep_count != 0) {
+		kmem_free(ent, sizeof (*ent));
+		return (EINVAL);
+	}
+	if ((ent->gdc2_flags & GDI_DISPLAY_COMMIT_FLAG_TEST_STUCK) != 0 &&
+	    (ent->gdc2_flags & (GDI_DISPLAY_COMMIT_FLAG_TEST_DELAYED |
+	    GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL)) != 0) {
+		kmem_free(ent, sizeof (*ent));
+		return (EINVAL);
+	}
+	if ((ent->gdc2_flags & GDI_DISPLAY_COMMIT_FLAG_TEST_DELAYED) != 0) {
+		if (ent->gdc2_delay_ns == 0 ||
+		    ent->gdc2_delay_ns > GDI_DISPLAY_DELAY_MAX_NS) {
+			kmem_free(ent, sizeof (*ent));
+			return (EINVAL);
+		}
+	} else if (ent->gdc2_delay_ns != 0) {
+		kmem_free(ent, sizeof (*ent));
+		return (EINVAL);
+	}
+	if (!blocking && ent->gdc2_timeout_ns != 0) {
+		kmem_free(ent, sizeof (*ent));
+		return (EINVAL);
+	}
+
+	if (!validate_only) {
+		commit = kmem_zalloc(sizeof (*commit), KM_SLEEP);
+		gdh = kmem_zalloc(sizeof (*gdh), KM_SLEEP);
+		cfence = kmem_zalloc(sizeof (*cfence), KM_SLEEP);
+		rfence = kmem_zalloc(sizeof (*rfence), KM_SLEEP);
+		csh = kmem_zalloc(sizeof (*csh), KM_SLEEP);
+		rsh = kmem_zalloc(sizeof (*rsh), KM_SLEEP);
+		if (commit == NULL || gdh == NULL || cfence == NULL ||
+		    rfence == NULL || csh == NULL || rsh == NULL) {
+			if (commit != NULL)
+				kmem_free(commit, sizeof (*commit));
+			if (gdh != NULL)
+				kmem_free(gdh, sizeof (*gdh));
+			if (cfence != NULL)
+				kmem_free(cfence, sizeof (*cfence));
+			if (rfence != NULL)
+				kmem_free(rfence, sizeof (*rfence));
+			if (csh != NULL)
+				kmem_free(csh, sizeof (*csh));
+			if (rsh != NULL)
+				kmem_free(rsh, sizeof (*rsh));
+			kmem_free(ent, sizeof (*ent));
+			return (ENOMEM);
+		}
+		list_link_init(&commit->gdc_link);
+		list_link_init(&gdh->gdh_link);
+		list_link_init(&cfence->gsy_link);
+		list_link_init(&rfence->gsy_link);
+		list_link_init(&csh->gsh_link);
+		list_link_init(&rsh->gsh_link);
+		commit->gdc_v2 = B_TRUE;
+	}
+	(void) memset(&state, 0, sizeof (state));
+	(void) memset(planes_per_head, 0, sizeof (planes_per_head));
+	state.gds2_head_count = ent->gdc2_head_count;
+	state.gds2_plane_count = ent->gdc2_plane_count;
+	if (commit != NULL) {
+		commit->gdc_plane_count = ent->gdc2_plane_count;
+		commit->gdc_head_count = ent->gdc2_head_count;
+	}
+
+	mutex_enter(&gdi_lock);
+	op = gdi_open_find_locked(getminor(dev));
+	error = gdi_open_display_role_locked(op);
+	if (error == 0 && op->go_provider->gpi_withdrawn)
+		error = ENXIO;
+	if (error != 0)
+		goto fail;
+	p = op->go_provider;
+	if (!p->gpi_has_display_v2 ||
+	    !p->gpi_has_display_ops ||
+	    p->gpi_display_ops.gdo_get_modes_v2 == NULL ||
+	    p->gpi_display_ops.gdo_validate_v2 == NULL ||
+	    p->gpi_display_ops.gdo_commit_v2 == NULL) {
+		error = ENOTSUP;
+		goto fail;
+	}
+	if (!p->gpi_display_powered) {
+		error = EIO;
+		goto fail;
+	}
+	if (p->gpi_display_owner != op) {
+		error = EACCES;
+		goto fail;
+	}
+	domain = gdi_default_memory_domain_locked(p);
+	if (domain == NULL) {
+		error = ENOTSUP;
+		goto fail;
+	}
+
+	/* Validate head state and mode/color/HDR/VRR capability requests. */
+	for (i = 0; i < ent->gdc2_head_count; i++) {
+		hs = &ent->gdc2_heads[i];
+		if ((hs->gdhs2_flags & ~GDI_DISPLAY_HEAD_FLAGS_MASK) != 0 ||
+		    (hs->gdhs2_color_space & ~GDI_COLOR_SPACE_MASK) != 0 ||
+		    (hs->gdhs2_colorimetry & ~GDI_COLORIMETRY_MASK) != 0 ||
+		    (hs->gdhs2_transfer & ~GDI_TRANSFER_MASK) != 0 ||
+		    (hs->gdhs2_bpc != 0 && hs->gdhs2_bpc != 8 &&
+		    hs->gdhs2_bpc != 10 && hs->gdhs2_bpc != 12 &&
+		    hs->gdhs2_bpc != 16) ||
+		    hs->gdhs2_reserved[0] != 0 ||
+		    hs->gdhs2_reserved[1] != 0 ||
+		    hs->gdhs2_reserved[2] != 0 ||
+		    hs->gdhs2_reserved[3] != 0) {
+			error = EINVAL;
+			goto fail;
+		}
+		for (j = 0; j < i; j++) {
+			if (ent->gdc2_heads[j].gdhs2_head_id ==
+			    hs->gdhs2_head_id) {
+				error = EINVAL;
+				goto fail;
+			}
+		}
+		hi = gdi_display_v2_head_index_locked(p, hs->gdhs2_head_id);
+		if (hi < 0) {
+			error = ENOENT;
+			goto fail;
+		}
+		hd = &p->gpi_heads_v2[hi];
+		if (hs->gdhs2_connector_id != hd->gdhd2_connector_id) {
+			error = EINVAL;
+			goto fail;
+		}
+		ci = gdi_display_v2_connector_index_locked(p,
+		    hs->gdhs2_connector_id);
+		if (ci < 0) {
+			error = ENOENT;
+			goto fail;
+		}
+		cd = &p->gpi_connectors_v2[ci];
+		total_modes = 0;
+		error = p->gpi_display_ops.gdo_get_modes_v2(
+		    p->gpi_display_priv, hs->gdhs2_connector_id, 0, NULL,
+		    0, &total_modes);
+		if (error != 0)
+			goto fail;
+		if (total_modes > GDI_DISPLAY_V2_MAX_MODES ||
+		    hs->gdhs2_mode_id >= total_modes) {
+			error = ENOSPC;
+			goto fail;
+		}
+		if ((hs->gdhs2_flags & GDI_DISPLAY_HEAD_FLAG_VRR) != 0) {
+			if ((hd->gdhd2_capabilities & GDI_HEAD_CAP_VRR) == 0 ||
+			    (cd->gdcd2_capabilities &
+			    GDI_CONNECTOR_CAP_VRR) == 0 ||
+			    hs->gdhs2_vrr_min_hz == 0 ||
+			    hs->gdhs2_vrr_max_hz < hs->gdhs2_vrr_min_hz ||
+			    hs->gdhs2_vrr_min_hz < hd->gdhd2_vrr_min_hz ||
+			    hs->gdhs2_vrr_max_hz > hd->gdhd2_vrr_max_hz) {
+				error = ENOTSUP;
+				goto fail;
+			}
+		} else if (hs->gdhs2_vrr_min_hz != 0 ||
+		    hs->gdhs2_vrr_max_hz != 0) {
+			error = EINVAL;
+			goto fail;
+		}
+		if ((hs->gdhs2_hdr.gdhm_flags & ~GDI_DISPLAY_HDR_FLAGS_MASK) !=
+		    0 || (hs->gdhs2_hdr.gdhm_eotf & ~GDI_TRANSFER_MASK) != 0 ||
+		    (hs->gdhs2_hdr.gdhm_colorimetry &
+		    ~GDI_COLORIMETRY_MASK) != 0 ||
+		    hs->gdhs2_hdr.gdhm_reserved0 != 0 ||
+		    hs->gdhs2_hdr.gdhm_reserved[0] != 0 ||
+		    hs->gdhs2_hdr.gdhm_reserved[1] != 0) {
+			error = EINVAL;
+			goto fail;
+		}
+		if ((hs->gdhs2_flags & GDI_DISPLAY_HEAD_FLAG_HDR) != 0) {
+			if ((hd->gdhd2_capabilities & GDI_HEAD_CAP_HDR) == 0 ||
+			    (cd->gdcd2_capabilities &
+			    GDI_CONNECTOR_CAP_HDR_STATIC) == 0 ||
+			    (p->gpi_display_flags &
+			    GDI_DISPLAY_CAP_HDR_STATIC) == 0 ||
+			    hs->gdhs2_hdr.gdhm_flags == 0 ||
+			    (hs->gdhs2_transfer != GDI_TRANSFER_PQ &&
+			    hs->gdhs2_transfer != GDI_TRANSFER_HLG) ||
+			    hs->gdhs2_bpc < 10) {
+				error = ENOTSUP;
+				goto fail;
+			}
+		}
+		if (hs->gdhs2_color_space != GDI_COLOR_SPACE_RGB) {
+			if ((p->gpi_display_flags & GDI_DISPLAY_CAP_YCBCR) ==
+			    0 || (hs->gdhs2_color_space ==
+			    GDI_COLOR_SPACE_YCBCR420 &&
+			    (cd->gdcd2_capabilities &
+			    GDI_CONNECTOR_CAP_YCBCR420) == 0)) {
+				error = ENOTSUP;
+				goto fail;
+			}
+		}
+		if (hs->gdhs2_colorimetry == GDI_COLORIMETRY_BT2020 &&
+		    (p->gpi_display_flags & GDI_DISPLAY_CAP_COLOR_MGMT) == 0) {
+			error = ENOTSUP;
+			goto fail;
+		}
+		if (hs->gdhs2_bpc == 10 &&
+		    (p->gpi_display_flags & GDI_DISPLAY_CAP_10BIT) == 0) {
+			error = ENOTSUP;
+			goto fail;
+		}
+		if (hs->gdhs2_bpc >= 12 &&
+		    (p->gpi_display_flags & GDI_DISPLAY_CAP_12BIT) == 0) {
+			error = ENOTSUP;
+			goto fail;
+		}
+		state.gds2_heads[i] = *hs;
+	}
+
+	/* Validate plane state, scaling, format, BO and capability requests. */
+	for (i = 0; i < ent->gdc2_plane_count; i++) {
+		ps = &ent->gdc2_planes[i];
+		if ((ps->gdps2_flags & ~GDI_DISPLAY_PLANE_FLAGS_MASK) != 0 ||
+		    (ps->gdps2_color_space & ~GDI_COLOR_SPACE_MASK) != 0 ||
+		    (ps->gdps2_colorimetry & ~GDI_COLORIMETRY_MASK) != 0 ||
+		    (ps->gdps2_transfer & ~GDI_TRANSFER_MASK) != 0 ||
+		    (ps->gdps2_bpc != 0 && ps->gdps2_bpc != 8 &&
+		    ps->gdps2_bpc != 10 && ps->gdps2_bpc != 12 &&
+		    ps->gdps2_bpc != 16) ||
+		    ps->gdps2_reserved[0] != 0 ||
+		    ps->gdps2_reserved[1] != 0 ||
+		    ps->gdps2_reserved[2] != 0 ||
+		    ps->gdps2_reserved[3] != 0 ||
+		    ps->gdps2_src_width == 0 ||
+		    ps->gdps2_src_height == 0 ||
+		    ps->gdps2_dst_width == 0 ||
+		    ps->gdps2_dst_height == 0 ||
+		    ps->gdps2_alpha > 255U) {
+			error = EINVAL;
+			goto fail;
+		}
+		for (j = 0; j < i; j++) {
+			if (ent->gdc2_planes[j].gdps2_plane_id ==
+			    ps->gdps2_plane_id) {
+				error = EINVAL;
+				goto fail;
+			}
+		}
+		pi = gdi_display_v2_plane_index_locked(p,
+		    ps->gdps2_plane_id);
+		if (pi < 0) {
+			error = ENOENT;
+			goto fail;
+		}
+		pd = &p->gpi_planes_v2[pi];
+		hi = gdi_display_v2_head_index_locked(p,
+		    ps->gdps2_head_id);
+		if (hi < 0) {
+			error = ENOENT;
+			goto fail;
+		}
+		hd = &p->gpi_heads_v2[hi];
+		if ((pd->gdpd2_head_mask & (1U << ps->gdps2_head_id)) == 0) {
+			error = ENOTSUP;
+			goto fail;
+		}
+		hs = NULL;
+		for (j = 0; j < ent->gdc2_head_count; j++) {
+			if (ent->gdc2_heads[j].gdhs2_head_id ==
+			    ps->gdps2_head_id) {
+				hs = &ent->gdc2_heads[j];
+				break;
+			}
+		}
+		if (hs == NULL || hs->gdhs2_mode_id != ps->gdps2_mode_id) {
+			error = EINVAL;
+			goto fail;
+		}
+		if (ps->gdps2_format == 0 ||
+		    (ps->gdps2_format & (ps->gdps2_format - 1)) != 0 ||
+		    (ps->gdps2_format & ~GDI_FORMAT_ALL_MASK) != 0) {
+			error = EINVAL;
+			goto fail;
+		}
+		for (j = 0; j < pd->gdpd2_format_count; j++) {
+			if (pd->gdpd2_formats[j] == ps->gdps2_format)
+				break;
+		}
+		if (j == pd->gdpd2_format_count) {
+			error = ENOTSUP;
+			goto fail;
+		}
+		bpp = gdi_display_format_bpp(ps->gdps2_format);
+		if (bpp == 0) {
+			error = ENOTSUP;
+			goto fail;
+		}
+		if (ps->gdps2_src_width > pd->gdpd2_max_width ||
+		    ps->gdps2_src_height > pd->gdpd2_max_height ||
+		    ps->gdps2_dst_x > hd->gdhd2_max_width ||
+		    ps->gdps2_dst_y > hd->gdhd2_max_height ||
+		    ps->gdps2_dst_width >
+		    hd->gdhd2_max_width - ps->gdps2_dst_x ||
+		    ps->gdps2_dst_height >
+		    hd->gdhd2_max_height - ps->gdps2_dst_y) {
+			error = ENOSPC;
+			goto fail;
+		}
+		if (ps->gdps2_src_width != ps->gdps2_dst_width ||
+		    ps->gdps2_src_height != ps->gdps2_dst_height) {
+			if ((pd->gdpd2_capabilities &
+			    GDI_PLANE_CAP_SCALING) == 0 ||
+			    (hd->gdhd2_capabilities &
+			    GDI_HEAD_CAP_SCALING) == 0 ||
+			    (uint64_t)ps->gdps2_dst_width *
+			    pd->gdpd2_scale_max_den >
+			    (uint64_t)ps->gdps2_src_width *
+			    pd->gdpd2_scale_max_num ||
+			    (uint64_t)ps->gdps2_src_width *
+			    pd->gdpd2_scale_max_den >
+			    (uint64_t)ps->gdps2_dst_width *
+			    pd->gdpd2_scale_max_num ||
+			    (uint64_t)ps->gdps2_dst_height *
+			    pd->gdpd2_scale_max_den >
+			    (uint64_t)ps->gdps2_src_height *
+			    pd->gdpd2_scale_max_num ||
+			    (uint64_t)ps->gdps2_src_height *
+			    pd->gdpd2_scale_max_den >
+			    (uint64_t)ps->gdps2_dst_height *
+			    pd->gdpd2_scale_max_num) {
+				error = ENOSPC;
+				goto fail;
+			}
+		}
+		if (ps->gdps2_rotation != GDI_ROTATION_NONE) {
+			if (ps->gdps2_rotation != GDI_ROTATION_90 &&
+			    ps->gdps2_rotation != GDI_ROTATION_180 &&
+			    ps->gdps2_rotation != GDI_ROTATION_270 &&
+			    ps->gdps2_rotation != GDI_ROTATION_FLIP_H &&
+			    ps->gdps2_rotation != GDI_ROTATION_FLIP_V) {
+				error = EINVAL;
+				goto fail;
+			}
+			if ((pd->gdpd2_capabilities &
+			    GDI_PLANE_CAP_ROTATION) == 0 ||
+			    (hd->gdhd2_capabilities &
+			    GDI_HEAD_CAP_ROTATION) == 0 ||
+			    (pd->gdpd2_rotation_mask &
+			    (1U << ps->gdps2_rotation)) == 0) {
+				error = ENOTSUP;
+				goto fail;
+			}
+		}
+		if (((ps->gdps2_flags & GDI_DISPLAY_PLANE_FLAG_CURSOR) != 0 &&
+		    (pd->gdpd2_capabilities & GDI_PLANE_CAP_CURSOR) == 0) ||
+		    ((ps->gdps2_flags & GDI_DISPLAY_PLANE_FLAG_OVERLAY) != 0 &&
+		    (pd->gdpd2_capabilities & GDI_PLANE_CAP_OVERLAY) == 0)) {
+			error = ENOTSUP;
+			goto fail;
+		}
+		if ((ps->gdps2_flags &
+		    (GDI_DISPLAY_PLANE_FLAG_ALPHA |
+		    GDI_DISPLAY_PLANE_FLAG_PREMULT)) != 0 &&
+		    (pd->gdpd2_capabilities & GDI_PLANE_CAP_ALPHA) == 0) {
+			error = ENOTSUP;
+			goto fail;
+		}
+		if (ps->gdps2_zorder > pd->gdpd2_max_zorder ||
+		    (ps->gdps2_zorder != 0 &&
+		    (pd->gdpd2_capabilities & GDI_PLANE_CAP_ZORDER) == 0)) {
+			error = ENOSPC;
+			goto fail;
+		}
+		if (ps->gdps2_color_space != GDI_COLOR_SPACE_RGB &&
+		    (p->gpi_display_flags & GDI_DISPLAY_CAP_YCBCR) == 0) {
+			error = ENOTSUP;
+			goto fail;
+		}
+		if (ps->gdps2_transfer != GDI_TRANSFER_SDR &&
+		    ((p->gpi_display_flags & GDI_DISPLAY_CAP_HDR_STATIC) == 0 ||
+		    (pd->gdpd2_capabilities & GDI_PLANE_CAP_HDR) == 0)) {
+			error = ENOTSUP;
+			goto fail;
+		}
+		if (ps->gdps2_bpc == 10 &&
+		    (p->gpi_display_flags & GDI_DISPLAY_CAP_10BIT) == 0) {
+			error = ENOTSUP;
+			goto fail;
+		}
+		if (ps->gdps2_bpc >= 12 &&
+		    (p->gpi_display_flags & GDI_DISPLAY_CAP_12BIT) == 0) {
+			error = ENOTSUP;
+			goto fail;
+		}
+		if (ps->gdps2_stride <
+		    (uint64_t)(ps->gdps2_src_x + ps->gdps2_src_width) *
+		    bpp ||
+		    (pd->gdpd2_stride_align != 0 &&
+		    (ps->gdps2_stride &
+		    (pd->gdpd2_stride_align - 1)) != 0) ||
+		    ps->gdps2_src_y > UINT32_MAX - ps->gdps2_src_height) {
+			error = ENOSPC;
+			goto fail;
+		}
+		if (ps->gdps2_stride >
+		    (UINT64_MAX - ps->gdps2_offset) /
+		    (ps->gdps2_src_y + ps->gdps2_src_height)) {
+			error = ENOSPC;
+			goto fail;
+		}
+		src_end = ps->gdps2_offset + ps->gdps2_stride *
+		    (ps->gdps2_src_y + ps->gdps2_src_height);
+		gbh = gdi_bo_handle_find_locked(op, ps->gdps2_bo_handle);
+		if (gbh == NULL) {
+			error = EBADF;
+			goto fail;
+		}
+		if ((gbh->gbh_rights & GDI_EXPORT_RIGHT_READ) == 0) {
+			error = EACCES;
+			goto fail;
+		}
+		bo = gbh->gbh_bo;
+		end = src_end;
+		if (end > bo->gbo_size) {
+			error = ENOSPC;
+			goto fail;
+		}
+		if (!gdi_bo_domains_compatible(bo->gbo_domain, domain)) {
+			error = ENOTSUP;
+			goto fail;
+		}
+		state.gds2_planes[i].gdsp2_plane_id = ps->gdps2_plane_id;
+		state.gds2_planes[i].gdsp2_head_id = ps->gdps2_head_id;
+		state.gds2_planes[i].gdsp2_format = ps->gdps2_format;
+		state.gds2_planes[i].gdsp2_flags = ps->gdps2_flags;
+		state.gds2_planes[i].gdsp2_bo_id = bo->gbo_id;
+		state.gds2_planes[i].gdsp2_mode_id = ps->gdps2_mode_id;
+		state.gds2_planes[i].gdsp2_src_x = ps->gdps2_src_x;
+		state.gds2_planes[i].gdsp2_src_y = ps->gdps2_src_y;
+		state.gds2_planes[i].gdsp2_src_width =
+		    ps->gdps2_src_width;
+		state.gds2_planes[i].gdsp2_src_height =
+		    ps->gdps2_src_height;
+		state.gds2_planes[i].gdsp2_dst_x = ps->gdps2_dst_x;
+		state.gds2_planes[i].gdsp2_dst_y = ps->gdps2_dst_y;
+		state.gds2_planes[i].gdsp2_dst_width =
+		    ps->gdps2_dst_width;
+		state.gds2_planes[i].gdsp2_dst_height =
+		    ps->gdps2_dst_height;
+		state.gds2_planes[i].gdsp2_rotation = ps->gdps2_rotation;
+		state.gds2_planes[i].gdsp2_alpha = ps->gdps2_alpha;
+		state.gds2_planes[i].gdsp2_zorder = ps->gdps2_zorder;
+		state.gds2_planes[i].gdsp2_color_space =
+		    ps->gdps2_color_space;
+		state.gds2_planes[i].gdsp2_colorimetry =
+		    ps->gdps2_colorimetry;
+		state.gds2_planes[i].gdsp2_transfer =
+		    ps->gdps2_transfer;
+		state.gds2_planes[i].gdsp2_bpc = ps->gdps2_bpc;
+		state.gds2_planes[i].gdsp2_stride = ps->gdps2_stride;
+		state.gds2_planes[i].gdsp2_offset = ps->gdps2_offset;
+		state.gds2_planes[i].gdsp2_modifier = ps->gdps2_modifier;
+		state.gds2_planes[i].gdsp2_bo_size = bo->gbo_size;
+		state.gds2_planes[i].gdsp2_bo_kvaddr = bo->gbo_kvaddr;
+		(void) strlcpy(state.gds2_planes[i].gdsp2_domain,
+		    bo->gbo_domain->gmde_name,
+		    sizeof (state.gds2_planes[i].gdsp2_domain));
+		planes_per_head[hi]++;
+		if (planes_per_head[hi] > hd->gdhd2_max_planes) {
+			error = ENOSPC;
+			goto fail;
+		}
+		if (commit != NULL) {
+			commit->gdc_bos_v2[i] = bo;
+			gdi_bo_hold_locked(bo);
+		}
+	}
+	if (p->gpi_display_ops.gdo_validate_v2 != NULL) {
+		error = p->gpi_display_ops.gdo_validate_v2(
+		    p->gpi_display_priv, &state);
+		if (error != 0)
+			goto fail;
+	}
+	for (i = 0; i < ent->gdc2_dep_count; i++) {
+		dsh = gdi_sync_handle_find_locked(op,
+		    ent->gdc2_dep_handles[i]);
+		if (dsh == NULL) {
+			error = EBADF;
+			goto fail;
+		}
+		if ((dsh->gsh_rights & GDI_EXPORT_RIGHT_WAIT) == 0) {
+			error = EACCES;
+			goto fail;
+		}
+		if (dsh->gsh_sync->gsy_kind != GDI_SYNC_KIND_TIMELINE &&
+		    ent->gdc2_dep_points[i] != 0) {
+			error = EINVAL;
+			goto fail;
+		}
+		dep_syncs[dep_count] = dsh->gsh_sync;
+		dep_points[dep_count] = ent->gdc2_dep_points[i];
+		dep_count++;
+	}
+	if (validate_only) {
+		mutex_exit(&gdi_lock);
+		ent->gdc2_handle = 0;
+		ent->gdc2_commit_id = 0;
+		ent->gdc2_state = GDI_DISPLAY_STATE_PENDING;
+		ent->gdc2_completion_fence_handle = 0;
+		ent->gdc2_completion_fence_id = 0;
+		ent->gdc2_release_fence_handle = 0;
+		ent->gdc2_release_fence_id = 0;
+		if (ddi_copyout(ent, (void *)arg, sizeof (*ent),
+		    mode) != 0)
+			error = EFAULT;
+		kmem_free(ent, sizeof (*ent));
+		return (error);
+	}
+	if (blocking && dep_count > 0) {
+		for (i = 0; i < dep_count; i++)
+			gdi_sync_hold_locked(dep_syncs[i]);
+		gdi_open_hold_locked(op);
+		infinite = (ent->gdc2_timeout_ns ==
+		    GDI_SYNC_WAIT_INFINITE);
+		if (!infinite && ent->gdc2_timeout_ns != 0) {
+			us = (ent->gdc2_timeout_ns + 999ULL) / 1000ULL;
+			if (us == 0)
+				us = 1;
+			if (us > (uint64_t)0x7fffffffULL)
+				infinite = B_TRUE;
+			else
+				deadline = ddi_get_lbolt64() +
+				    drv_usectohz((clock_t)us);
+		}
+		for (;;) {
+			all_sat = B_TRUE;
+			any_err = B_FALSE;
+			for (i = 0; i < dep_count; i++) {
+				if (dep_syncs[i]->gsy_error)
+					any_err = B_TRUE;
+				if (!gdi_sync_entry_satisfied_locked(
+				    dep_syncs[i], dep_points[i]))
+					all_sat = B_FALSE;
+			}
+			if (any_err) {
+				error = EIO;
+				break;
+			}
+			if (all_sat)
+				break;
+			if (ent->gdc2_timeout_ns == 0) {
+				error = ETIME;
+				break;
+			}
+			if (infinite) {
+				if (cv_wait_sig(&gdi_sync_cv, &gdi_lock) == 0) {
+					error = EINTR;
+					break;
+				}
+			} else {
+				clock_t rv = cv_timedwait_sig(&gdi_sync_cv,
+				    &gdi_lock, deadline);
+				if (rv == 0) {
+					error = EINTR;
+					break;
+				}
+				if (rv == -1) {
+					error = ETIME;
+					break;
+				}
+			}
+		}
+		for (i = 0; i < dep_count; i++)
+			gdi_sync_release_locked(dep_syncs[i]);
+		gdi_open_release_locked(op);
+		if (error != 0)
+			goto fail;
+		if (op->go_provider->gpi_withdrawn ||
+		    !op->go_provider->gpi_display_powered ||
+		    op->go_provider->gpi_display_owner != op) {
+			error = op->go_provider->gpi_withdrawn ? ENXIO :
+			    (op->go_provider->gpi_display_owner != op ?
+			    EACCES : EIO);
+			goto fail;
+		}
+	}
+
+	if (gdi_display_commit_count >= GDI_DISPLAY_MAX_COMMITS_GLOBAL) {
+		error = ENOSPC;
+		goto fail;
+	}
+	{
+		uint32_t count = 0;
+		gdi_display_handle_t *it;
+
+		for (it = list_head(&op->go_display_handles); it != NULL;
+		    it = list_next(&op->go_display_handles, it))
+			count++;
+		if (count >= GDI_DISPLAY_MAX_COMMITS_PER_CLIENT) {
+			error = ENOSPC;
+			goto fail;
+		}
+	}
+	if (gdi_display_handle_alloc_locked(op) == 0) {
+		error = EMFILE;
+		goto fail;
+	}
+	for (i = 0; i < dep_count; i++) {
+		commit->gdc_deps[i] = dep_syncs[i];
+		commit->gdc_dep_points[i] = dep_points[i];
+		commit->gdc_dep_count++;
+		gdi_sync_hold_locked(dep_syncs[i]);
+	}
+	commit->gdc_id = gdi_next_display_commit_id++;
+	if (gdi_next_display_commit_id == 0)
+		gdi_next_display_commit_id = 1;
+	commit->gdc_flags = ent->gdc2_flags;
+	commit->gdc_plane_count = ent->gdc2_plane_count;
+	commit->gdc_head_count = ent->gdc2_head_count;
+	commit->gdc_delay_ns = ent->gdc2_delay_ns;
+	commit->gdc_owner_gen = p->gpi_display_owner_gen;
+	commit->gdc_state_v2 = state;
+	commit->gdc_v2 = B_TRUE;
+	commit->gdc_provider = p;
+	gdi_provider_hold_locked(p);
+	commit->gdc_state = GDI_DISPLAY_STATE_PENDING;
+	commit->gdc_refcount = 1;
+
+	cfence->gsy_id = gdi_next_sync_id++;
+	if (gdi_next_sync_id == 0)
+		gdi_next_sync_id = 1;
+	cfence->gsy_kind = GDI_SYNC_KIND_FENCE;
+	cfence->gsy_provider = p;
+	p->gpi_sync_count++;
+	gdi_provider_hold_locked(p);
+	cfence->gsy_refcount = 1;
+	list_insert_tail(&gdi_syncs, cfence);
+	rfence->gsy_id = gdi_next_sync_id++;
+	if (gdi_next_sync_id == 0)
+		gdi_next_sync_id = 1;
+	rfence->gsy_kind = GDI_SYNC_KIND_FENCE;
+	rfence->gsy_provider = p;
+	p->gpi_sync_count++;
+	gdi_provider_hold_locked(p);
+	rfence->gsy_refcount = 1;
+	list_insert_tail(&gdi_syncs, rfence);
+	commit->gdc_completion_fence = cfence;
+	commit->gdc_release_fence = rfence;
+	cfence = NULL;
+	rfence = NULL;
+
+	cfence_handle = gdi_sync_handle_add_locked(op,
+	    commit->gdc_completion_fence, GDI_EXPORT_FENCE_RIGHTS, csh);
+	if (cfence_handle == 0) {
+		error = EMFILE;
+		goto fail;
+	}
+	rfence_handle = gdi_sync_handle_add_locked(op,
+	    commit->gdc_release_fence, GDI_EXPORT_FENCE_RIGHTS, rsh);
+	if (rfence_handle == 0) {
+		gdi_sync_handle_remove_locked(csh);
+		csh = NULL;
+		error = EMFILE;
+		goto fail;
+	}
+	handle = gdi_display_handle_alloc_locked(op);
+	ASSERT(handle != 0);
+	list_insert_tail(&gdi_display_commits, commit);
+	gdi_display_commit_count++;
+	p->gpi_display_commits_created++;
+	gdh->gdh_commit = commit;
+	gdh->gdh_open = op;
+	gdh->gdh_handle = handle;
+	list_insert_tail(&op->go_display_handles, gdh);
+	commit->gdc_handle_count = 1;
+	gdi_display_commit_hold_locked(commit);
+	gdh = NULL;
+	if (dep_count == 0) {
+		gdi_display_activate_locked(commit);
+	} else {
+		gdi_display_progress_locked();
+	}
+	ent->gdc2_handle = handle;
+	ent->gdc2_commit_id = commit->gdc_id;
+	ent->gdc2_state = commit->gdc_state;
+	ent->gdc2_completion_fence_handle = cfence_handle;
+	ent->gdc2_completion_fence_id =
+	    commit->gdc_completion_fence->gsy_id;
+	ent->gdc2_release_fence_handle = rfence_handle;
+	ent->gdc2_release_fence_id =
+	    commit->gdc_release_fence->gsy_id;
+	gdi_open_hold_locked(op);
+	mutex_exit(&gdi_lock);
+	error = ddi_copyout(ent, (void *)arg, sizeof (*ent), mode);
+	mutex_enter(&gdi_lock);
+	gdi_open_release_locked(op);
+	mutex_exit(&gdi_lock);
+	kmem_free(ent, sizeof (*ent));
+	return (error == 0 ? 0 : EFAULT);
+
+fail:
+	if (commit != NULL) {
+		if (commit->gdc_completion_fence != NULL) {
+			gdi_sync_release_locked(
+			    commit->gdc_completion_fence);
+			commit->gdc_completion_fence = NULL;
+		}
+		if (commit->gdc_release_fence != NULL) {
+			gdi_sync_release_locked(commit->gdc_release_fence);
+			commit->gdc_release_fence = NULL;
+		}
+		gdi_display_commit_drop_refs_locked(commit);
+		if (commit->gdc_provider != NULL)
+			gdi_provider_release_locked(commit->gdc_provider);
+		if (gdh != NULL)
+			kmem_free(gdh, sizeof (*gdh));
+		kmem_free(commit, sizeof (*commit));
+	}
+	if (cfence != NULL)
+		kmem_free(cfence, sizeof (*cfence));
+	if (rfence != NULL)
+		kmem_free(rfence, sizeof (*rfence));
+	if (csh != NULL)
+		kmem_free(csh, sizeof (*csh));
+	if (rsh != NULL)
+		kmem_free(rsh, sizeof (*rsh));
+	mutex_exit(&gdi_lock);
+	kmem_free(ent, sizeof (*ent));
+	return (error);
+}
+
+static int
+gdi_ioc_display_commit_query_v2(dev_t dev, intptr_t arg, int mode)
+{
+	gdi_ioc_display_commit_query_v2_t ent;
+	gdi_open_t *op;
+	gdi_display_handle_t *gdh;
+	gdi_display_commit_t *commit;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gdcq2_size != sizeof (ent) ||
+	    ent.gdcq2_version != GDI_DISPLAY_V2_VERSION ||
+	    ent.gdcq2_reserved[0] != 0 || ent.gdcq2_reserved[1] != 0 ||
+	    ent.gdcq2_reserved[2] != 0 || ent.gdcq2_reserved[3] != 0)
+		return (EINVAL);
+	mutex_enter(&gdi_lock);
+	op = gdi_open_find_locked(getminor(dev));
+	error = gdi_open_display_role_locked(op);
+	if (error != 0) {
+		mutex_exit(&gdi_lock);
+		return (error);
+	}
+	gdh = gdi_display_handle_find_locked(op, ent.gdcq2_handle);
+	if (gdh == NULL) {
+		mutex_exit(&gdi_lock);
+		return (EBADF);
+	}
+	commit = gdh->gdh_commit;
+	ent.gdcq2_commit_id = commit->gdc_id;
+	ent.gdcq2_state = commit->gdc_state;
+	ent.gdcq2_flags = commit->gdc_flags;
+	ent.gdcq2_plane_count = commit->gdc_plane_count;
+	ent.gdcq2_head_count = commit->gdc_v2 ? commit->gdc_head_count : 0;
+	mutex_exit(&gdi_lock);
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
 static int
 gdi_ioc_display_commit_query(dev_t dev, intptr_t arg, int mode)
 {
@@ -9059,6 +10456,8 @@ gdi_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gdi_ioc_queue_destroy(dev, arg, mode));
 	if (cmd == GDI_IOC_DISPLAY_TOPOLOGY)
 		return (gdi_ioc_display_topology(dev, arg, mode));
+	if (cmd == GDI_IOC_DISPLAY_TOPOLOGY_V2)
+		return (gdi_ioc_display_topology_v2(dev, arg, mode));
 	if (cmd == GDI_IOC_DISPLAY_OWNER_ACQUIRE)
 		return (gdi_ioc_display_owner_acquire(dev, arg, mode));
 	if (cmd == GDI_IOC_DISPLAY_OWNER_RELEASE)
@@ -9067,8 +10466,12 @@ gdi_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gdi_ioc_display_owner_query(dev, arg, mode));
 	if (cmd == GDI_IOC_DISPLAY_COMMIT)
 		return (gdi_ioc_display_commit(dev, arg, mode));
+	if (cmd == GDI_IOC_DISPLAY_COMMIT_V2)
+		return (gdi_ioc_display_commit_v2(dev, arg, mode));
 	if (cmd == GDI_IOC_DISPLAY_COMMIT_QUERY)
 		return (gdi_ioc_display_commit_query(dev, arg, mode));
+	if (cmd == GDI_IOC_DISPLAY_COMMIT_QUERY_V2)
+		return (gdi_ioc_display_commit_query_v2(dev, arg, mode));
 	if (cmd == GDI_IOC_DISPLAY_COMMIT_DESTROY)
 		return (gdi_ioc_display_commit_destroy(dev, arg, mode));
 	if (cmd == GDI_IOC_DISPLAY_SET_POWER)
@@ -9089,6 +10492,8 @@ gdi_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gdi_ioc_display_lease_destroy(dev, arg, mode));
 	if (cmd == GDI_IOC_DISPLAY_MODES)
 		return (gdi_ioc_display_modes(dev, arg, mode));
+	if (cmd == GDI_IOC_DISPLAY_MODES_V2)
+		return (gdi_ioc_display_modes_v2(dev, arg, mode));
 	if (cmd == GDI_IOC_DISPLAY_AUDIO)
 		return (gdi_ioc_display_audio(dev, arg, mode));
 	if (cmd == GDI_IOC_DISPLAY_STATS)
