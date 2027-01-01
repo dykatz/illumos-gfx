@@ -3091,6 +3091,7 @@ igfx_rc6_arm_locked(igfx_state_t *st)
 	igfx_mmio_write32(st, IGFX_GEN9_PG_ENABLE,
 	    IGFX_GEN9_RENDER_PG_ENABLE | IGFX_GEN9_MEDIA_PG_ENABLE);
 	igfx_mmio_write32(st, IGFX_GEN6_RC_CONTROL, ctl);
+	igfx_mmio_write32(st, IGFX_GEN6_RC_STATE, 4U << 16);
 	v = igfx_mmio_read32(st, IGFX_GEN6_RC_CONTROL);
 	igfx_fw_release_all(st);
 	if ((v & ctl) != ctl) {
@@ -3173,7 +3174,7 @@ igfx_power_enable_rc6(igfx_state_t *st)
 		cmn_err(CE_WARN, "igfx: RC6 enable failed control=0x%x",
 		    igfx_mmio_read32(st, IGFX_GEN6_RC_CONTROL));
 	} else {
-		cmn_err(CE_NOTE, "igfx: RC6 enabled control=0x%x",
+		cmn_err(CE_NOTE, "igfx: RC6 control set control=0x%x",
 		    igfx_mmio_read32(st, IGFX_GEN6_RC_CONTROL));
 	}
 }
@@ -9356,6 +9357,7 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		    stolen, ggc);
 	}
 	igfx_fw_release_all(st);
+
 
 	if (st->is_bringup_power)
 		(void) igfx_power_probe(st);

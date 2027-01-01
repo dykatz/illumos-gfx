@@ -167,9 +167,11 @@ The following are intentionally deferred rather than implemented here:
   display power-well management, illumos PM components (`pm-components` with
   Accelerator and Display components and `devo_power`) and
   `DDI_SUSPEND`/`DDI_RESUME` entry points.  The implementation is statically
-  validated; hardware validation (including real suspend/resume) is pending.
-  The state, illumos PM model, Gen9.5 options, phased plan, risks and open
-  decisions are recorded in
+  validated and the full `--igfx-power` suite passed (`rc=0`).  RC6
+  residency was not observed on this host, DC5 idle/wake was exercised only
+  in a pipe-off diagnostic, and real suspend/resume has not been
+  runtime-tested.  The state, illumos PM model, Gen9.5 options, phased plan,
+  risks and open decisions are recorded in
   `docs/gfx/igfx-power-management-investigation.md`; optional RPS/GuC power
   features remain deferred.
 - **Cross-zone FD transfer test:** the core compares exporting and importing

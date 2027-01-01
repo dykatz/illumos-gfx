@@ -36,8 +36,11 @@ CDDL. Any firmware update must preserve the unmodified binaries, provenance
 and license notices.
 
 The DMC image is used only by the opt-in `bringup_power=1` display power
-path (`docs/gfx/igfx-power-management-investigation.md`); its hardware
-validation is pending the power-management validation run.
+path (`docs/gfx/igfx-power-management-investigation.md`).  Hardware validation
+of DMC load/program passed in the `--igfx-power` run (`igfx: DMC load ok
+version=1.4 mmio=3`); DMC failure/negative attach paths are covered only
+synthetically, and display DC5 idle with an active console remains to be
+validated.
 
 ## Implemented firmware path
 

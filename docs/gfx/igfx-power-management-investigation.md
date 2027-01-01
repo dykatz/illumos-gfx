@@ -328,7 +328,7 @@ approval and a tested recovery path (console/SSH, ability to power-cycle).
 - DMC firmware adds a new binary/license dependency; missing or invalid
   firmware must keep display working with DC states disabled.
 
-## Implemented scope (static validation complete; hardware validation pending)
+## Implemented scope (static and hardware validation complete with caveats)
 
 The following are implemented in `igfx` behind `bringup_power=1` (default 0;
 no behavior change when off):
@@ -357,25 +357,68 @@ no behavior change when off):
   affected feature fail-safe and keep the existing display path working.
 - **Harness:** `--igfx-power` / `IGFX_BRINGUP_POWER=1` installs the DMC image
   with the other firmware, enables `bringup_power=1` in full and display-only
-  cycles, and checks probe, DMC load, RC6 enable and absence of power
+  cycles, and checks probe, DMC load, RC6 control and absence of power
   failures.  `gate_f_igfx_firmware` additionally covers synthetic DMC parser
   vectors.
 - **Deferred:** optional Phase 4 RPS/GuC power features and DC6 (needs a
   validated util-pin/PWM check), and Phase 5 actual system suspend/resume
   hardware validation (requires explicit approval and recovery access).
 
-## Validation plan
+## Hardware validation results
 
-- Static: `cstyle`, `smatch`, kernel `make install`, test builds,
-  `ksh93 -n run-tests.sh`, `git diff --check` (completed for the implemented
-  scope).
-- Synthetic: DMC header parser vectors in `gate_f_igfx_firmware` (passing).
-- Hardware (explicit approval required): `./run-tests.sh --igfx-power`
-  (full suite with power enabled) and targeted `--igfx` regression; verify
-  probe baseline, DMC load, RC6 enable/residency, display power idle/awake
-  transitions, job/reset/fault/display/audio survival and clean host
-  teardown.  Suspend/resume tests require operator recovery access and must
-  be run separately from the normal `--igfx` suite.
+- Static validation passed: `cstyle`, `smatch`, kernel `make install`, test
+  builds with `-Werror`, `gate_f_igfx_firmware` (`ok parse wopcm dmc`),
+  `ksh93 -n run-tests.sh`, `git diff --check`.
+- `./run-tests.sh --igfx-power` passed (`rc=0`) across full, repeated-full
+  and display-only cycles.  Observed at attach:
+  - power probe: wells `0xf0000033/0x50000011/0x40000000/0x50000011`,
+    `fuse=0x8e000000`, `dc_en=0x0`, `cdclk=0xc000544`, GT RC6
+    `rc_ctl=0x88040000`/`rc_state=0x40000`/`pwrgt=0x3`/`rc6_res=0x31a7a326`,
+    PCI PM capability present (`cap=0xd0`, `pmcsr=0x0`);
+  - `igfx: DMC load ok version=1.4 mmio=3`;
+  - `igfx: display power ready wells=0x50000155 bios=0xf00003ff
+    dmc=loaded`;
+  - `igfx: RC6 control set control=0x88040000`;
+  - `igfx: power accelerator on` / `igfx: power display on dc=0x0` and
+    `igfx: power management components registered`.
+  All existing synthetic and hardware tests (display, audio, hotplug,
+  modeset, scanout, recovery/withdrawal, combined, accelerator jobs, fault
+  and reset stress, soak) passed with clean host teardown.
+- Plain `./run-tests.sh --igfx` with power disabled passed (`rc=0`),
+  confirming no regression when `bringup_power=0`.
+- **Known limitations found during hardware validation:**
+  - **GT RC6 residency was not observed.**  `GEN6_RC_CONTROL`/threshold
+    readback matched the programmed values (`0x88040000`, thresholds
+    `0x360000/0x1e848/0x19/0x927c`, `GEN9_PG_ENABLE=3`), forcewake refs and
+    acknowledgements returned to zero, and the ring was idle, but
+    `GEN6_GT_GFX_RC6` stayed at `0x31a7a326` across idle windows in both the
+    full suite and minimal attach tests (including manual RC6/RC_STATE
+    target variants and pipe-off/display-disabled cases).  Hardware RC6
+    entry is therefore not demonstrated on this host; the control
+    programming is present but RC6 entry needs follow-up.
+  - **Display DC5 idle/wake path** was observed in a controlled diagnostic
+    where pipe A was disabled (`display power idle count=1 dc=0x1` followed
+    by `awake count=1 dc=0x0`), but in normal runs the firmware console pipe
+    A remains active and the idle guard correctly skips DC5.  DC5 behavior
+    with an active console/scanout and a targeted DC5 test remain to be
+    validated.
+  - **Suspend/resume (`DDI_SUSPEND`/`DDI_RESUME`) entry points** are
+    implemented and statically validated but were not runtime-tested (they
+    require a separate approved system suspend/resume run with recovery
+    access).
+  - DMC failure/negative attach paths were exercised only synthetically;
+    hardware DMC load/program succeeded.
+
+## Validation plan (remaining)
+
+- Suspend/resume tests require operator recovery access and must be run
+  separately from the normal `--igfx` suite.
+- RC6 entry follow-up: investigate why the residency counter does not
+  advance on this host despite matching Linux Gen9 control programming
+  (BIOS had RC6 control enabled with context info nonzero).
+- DC5 follow-up: add a controlled display-off test that does not leave the
+  firmware console blanked, and validate DC5 exit/restore with active
+  scanout and audio.
 
 ## References
 

@@ -1567,7 +1567,7 @@ igfx_dmc_ok_count()
 
 igfx_rc6_enabled_count()
 {
-	igfx_audio_log_count 'igfx: RC6 enabled '
+	igfx_audio_log_count 'igfx: RC6 control set '
 }
 
 igfx_power_fail_log_count()
@@ -1610,7 +1610,7 @@ igfx_power_attach_check()
 		return 1
 	fi
 	if [ "$rc6_after" -le "$rc6_before" ]; then
-		print -u2 "igfx RC6 enable did not log."
+		print -u2 "igfx RC6 control set did not log."
 		return 1
 	fi
 	if [ "$fail_after" -gt "$fail_before" ]; then

@@ -138,8 +138,10 @@ and accelerator operation must not depend on a display role being active.
   post-reset GuC/HuC health across accelerator resets and injected faults;
   GuC scheduling/logging use remains open; opt-in power management
   (`bringup_power=1`: probe, GT RC6, DMC/DC5/power wells, PM components and
-  suspend/resume entry points) is implemented and statically validated, with
-  hardware validation pending (`docs/gfx/igfx-power-management-investigation.md`);
+  suspend/resume entry points) is implemented and the full `--igfx-power`
+  suite passed (`rc=0`), with RC6 residency not observed on this host, DC5
+  exercised only in a pipe-off diagnostic, and suspend/resume not
+  runtime-tested (`docs/gfx/igfx-power-management-investigation.md`);
   optional RPS/GuC power features and system suspend/resume hardware
   validation remain open
   (`docs/gfx/igfx-firmware.md`, `docs/gfx/accelerator-hardening.md`).

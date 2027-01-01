@@ -504,14 +504,18 @@ Remaining work:
    firmware, and the full hardware suite with firmware loaded passed 41
    accelerator resets with 59 verified post-reset health checks and zero
    degraded events.  Opt-in power management (`bringup_power=1`) is
-   implemented and statically validated: read-only power-state probe, GT RC6,
-   DMC firmware parsing/loading with DC5 and display power-well takeover,
-   illumos `pm-components`/`devo_power`, and `DDI_SUSPEND`/`DDI_RESUME`
-   entry points (`docs/gfx/igfx-power-management-investigation.md`).  Hardware
-   validation of the power path (including real suspend/resume) is pending
-   explicit approval.  Remaining: deciding whether GuC scheduling/logging or
-   HuC media use the firmware, optional second fixed engine/render-engine
-   work, optional RPS/GuC power features, and power/suspend-resume hardware
+   implemented and statically validated: read-only power-state probe, GT RC6
+   control, DMC firmware parsing/loading with DC5 and display power-well
+   takeover, illumos `pm-components`/`devo_power`, and
+   `DDI_SUSPEND`/`DDI_RESUME` entry points
+   (`docs/gfx/igfx-power-management-investigation.md`).  Hardware validation
+   passed (`./run-tests.sh --igfx-power`, `rc=0`) with caveats: RC6 residency
+   did not advance on this host despite matching control programming, DC5
+   idle/wake was observed only in a pipe-off diagnostic, and real
+   suspend/resume has not been runtime-tested (needs a separate approved
+   run).  Remaining: deciding whether GuC scheduling/logging or HuC media use
+   the firmware, optional second fixed engine/render-engine work, optional
+   RPS/GuC power features, RC6/DC5 follow-up, and suspend/resume hardware
    validation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.

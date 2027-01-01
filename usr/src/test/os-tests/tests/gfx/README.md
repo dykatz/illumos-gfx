@@ -61,8 +61,10 @@ header) verifying fail-closed attach with no device bound, then attaches
 accelerator engine resets keep GuC/HuC health verified.
 `--igfx-power` (or `IGFX_BRINGUP_POWER=1`) runs the full `--igfx` suite with
 `bringup_power=1` and installs the DMC image, verifying the power probe, DMC
-load, RC6 enable and absence of power failures across full, repeated-full and
-display-only cycles.
+load, RC6 control set and absence of power failures across full, repeated-full
+and display-only cycles.  This mode passed hardware validation (`rc=0`); RC6
+residency was not observed on the test host and suspend/resume is not part of
+this mode.
 
 `--igfx-hotplug-wait [seconds]` attaches `igfx` display-only and runs the
 operator physical disconnect/reconnect test. `--igfx-visual` attaches `igfx`

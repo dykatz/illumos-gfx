@@ -360,9 +360,13 @@ acceptance and Gate I ABI stabilization remain open.
   engine (`igfx-bcs0`, software-scheduled, no userspace command stream).
   A second engine/render engine remain deferred per
   `docs/gfx/accelerator-hardening.md`.  Opt-in power management
-  (`bringup_power=1`) is implemented: read-only power-state probe, GT RC6,
-  DMC/DC5/power-well management, illumos `pm-components`/`devo_power` and
-  `DDI_SUSPEND`/`DDI_RESUME` entry points; details and open decisions are in
+  (`bringup_power=1`) is implemented and `./run-tests.sh --igfx-power` passed
+  (`rc=0`): power-state probe, DMC/DC5/power-well management, illumos
+  `pm-components`/`devo_power`, and `DDI_SUSPEND`/`DDI_RESUME` entry points.
+  Hardware validation caveats: RC6 residency did not advance on this host
+  despite matching control programming, DC5 idle/wake was exercised only in
+  a pipe-off diagnostic, and suspend/resume was not runtime-tested; details
+  and open decisions are in
   `docs/gfx/igfx-power-management-investigation.md`.
   The GuC/HuC firmware path (image validation, WOPCM layout/programming,
   GGTT/DMA upload, GuC startup, CT buffer registration and HuC authentication
