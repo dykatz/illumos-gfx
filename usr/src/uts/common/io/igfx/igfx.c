@@ -3009,17 +3009,19 @@ igfx_power_probe(igfx_state_t *st)
 	    "igfx: power probe display wells=0x%x/0x%x/0x%x/0x%x "
 	    "fuse=0x%x dc_en=0x%x dc_dbg=0x%x cdclk=0x%x dcpr1=0x%x",
 	    ctl1, ctl2, ctl3, ctl4, fuse, dc_en, dc_dbg, cdclk, dcpr1);
-	if (igfx_fw_hold_all(st) == 0) {
-		rc_ctl = igfx_mmio_read32(st, IGFX_GEN6_RC_CONTROL);
-		rc_state = igfx_mmio_read32(st, IGFX_GEN6_RC_STATE);
-		pg = igfx_mmio_read32(st, IGFX_GEN9_PG_ENABLE);
-		pwrgt = igfx_mmio_read32(st, IGFX_PWRGT_DOMAIN_STATUS);
-		rp_ctl = igfx_mmio_read32(st, IGFX_GEN6_RP_CONTROL);
-		rp_req = igfx_mmio_read32(st, IGFX_GEN6_RPNSWREQ);
-		pmin = igfx_mmio_read32(st, IGFX_GEN6_PMINTRMSK);
-		rc6_res = igfx_mmio_read32(st, IGFX_GEN6_GT_GFX_RC6);
-		igfx_fw_release_all(st);
+	if (igfx_fw_hold_all(st) != 0) {
+		cmn_err(CE_WARN, "igfx: power probe forcewake failed");
+		return (-1);
 	}
+	rc_ctl = igfx_mmio_read32(st, IGFX_GEN6_RC_CONTROL);
+	rc_state = igfx_mmio_read32(st, IGFX_GEN6_RC_STATE);
+	pg = igfx_mmio_read32(st, IGFX_GEN9_PG_ENABLE);
+	pwrgt = igfx_mmio_read32(st, IGFX_PWRGT_DOMAIN_STATUS);
+	rp_ctl = igfx_mmio_read32(st, IGFX_GEN6_RP_CONTROL);
+	rp_req = igfx_mmio_read32(st, IGFX_GEN6_RPNSWREQ);
+	pmin = igfx_mmio_read32(st, IGFX_GEN6_PMINTRMSK);
+	rc6_res = igfx_mmio_read32(st, IGFX_GEN6_GT_GFX_RC6);
+	igfx_fw_release_all(st);
 	cmn_err(CE_NOTE,
 	    "igfx: power probe gt rc_ctl=0x%x rc_state=0x%x pg=0x%x "
 	    "pwrgt=0x%x rp_ctl=0x%x rp_req=0x%x pmin=0x%x rc6_res=0x%x",
