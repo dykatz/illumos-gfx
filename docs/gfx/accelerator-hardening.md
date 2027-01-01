@@ -66,6 +66,23 @@ BO/VM mappings; userspace still supplies no GPU command buffers.
 ## Validation status
 
 Static validation passed (`cstyle`, `smatch`, kernel install, `libgfx` install,
-test builds, `ksh93 -n run-tests.sh`, UAPI 32/64 layout check).  Hardware
-runtime validation has **not** been run yet for this hardening pass; it is
-pending explicit approval for `./run-tests.sh --igfx`.
+test builds, `ksh93 -n run-tests.sh`, UAPI 32/64 layout check).
+
+An approved `./run-tests.sh --igfx` runtime validation run passed (`rc=0`):
+
+- `gate-d-job-cancel: ok cancel timeout replace` (synthetic)
+- `gate-f-igfx-cancel: ok cancel timeout wedged reset`
+- `gate-f-igfx-gpuvm: ok multiclient alias readonly busy fault limit`
+- `gate-f-igfx-fault-scanout: ok fault timeout wedged reset scanout`
+- `gate-f-igfx-reset-stress: ok cycles=10 faults=10 timeouts=10`
+
+All existing synthetic and `igfx` tests also passed across the full,
+repeated-full and display-only cycles.  The run completed 59 display restores
+with zero restore failures/mismatches, zero pipe-off timeouts, three audio
+selftests with zero readback failures, 13 injected engine faults and 32
+accelerator resets, and clean host teardown (only product `gfx`/`gdi` remained
+loaded; no `igfx`/`vgfx*` artifacts or `/dev/gfx` nodes remained).
+
+The harness audio-selftest log check was moved to baseline-counted
+`/var/adm/messages` inspection because the new stress tests can wrap the
+small in-memory dmesg ring before the end-of-cycle check.

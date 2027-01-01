@@ -818,4 +818,13 @@ fault-injection hook, and new synthetic/hardware hardening tests
 (`gate_d_job_cancel`, `gate_f_igfx_cancel`, `gate_f_igfx_gpuvm`,
 `gate_f_igfx_fault_scanout`, `gate_f_igfx_reset_stress`). See
 `docs/gfx/accelerator-hardening.md` for the state/error matrix. Static
-validation passed; hardware runtime validation is pending explicit approval.
+validation passed. An approved `./run-tests.sh --igfx` runtime validation run
+passed (`rc=0`) with `gate-d-job-cancel: ok cancel timeout replace`,
+`gate-f-igfx-cancel: ok cancel timeout wedged reset`,
+`gate-f-igfx-gpuvm: ok multiclient alias readonly busy fault limit`,
+`gate-f-igfx-fault-scanout: ok fault timeout wedged reset scanout` and
+`gate-f-igfx-reset-stress: ok cycles=10 faults=10 timeouts=10`, 59 display
+restores with zero failures/mismatches, three audio selftests, 13 injected
+engine faults, 32 accelerator resets and clean host teardown. The harness audio
+selftest check now uses baseline-counted `/var/adm/messages` inspection because
+stress logging can wrap the dmesg ring.

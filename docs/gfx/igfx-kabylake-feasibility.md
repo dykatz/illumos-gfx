@@ -1037,5 +1037,11 @@ Implemented job cancellation and timeout UAPI/core/provider handling,
 stuck-job cancel/timeout support, failed-reset wedging and reset recovery,
 active-job VM mapping protection, PPGTT allocation rollback with controlled
 fault-injection hook, multi-process GPUVM isolation tests, and active-scanout
-fault-containment/reset-stress tests. Static validation passed; hardware
-runtime validation is pending explicit approval.
+fault-containment/reset-stress tests. Static validation passed and an approved
+`./run-tests.sh --igfx` runtime run passed (`rc=0`) with
+`gate-f-igfx-cancel: ok cancel timeout wedged reset`,
+`gate-f-igfx-gpuvm: ok multiclient alias readonly busy fault limit`,
+`gate-f-igfx-fault-scanout: ok fault timeout wedged reset scanout`,
+`gate-f-igfx-reset-stress: ok cycles=10 faults=10 timeouts=10`, 59 display
+restores with zero failures/mismatches, three audio selftests and clean host
+teardown.

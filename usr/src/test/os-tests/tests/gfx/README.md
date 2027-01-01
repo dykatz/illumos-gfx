@@ -488,5 +488,11 @@ client jobs during reset, and open-close with an active stuck job. Synthetic
 `gate_d_job_cancel` covers pending/active/stuck cancel, timeout, terminal
 cancel rejection and mapping replacement at the mapping limit. These tests
 require hardware and `bringup_provider=1` (plus `bringup_fault_inject=1` for
-the GPUVM allocation-failure hook); runtime validation is pending explicit
-approval.
+the GPUVM allocation-failure hook). An approved `./run-tests.sh --igfx` run
+passed with `gate-d-job-cancel: ok cancel timeout replace`,
+`gate-f-igfx-cancel: ok cancel timeout wedged reset`,
+`gate-f-igfx-gpuvm: ok multiclient alias readonly busy fault limit`,
+`gate-f-igfx-fault-scanout: ok fault timeout wedged reset scanout` and
+`gate-f-igfx-reset-stress: ok cycles=10 faults=10 timeouts=10`, with 59 display
+restores, zero failures/mismatches, three audio selftests and clean host
+teardown.
