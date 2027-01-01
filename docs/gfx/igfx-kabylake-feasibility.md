@@ -132,8 +132,9 @@ and accelerator operation must not depend on a display role being active.
 - **Accelerator follow-on:** optional second fixed engine/render-engine work;
   GuC/HuC firmware loading path implemented, statically validated and
   hardware-validated for load/startup/HuC authentication via the targeted
-  `--igfx-firmware` mode; hardware negative-image cases, recovery integration
-  and GuC scheduling/logging use remain open; power and suspend/resume
+  `--igfx-firmware` mode; negative-image attach cases and post-reset GuC/HuC
+  health checks are implemented and statically validated (hardware run
+  pending); GuC scheduling/logging use remains open; power and suspend/resume
   implementation remains deferred
   (`docs/gfx/igfx-firmware.md`, `docs/gfx/accelerator-hardening.md`).
 - **Operational/Gate H:** zone delegation/accounting, independent suspend/

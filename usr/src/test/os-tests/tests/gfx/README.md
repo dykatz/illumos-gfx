@@ -51,10 +51,14 @@ temporary zone is halted, uninstalled, deleted, and its zonepath removed on
 exit.
 
 `--igfx-firmware` temporarily installs the vendored GuC/HuC images under
-`/kernel/firmware/igfx`, attaches `igfx` with `bringup_firmware=1` only,
-verifies the firmware load log, detaches, reattaches once to exercise the
-locked-WOPCM path, and cleans up.  `IGFX_BRINGUP_FIRMWARE=1` adds
-`bringup_firmware=1` to the full/display-only `--igfx` cycles.
+`/kernel/firmware/igfx` and runs negative-image attach cases (missing GuC/HuC,
+truncated header/payload, wrong CSS version, oversized image, malformed CSS
+header) verifying fail-closed attach with no device bound, then attaches
+`igfx` with `bringup_firmware=1` only for two positive attach/detach cycles
+(verifying the load log and bound device) and cleans up.
+`IGFX_BRINGUP_FIRMWARE=1` adds `bringup_firmware=1` to the full/display-only
+`--igfx` cycles and verifies firmware load, no firmware failures, and that
+accelerator engine resets keep GuC/HuC health verified.
 
 `--igfx-hotplug-wait [seconds]` attaches `igfx` display-only and runs the
 operator physical disconnect/reconnect test. `--igfx-visual` attaches `igfx`
@@ -352,9 +356,10 @@ upload HuC/GuC, start GuC and authenticate HuC; it is not enabled by
 `--igfx`, and is documented in `docs/gfx/igfx-firmware.md`. The firmware is
 installed under `kernel/firmware/igfx` and covered by
 `THIRDPARTYLICENSE.i915`. Hardware runtime validation via `--igfx-firmware`
-passed: both attach cycles log `igfx: firmware load ok
-guc_status=0x8002f0ec huc_status=0x6080` (GuC ready, HuC verified); hardware
-negative-image cases remain open.
+passed for the positive load path: both attach cycles log `igfx: firmware load
+ok guc_status=0x8002f0ec huc_status=0x6080` (GuC ready, HuC verified). The
+negative-image attach cases and post-reset health checks are implemented and
+statically validated; their hardware run is pending.
 
 ### Gate F igfx display-audio capability query
 

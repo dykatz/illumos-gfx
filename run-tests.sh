@@ -29,14 +29,16 @@
 # With --igfx-visual, attach igfx in display-only mode and run the
 # operator-driven visual/console observation test, then clean up.
 #
-# With --igfx-firmware, install the vendored firmware temporarily and attach
-# igfx with bringup_firmware=1 only to validate GuC/HuC load and reattach.
+# With --igfx-firmware, install the vendored firmware temporarily, exercise
+# negative-image attach failures (missing, truncated, wrong-version, oversized
+# and malformed images) and two positive attach/detach cycles.
 #
 # Usage:
 #   ./run-tests.sh [/dev/gfx/displayN /dev/gfx/renderN]
 #   ./run-tests.sh --igfx [--] [/dev/gfx/displayN /dev/gfx/renderN]
 #   ./run-tests.sh --igfx-hotplug-wait [seconds]
 #   ./run-tests.sh --igfx-visual
+#   ./run-tests.sh --igfx-firmware
 #   ./run-tests.sh --igfx-zones-only
 #
 
@@ -98,7 +100,8 @@ usage()
 	print ""
 	print "With --igfx-firmware, install the vendored firmware temporarily,"
 	print "attach igfx with bringup_firmware=1 only, verify firmware load,"
-	print "detach/re-attach once, and clean up."
+	print "check negative-image attach failures, detach/re-attach twice,"
+	print "and clean up."
 	print ""
 	print "With --igfx-hotplug-wait, bind igfx display-only and run the"
 	print "operator physical disconnect/reconnect hotplug test."
@@ -109,6 +112,7 @@ usage()
 	print "  IGFX_RENDER_NODE  render node (default: detect newly attached node)"
 	print "  IGFX_DISPLAY_NODE display node (default: detect newly attached node)"
 	print "  IGFX_SOAK_CYCLES  accelerator soak cycles (default $IGFX_SOAK_CYCLES)"
+	print "  IGFX_BRINGUP_FIRMWARE=1 enable firmware in full/display-only --igfx"
 	print "  GFX_ZONE_TEMPLATE zonecfg template (default TRIBsparse)"
 	print "  GFX_ZONE_PARENT   ZFS mountpoint parent for temporary zone root"
 	print "  GFX_ZONE_STATE    zone state before test: running or ready (default running)"
@@ -882,15 +886,28 @@ build_devctl_helper()
 #include <string.h>
 #include <errno.h>
 #include <libdevice.h>
+#include <libdevinfo.h>
 
 int
 main(int argc, char **argv)
 {
 	devctl_hdl_t h;
+	di_node_t node;
+	const char *drv;
 	int rc;
 
 	if (argc != 3)
 		return (2);
+	if (strcmp(argv[1], "attached") == 0) {
+		node = di_init(argv[2], DINFOCPYALL);
+		if (node == DI_NODE_NIL)
+			return (1);
+		drv = di_driver_name(node);
+		if (drv != NULL)
+			(void) printf("%s\n", drv);
+		di_fini(node);
+		return (drv != NULL ? 0 : 1);
+	}
 	h = devctl_device_acquire(argv[2], 0);
 	if (h == NULL) {
 		(void) fprintf(stderr, "acquire %s: %s\n", argv[2],
@@ -912,8 +929,18 @@ main(int argc, char **argv)
 }
 EOF
 	/usr/bin/gcc -m64 -o "$IGFX_TMPDIR/devctl" \
-	    "$IGFX_TMPDIR/devctl.c" -ldevice || return 1
+	    "$IGFX_TMPDIR/devctl.c" -ldevice -ldevinfo || return 1
 	chmod 0755 "$IGFX_TMPDIR/devctl"
+}
+
+igfx_dev_attached()
+{
+	if [ -z "$IGFX_TMPDIR" ] ||
+	    [ ! -x "$IGFX_TMPDIR/devctl" ]; then
+		return 1
+	fi
+	"$IGFX_TMPDIR/devctl" attached "${IGFX_DEV_PATH#/devices}" \
+	    >/dev/null 2>&1
 }
 
 wait_for_igfx_render()
@@ -1020,7 +1047,8 @@ igfx_setup()
 			    > /kernel/drv/igfx.conf'
 		fi
 	fi
-	if [ "$setup_mode" = firmware-only ]; then
+	if [ "$setup_mode" = firmware-only ] ||
+	    [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
 		fw_ok_before=$(igfx_firmware_ok_count)
 		fw_fail_before=$(igfx_firmware_fail_count)
 	fi
@@ -1031,6 +1059,10 @@ igfx_setup()
 
 	if [ "$setup_mode" = firmware-only ]; then
 		if ! igfx_firmware_wait "$fw_ok_before" "$fw_fail_before"; then
+			return 1
+		fi
+		if ! igfx_dev_attached; then
+			print -u2 "igfx firmware attach did not bind device."
 			return 1
 		fi
 	else
@@ -1062,6 +1094,16 @@ igfx_setup()
 			done
 		else
 			$PRIV chmod 0666 "$IGFX_RENDER_NODE" "$IGFX_DISPLAY_NODE"
+		fi
+		if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+			if ! igfx_firmware_wait "$fw_ok_before" \
+			    "$fw_fail_before"; then
+				return 1
+			fi
+			if ! igfx_dev_attached; then
+				print -u2 "igfx attach did not bind device."
+				return 1
+			fi
 		fi
 	fi
 
@@ -1382,6 +1424,136 @@ igfx_install_firmware()
 	return 0
 }
 
+igfx_remove_alias()
+{
+	$PRIV sh -c '
+		f=/etc/driver_aliases
+		tmp=$(mktemp /tmp/gfx-alias.XXXXXX) || exit 0
+		grep -F -v "igfx \"$1\"" "$f" > "$tmp" 2>/dev/null ||
+		    true
+		grep -F -v "igfx \"$2\"" "$tmp" > "$tmp.2" 2>/dev/null ||
+		    true
+		cat "$tmp.2" > "$f"
+		rm -f "$tmp" "$tmp.2"
+	' sh "$IGFX_PCI_ALIAS" "pciex8086,5912" >/dev/null 2>&1 || true
+}
+
+igfx_firmware_pattern_count()
+{
+	dmesg 2>/dev/null | grep -Ec "$1" || true
+}
+
+igfx_firmware_negative_begin()
+{
+	igfx_cleanup
+	IGFX_CLEANUP_NEEDED=1
+	$PRIV cp -f "$ROOT/kernel/drv/$MACH64/igfx" \
+	    "/kernel/drv/$MACH64/igfx"
+	igfx_install_firmware || return 1
+	$PRIV sh -c 'printf "bringup_firmware=1;\n" \
+	    > /kernel/drv/igfx.conf'
+}
+
+igfx_firmware_negative_case()
+{
+	label=$1
+	pattern=$2
+	ok_before=$(igfx_firmware_ok_count)
+	fail_before=$(igfx_firmware_fail_count)
+	pat_before=$(igfx_firmware_pattern_count "$pattern")
+	pat_after=$pat_before
+	i=0
+
+	$PRIV /usr/sbin/add_drv -i "$IGFX_PCI_ALIAS" \
+	    -m '* 0666 root sys' igfx
+	$PRIV "$IGFX_TMPDIR/devctl" online "$IGFX_DEV_PATH" \
+	    >/dev/null 2>&1 || true
+	igfx_remove_alias
+	while [ "$i" -lt 50 ]; do
+		pat_after=$(igfx_firmware_pattern_count "$pattern")
+		if [ "$pat_after" -gt "$pat_before" ]; then
+			break
+		fi
+		sleep 0.1
+		i=$((i + 1))
+	done
+	ok_after=$(igfx_firmware_ok_count)
+	fail_after=$(igfx_firmware_fail_count)
+	if [ "$ok_after" -gt "$ok_before" ]; then
+		print -u2 "igfx firmware negative $label unexpectedly loaded."
+		return 1
+	fi
+	if [ "$fail_after" -le "$fail_before" ] ||
+	    [ "$pat_after" -le "$pat_before" ]; then
+		print -u2 "igfx firmware negative $label did not fail closed " \
+		    "with the expected log."
+		return 1
+	fi
+	if igfx_dev_attached; then
+		print -u2 "igfx firmware negative $label left the device attached."
+		return 1
+	fi
+	igfx_cleanup
+	IGFX_CLEANUP_NEEDED=0
+	print "igfx firmware negative $label ok"
+}
+
+igfx_firmware_health_ok_count()
+{
+	igfx_audio_log_count 'igfx: firmware health ok guc_status='
+}
+
+igfx_firmware_health_degraded_count()
+{
+	igfx_audio_log_count 'igfx: firmware health degraded guc_status='
+}
+
+igfx_firmware_fail_log_count()
+{
+	igfx_audio_log_count \
+	    'igfx: (firmware (hardware load failed|.* load failed|.* staging failed|WOPCM layout failed|DMA timeout)|GUC_WOPCM_SIZE verify failed|DMA_GUC_WOPCM_OFFSET verify failed|WOPCM already locked|GuC reset timeout|GuC load error|GuC load failed|GuC load attempt|GuC self_cfg .* (failed|rejected|bad reply)|GuC CTB (setup|enable) failed|GuC CT (response timeout|fence mismatch|bad response)|HuC authentication (request failed|timeout))'
+}
+
+igfx_firmware_health_check()
+{
+	ok_before=${1:-0}
+	bad_before=${2:-0}
+	fail_before=${3:-0}
+	require_ok=${4:-1}
+	ok_after=0
+	bad_after=0
+	fail_after=0
+	i=0
+
+	while [ "$i" -lt 20 ]; do
+		ok_after=$(igfx_firmware_health_ok_count)
+		bad_after=$(igfx_firmware_health_degraded_count)
+		fail_after=$(igfx_firmware_fail_log_count)
+		if [ "$require_ok" -eq 0 ] ||
+		    [ "$ok_after" -gt "$ok_before" ]; then
+			break
+		fi
+		sleep 0.1
+		i=$((i + 1))
+	done
+	if [ "$require_ok" -eq 1 ] &&
+	    [ "$ok_after" -le "$ok_before" ]; then
+		print -u2 "igfx firmware health was not verified after " \
+		    "accelerator resets."
+		return 1
+	fi
+	if [ "$bad_after" -gt "$bad_before" ]; then
+		print -u2 "igfx firmware health degraded during accelerator " \
+		    "resets."
+		return 1
+	fi
+	if [ "$fail_after" -gt "$fail_before" ]; then
+		print -u2 "igfx firmware failure logged during run."
+		return 1
+	fi
+	return 0
+}
+
 igfx_audio_log_count()
 {
 	if [ -r /var/adm/messages ]; then
@@ -1426,6 +1598,80 @@ run_igfx_firmware_only()
 {
 	IGFX_RENDER_NODE=
 	IGFX_DISPLAY_NODE=
+	if [ -z "$IGFX_TMPDIR" ] ||
+	    [ ! -x "$IGFX_TMPDIR/devctl" ]; then
+		build_devctl_helper || return 1
+	fi
+
+	#
+	# Negative-image cases: missing, truncated, wrong-version, oversized and
+	# malformed firmware must fail attach closed without binding the device.
+	#
+	igfx_firmware_negative_begin || return 1
+	$PRIV rm -f /kernel/firmware/igfx/kbl_guc_70.1.1.bin
+	igfx_firmware_negative_case missing-guc \
+	    'igfx: firmware kbl_guc_70\.1\.1\.bin load failed rc=2' || return 1
+
+	igfx_firmware_negative_begin || return 1
+	$PRIV rm -f /kernel/firmware/igfx/kbl_huc_4.0.0.bin
+	igfx_firmware_negative_case missing-huc \
+	    'igfx: firmware kbl_huc_4\.0\.0\.bin load failed rc=2' || return 1
+
+	igfx_firmware_negative_begin || return 1
+	dd if="$ROOT/kernel/firmware/igfx/kbl_guc_70.1.1.bin" \
+	    of="$IGFX_TMPDIR/guc-trunc-header.bin" bs=1 count=64 \
+	    2>/dev/null
+	$PRIV cp -f "$IGFX_TMPDIR/guc-trunc-header.bin" \
+	    /kernel/firmware/igfx/kbl_guc_70.1.1.bin
+	igfx_firmware_negative_case truncated-header \
+	    'igfx: firmware kbl_guc_70\.1\.1\.bin load failed rc=61' || \
+	    return 1
+
+	igfx_firmware_negative_begin || return 1
+	dd if="$ROOT/kernel/firmware/igfx/kbl_guc_70.1.1.bin" \
+	    of="$IGFX_TMPDIR/guc-trunc-payload.bin" bs=1 count=65536 \
+	    2>/dev/null
+	$PRIV cp -f "$IGFX_TMPDIR/guc-trunc-payload.bin" \
+	    /kernel/firmware/igfx/kbl_guc_70.1.1.bin
+	igfx_firmware_negative_case truncated-payload \
+	    'igfx: firmware kbl_guc_70\.1\.1\.bin load failed rc=8' || \
+	    return 1
+
+	igfx_firmware_negative_begin || return 1
+	cp "$ROOT/kernel/firmware/igfx/kbl_guc_70.1.1.bin" \
+	    "$IGFX_TMPDIR/guc-bad-version.bin"
+	printf '\001\001\105\000' | \
+	    dd of="$IGFX_TMPDIR/guc-bad-version.bin" bs=1 seek=64 \
+	    conv=notrunc 2>/dev/null
+	$PRIV cp -f "$IGFX_TMPDIR/guc-bad-version.bin" \
+	    /kernel/firmware/igfx/kbl_guc_70.1.1.bin
+	igfx_firmware_negative_case wrong-version \
+	    'igfx: firmware kbl_guc_70\.1\.1\.bin load failed rc=8' || \
+	    return 1
+
+	igfx_firmware_negative_begin || return 1
+	cp "$ROOT/kernel/firmware/igfx/kbl_guc_70.1.1.bin" \
+	    "$IGFX_TMPDIR/guc-oversized.bin"
+	dd if=/dev/zero bs=1024 count=4200 \
+	    >> "$IGFX_TMPDIR/guc-oversized.bin" 2>/dev/null
+	$PRIV cp -f "$IGFX_TMPDIR/guc-oversized.bin" \
+	    /kernel/firmware/igfx/kbl_guc_70.1.1.bin
+	igfx_firmware_negative_case oversized \
+	    'igfx: firmware kbl_guc_70\.1\.1\.bin load failed rc=7' || \
+	    return 1
+
+	igfx_firmware_negative_begin || return 1
+	cp "$ROOT/kernel/firmware/igfx/kbl_guc_70.1.1.bin" \
+	    "$IGFX_TMPDIR/guc-bad-header.bin"
+	printf '\000\000\000\000' | \
+	    dd of="$IGFX_TMPDIR/guc-bad-header.bin" bs=1 seek=28 \
+	    conv=notrunc 2>/dev/null
+	$PRIV cp -f "$IGFX_TMPDIR/guc-bad-header.bin" \
+	    /kernel/firmware/igfx/kbl_guc_70.1.1.bin
+	igfx_firmware_negative_case malformed-header \
+	    'igfx: firmware kbl_guc_70\.1\.1\.bin load failed rc=8' || \
+	    return 1
+
 	igfx_setup firmware-only
 	print "igfx firmware cycle 1 ok"
 	igfx_cleanup
@@ -1438,6 +1684,11 @@ run_igfx_tests()
 {
 	audio_ok_before=$(igfx_audio_ok_count)
 	audio_fail_before=$(igfx_audio_fail_count)
+	if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+		fw_health_ok_before=$(igfx_firmware_health_ok_count)
+		fw_health_bad_before=$(igfx_firmware_health_degraded_count)
+		fw_fail_before=$(igfx_firmware_fail_log_count)
+	fi
 	igfx_setup
 	run_test "$TESTDIR/gate_f_igfx_provider" "$IGFX_RENDER_NODE"
 	run_test "$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
@@ -1503,6 +1754,13 @@ run_igfx_tests()
 			return 1
 		fi
 	fi
+	if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+		if ! igfx_firmware_health_check "$fw_health_ok_before" \
+		    "$fw_health_bad_before" "$fw_fail_before" 1; then
+			igfx_cleanup
+			return 1
+		fi
+	fi
 	igfx_recovery_withdrawal
 	igfx_audio_selftest_check "$audio_ok_before" "$audio_fail_before"
 	igfx_cleanup
@@ -1513,9 +1771,21 @@ run_igfx_tests()
 	#
 	IGFX_RENDER_NODE=
 	IGFX_DISPLAY_NODE=
+	if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+		fw_health_ok_before=$(igfx_firmware_health_ok_count)
+		fw_health_bad_before=$(igfx_firmware_health_degraded_count)
+		fw_fail_before=$(igfx_firmware_fail_log_count)
+	fi
 	igfx_setup
 	run_test "$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
+	if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+		if ! igfx_firmware_health_check "$fw_health_ok_before" \
+		    "$fw_health_bad_before" "$fw_fail_before" 1; then
+			igfx_cleanup
+			return 1
+		fi
+	fi
 	igfx_combined_withdrawal
 	igfx_cleanup
 
@@ -1528,6 +1798,11 @@ run_igfx_tests()
 	IGFX_DISPLAY_NODE=
 	audio_ok_before=$(igfx_audio_ok_count)
 	audio_fail_before=$(igfx_audio_fail_count)
+	if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+		fw_health_ok_before=$(igfx_firmware_health_ok_count)
+		fw_health_bad_before=$(igfx_firmware_health_degraded_count)
+		fw_fail_before=$(igfx_firmware_fail_log_count)
+	fi
 	igfx_setup display-only
 	run_test "$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
 	run_test "$TESTDIR/gate_f_igfx_display_features" "$IGFX_DISPLAY_NODE"
@@ -1537,6 +1812,13 @@ run_igfx_tests()
 	run_test "$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE"
 	run_test "$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
 	run_test "$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
+	if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+		if ! igfx_firmware_health_check "$fw_health_ok_before" \
+		    "$fw_health_bad_before" "$fw_fail_before" 0; then
+			igfx_cleanup
+			return 1
+		fi
+	fi
 	igfx_recovery_withdrawal
 	igfx_audio_selftest_check "$audio_ok_before" "$audio_fail_before"
 }

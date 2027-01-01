@@ -70,6 +70,12 @@ When `bringup_firmware=1` (and attach is not in the early-boot guard window),
    WOPCM programming can time out without a response).
 5. On failure or detach, resets the GuC domain and releases staged mappings;
    WOPCM lock state is checked on subsequent attach.
+6. After every successful accelerator blitter engine reset, verifies GuC
+   `GUC_STATUS` ready and HuC `HUC_FW_VERIFIED` health (`igfx: firmware health
+   ok`); a degraded GuC/HuC is logged once as a warning but does not wedge the
+   accelerator role because the fixed kernel-built blitter path does not use
+   the GuC.  Firmware recovery is by detach/re-attach, which resets the GuC
+   domain and reloads/authenticates the images.
 
 Missing, malformed, wrong-version, layout-incompatible or load-failing images
 fail attach.  This path does not enable GuC scheduling; the existing fixed
@@ -79,10 +85,22 @@ dynamic GGTT allocator), which is capped at the first 1 GiB of the GGTT where
 the PTE table is decodable on this platform.
 
 The harness mode `./run-tests.sh --igfx-firmware` temporarily installs the
-vendored images under `/kernel/firmware/igfx`, attaches `igfx` with only
-`bringup_firmware=1`, verifies the load log, detaches/re-attaches once, and
-cleans up host artifacts.  `IGFX_BRINGUP_FIRMWARE=1` enables the property in
-the full/display-only `--igfx` cycles.
+vendored images under `/kernel/firmware/igfx` and runs negative-image attach
+cases before two positive attach/detach cycles:
+
+- missing GuC or HuC image (`ENOENT`)
+- truncated header and truncated payload (`ENODATA`, `ENOEXEC`)
+- wrong CSS version (`ENOEXEC`)
+- oversized image (`E2BIG`)
+- malformed CSS header (`ENOEXEC`)
+
+Each negative case verifies that attach fails closed with the expected load
+failure log, does not log a successful load, and leaves no driver bound to the
+device, then cleans up.  The positive cycles verify the load log and that the
+device is bound.  `IGFX_BRINGUP_FIRMWARE=1` enables the property in the
+full/display-only `--igfx` cycles and adds end-of-cycle checks that firmware
+loaded, no firmware failures were logged, and accelerator engine resets kept
+GuC/HuC health verified.
 
 The synthetic test `gate_f_igfx_firmware` compiles the parser/WOPCM helpers
 directly and covers valid GuC/HuC headers, submission-version extraction,
@@ -124,14 +142,13 @@ or scheduling claim is made.
 
 ## Remaining work
 
-1. **Hardware negative cases:** verify fail-closed behavior on hardware for
-   missing, truncated, wrong-version and oversized images (the synthetic parser
-   tests cover these vectors, but the attach-time failure paths have not been
-   exercised on hardware).
-2. **Recovery and integration:** validate GuC reset/retry behavior across
-   accelerator reset and fault injection, define recovery when GuC is wedged,
-   and decide whether/when GuC scheduling or HuC media features use the loaded
-   firmware.
+1. **Hardware negative-image and recovery validation:** the negative-image
+   harness cases, firmware health check and `IGFX_BRINGUP_FIRMWARE=1`
+   full-cycle checks are implemented and statically validated; the approved
+   hardware run for those cases and for firmware across accelerator resets and
+   fault injection is still pending.
+2. **Firmware integration:** decide whether/when GuC scheduling, GuC logging or
+   HuC media features use the loaded firmware; currently they remain disabled.
 3. **Firmware updates:** if newer Kaby Lake images are published, update the
    vendored blobs, hashes, expected names/versions and license notices
    together; do not modify the upstream binaries.

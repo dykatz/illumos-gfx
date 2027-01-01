@@ -513,6 +513,7 @@ struct igfx_state {
 	boolean_t	is_fw_hw_started;
 	boolean_t	is_fw_hw_loaded;
 	boolean_t	is_fw_huc_authenticated;
+	boolean_t	is_fw_degraded;
 	uint32_t	is_fw_guc_status;
 	boolean_t	is_fault_reset_once;
 	boolean_t	is_audio_selftest;
@@ -622,6 +623,7 @@ static void igfx_job_worker(void *);
 static void igfx_irq_worker(void *);
 static uint_t igfx_intr_handler(caddr_t, caddr_t);
 static void igfx_irq_teardown(igfx_state_t *);
+static int igfx_firmware_health(igfx_state_t *);
 static int igfx_attach(dev_info_t *, ddi_attach_cmd_t);
 static int igfx_detach(dev_info_t *, ddi_detach_cmd_t);
 
@@ -1345,6 +1347,7 @@ igfx_blitter_reset(igfx_state_t *st)
 			    ~(uint32_t)1);
 			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0,
 			    0xffffffffU);
+			(void) igfx_firmware_health(st);
 			return (0);
 		}
 		drv_usecwait(100);
@@ -2644,12 +2647,57 @@ igfx_firmware_hw_cleanup(igfx_state_t *st)
 	}
 	st->is_fw_hw_loaded = B_FALSE;
 	st->is_fw_huc_authenticated = B_FALSE;
+	st->is_fw_degraded = B_FALSE;
 	igfx_fw_stage_unmap(st, &st->is_fw_ads_stage);
 	igfx_fw_stage_unmap(st, &st->is_fw_log_stage);
 	igfx_fw_stage_unmap(st, &st->is_fw_guc_stage);
 	igfx_fw_stage_unmap(st, &st->is_fw_huc_stage);
 	igfx_fw_stage_unmap(st, &st->is_fw_huc_rsa_stage);
 	igfx_fw_stage_unmap(st, &st->is_fw_ct_stage);
+}
+
+/*
+ * Verify that the GuC/HuC firmware is still running after an accelerator
+ * engine reset.  The fixed kernel-built blitter path does not depend on the
+ * GuC, so a degraded GuC does not wedge the accelerator role; the condition
+ * is logged and firmware recovery is performed by detach/re-attach (which
+ * resets the GuC domain and reloads/authenticates the images).
+ */
+static int
+igfx_firmware_health(igfx_state_t *st)
+{
+	uint32_t guc;
+	uint32_t huc;
+	uint32_t uk;
+
+	if (!st->is_fw_hw_loaded)
+		return (0);
+	if (igfx_fw_hold_all(st) != 0)
+		return (-1);
+	guc = igfx_mmio_read32(st, IGFX_GUC_STATUS);
+	huc = igfx_mmio_read32(st, IGFX_HUC_STATUS2);
+	igfx_fw_release_all(st);
+	uk = (guc & IGFX_GUC_STATUS_UKERNEL_MASK) >>
+	    IGFX_GUC_STATUS_UKERNEL_SHIFT;
+	if (uk != IGFX_GUC_STATUS_READY ||
+	    (huc & IGFX_HUC_FW_VERIFIED) == 0) {
+		if (!st->is_fw_degraded) {
+			cmn_err(CE_WARN,
+			    "igfx: firmware health degraded "
+			    "guc_status=0x%x huc_status=0x%x", guc, huc);
+			st->is_fw_degraded = B_TRUE;
+		}
+		return (-1);
+	}
+	if (st->is_fw_degraded) {
+		st->is_fw_degraded = B_FALSE;
+		cmn_err(CE_NOTE,
+		    "igfx: firmware health recovered "
+		    "guc_status=0x%x huc_status=0x%x", guc, huc);
+	}
+	cmn_err(CE_NOTE, "igfx: firmware health ok guc_status=0x%x "
+	    "huc_status=0x%x", guc, huc);
+	return (0);
 }
 
 typedef struct igfx_pt_page {

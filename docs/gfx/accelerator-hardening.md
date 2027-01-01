@@ -152,8 +152,12 @@ The following are intentionally deferred rather than implemented here:
   buffers and authenticates HuC through GuC.  It is statically validated and
   hardware runtime-validated for load/startup/HuC authentication via
   `--igfx-firmware` (see `docs/gfx/igfx-firmware.md`); GuC scheduling and media
-  use remain disabled, and hardware negative-image cases and recovery
-  integration remain pending.
+  use remain disabled.  Negative-image attach harness cases (missing,
+  truncated, wrong-version, oversized, malformed), a post-engine-reset
+  GuC/HuC health check (degraded GuC is logged but does not wedge the fixed
+  blitter path; recovery is detach/re-attach) and `IGFX_BRINGUP_FIRMWARE=1`
+  full-cycle health checks are implemented and statically validated; the
+  hardware run for them is pending.
 - **Accelerator suspend/resume and power management:** `igfx` remains
   `ddi_quiesce_not_needed` with no `devo_power` implementation.  Independent
   accelerator suspend/resume, display/audio interaction and power-domain

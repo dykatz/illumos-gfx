@@ -496,9 +496,13 @@ Remaining work:
    authentication through GuC under opt-in `bringup_firmware=1` (see
    `docs/gfx/igfx-firmware.md`); targeted `./run-tests.sh --igfx-firmware`
    passed (`firmware load ok guc_status=0x8002f0ec huc_status=0x6080` in both
-   attach cycles).  Remaining: hardware negative-image cases, recovery
-   integration, optional second fixed engine/render-engine work, and
-   power/suspend-resume implementation.
+   attach cycles).  Negative-image attach harness cases, a post-engine-reset
+   GuC/HuC health check (degraded GuC logged without wedging the fixed blitter
+   path; recovery by detach/re-attach) and `IGFX_BRINGUP_FIRMWARE=1` full-cycle
+   health checks are implemented and statically validated; hardware validation
+   of those cases is pending.  Remaining: that hardware validation, optional
+   second fixed engine/render-engine work, and power/suspend-resume
+   implementation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.
 5. **Gate G:** pin external userspace integration repositories and validate a
