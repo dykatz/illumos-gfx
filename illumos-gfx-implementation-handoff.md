@@ -485,12 +485,11 @@ Remaining work:
    credential-boundary matrix, command/path conformance, and synthetic/hardware
    soak tests) is implemented, statically validated and hardware
    runtime-validated. The cross-zone FD transfer test (`gate_e_zone`) is
-   implemented, statically validated, and runtime-validated for both synthetic
-   (`run-tests.sh --zones`) and targeted hardware (`run-tests.sh
-   --igfx-zones-only`) paths. Full `--igfx --zones` validation is pending
-   runtime validation of the engine-fault hang fix. Remaining: optional second
-   fixed engine/render-engine work, and GuC/HuC/power/suspend-resume
-   implementation.
+   implemented, statically validated, and runtime-validated for synthetic
+   (`run-tests.sh --zones`), targeted hardware (`run-tests.sh
+   --igfx-zones-only`) and full hardware (`run-tests.sh --igfx --zones`) paths.
+   Remaining: optional second fixed engine/render-engine work, and
+   GuC/HuC/power/suspend-resume implementation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.
 5. **Gate G:** pin external userspace integration repositories and validate a

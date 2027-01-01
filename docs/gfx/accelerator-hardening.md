@@ -160,8 +160,7 @@ The following are intentionally deferred rather than implemented here:
   the synthetic `--zones` path and targeted `--igfx-zones-only` path passed
   (`gate-e-zone: ok vgfx bo fence lease delegation crosszone samezone` and
   `gate-e-zone: ok igfx bo fence lease delegation crosszone samezone`). Full
-  `--igfx --zones` validation is pending runtime validation of the engine-fault
-  hang fix below.
+  `./run-tests.sh --igfx --zones` runtime validation also passed.
 
 ## Validation status
 
@@ -235,3 +234,12 @@ product `gfx`/`gdi` loaded with no `igfx`/`vgfx*` artifacts or `/dev/gfx`
 nodes.  The harness ran test binaries under root/`pfexec`, so the synthetic and
 hardware unprivileged child tests exercised the real uid/gid 65534 credential
 boundary.
+
+The full `./run-tests.sh --igfx --zones` run after the wedge interrupt-masking
+fix passed with both cross-zone cases (`gate-e-zone: ok vgfx ...` and
+`gate-e-zone: ok igfx ...`) and the complete synthetic/hardware suite. The run
+logged 59 successful display restores, 0 restore failures/mismatches, 0
+pipe-off timeouts, 3 audio selftests, 16 engine-fault events, 41 accelerator
+resets, and the injected engine-stop and reset-failure hooks. Host cleanup left
+only product `gfx`/`gdi` loaded with no test modules, aliases, `/dev/gfx`
+nodes, path entries, zones or temporary ZFS datasets.
