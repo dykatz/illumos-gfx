@@ -756,9 +756,10 @@ its current hardware path implements; hardware multi-plane/scaling/HDR/VRR and
 DP link training remain follow-up work before full `I02`/`C10` claims.
 
 `gate_f_igfx_display_full` is the hardware test for the igfx query and dynamic
-primary commit path. Runtime validation before the canonical cleanup passed
+primary commit path. An approved `./run-tests.sh --igfx` runtime run passed
 with `gate-e-display-full: ok connectors=2 heads=2 planes=3 modes=3 commits=4`
-and `gate-f-igfx-display-full: ok connectors=4 modes=2 commit=1920x1080`, 56
-successful display restores, zero restore failures/mismatches, zero pipe-off
-timeouts and zero audio readback/selftest failures. The canonical cleanup
-requires a fresh runtime validation run.
+and `gate-f-igfx-display-full: ok connectors=5 modes=2 commit=1920x1080`
+(connector count increased from 4 to 5 because the expanded canonical topology
+now includes the DPE VBT child). The run completed 56 display restores with
+zero restore failures/mismatches, zero pipe-off timeouts and zero audio
+readback/selftest failures; host cleanup left only product `gfx`/`gdi` loaded.

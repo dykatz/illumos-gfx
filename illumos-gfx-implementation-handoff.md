@@ -762,8 +762,10 @@ display contract rather than retained as a compatibility layer:
   implemented path. Hardware multi-plane/scaling/HDR/VRR, DP link training and
   broader connector/clock support remain follow-up work before full
   `I02`/`C10`.
-- Runtime validation of the pre-cleanup v2 payload passed with
+- An approved `./run-tests.sh --igfx` runtime run passed with
   `gate-e-display-full: ok connectors=2 heads=2 planes=3 modes=3 commits=4`
-  and `gate-f-igfx-display-full: ok connectors=4 modes=2 commit=1920x1080`,
-  56 successful display restores and zero failures; the canonical cleanup
-  needs a fresh runtime validation run.
+  and `gate-f-igfx-display-full: ok connectors=5 modes=2 commit=1920x1080`
+  (the expanded canonical topology now includes the DPE VBT child), 56
+  successful display restores and zero restore failures/mismatches, pipe-off
+  timeouts or audio readback/selftest failures; host cleanup left only product
+  `gfx`/`gdi` loaded.

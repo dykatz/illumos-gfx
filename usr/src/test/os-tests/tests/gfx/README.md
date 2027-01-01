@@ -274,7 +274,9 @@ and shared release-fence semantics; extended formats and 10-bit YCbCr 4:2:0;
 HDR static metadata and VRR head properties; malformed-header, wrong-node,
 invalid-mode, unsupported-format, scaling-limit, invalid-rotation,
 plane/head-mask and VRR-range negative cases. It uses the synthetic `vgfx`
-provider and is run as part of the default synthetic suite.
+provider and is run as part of the default synthetic suite. An approved
+`./run-tests.sh --igfx` run passed with `gate-e-display-full: ok connectors=2
+heads=2 planes=3 modes=3 commits=4`.
 
 ### Gate D reset and concurrency races
 
@@ -413,7 +415,8 @@ graph and mode list, rejects an invalid mode id, unsupported format and
 scaling/mode mismatch, then performs a primary-plane commit on a dynamically
 selected HDMI connector/DDI and verifies completion, active scanout,
 release-fence signaling and disable. It requires hardware and
-`bringup_display=1`.
+`bringup_display=1`; an approved `./run-tests.sh --igfx` run passed with
+`gate-f-igfx-display-full: ok connectors=5 modes=2 commit=1920x1080`.
 
 ### Gate F igfx display lifecycle stress and observability
 
