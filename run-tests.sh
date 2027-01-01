@@ -29,6 +29,9 @@
 # With --igfx-visual, attach igfx in display-only mode and run the
 # operator-driven visual/console observation test, then clean up.
 #
+# With --igfx-firmware, install the vendored firmware temporarily and attach
+# igfx with bringup_firmware=1 only to validate GuC/HuC load and reattach.
+#
 # Usage:
 #   ./run-tests.sh [/dev/gfx/displayN /dev/gfx/renderN]
 #   ./run-tests.sh --igfx [--] [/dev/gfx/displayN /dev/gfx/renderN]
@@ -54,6 +57,8 @@ IGFX_HOTPLUG_WAIT=0
 IGFX_HOTPLUG_TIMEOUT=120
 IGFX_VISUAL=0
 IGFX_ZONE_ONLY=0
+IGFX_FIRMWARE_ONLY=0
+IGFX_FIRMWARE_INSTALLED=0
 IGFX_DEV_PATH=${IGFX_DEV_PATH:-/devices/pci@0,0/display@2}
 IGFX_PCI_ALIAS=${IGFX_PCI_ALIAS:-pci8086,5912}
 IGFX_RENDER_NODE=${IGFX_RENDER_NODE:-}
@@ -76,6 +81,7 @@ usage()
 	print "Usage: $0 [--igfx] [--zones] [--help] [/dev/gfx/displayN /dev/gfx/renderN]"
 	print "       $0 --igfx-hotplug-wait [seconds]"
 	print "       $0 --igfx-visual"
+	print "       $0 --igfx-firmware"
 	print ""
 	print "Without --igfx, build the tree, load synthetic modules and run the"
 	print "synthetic conformance suite."
@@ -89,6 +95,10 @@ usage()
 	print ""
 	print "With --igfx-zones-only, attach igfx and run only the temporary"
 	print "non-global-zone cross-zone test."
+	print ""
+	print "With --igfx-firmware, install the vendored firmware temporarily,"
+	print "attach igfx with bringup_firmware=1 only, verify firmware load,"
+	print "detach/re-attach once, and clean up."
 	print ""
 	print "With --igfx-hotplug-wait, bind igfx display-only and run the"
 	print "operator physical disconnect/reconnect hotplug test."
@@ -129,6 +139,13 @@ igfx_cleanup()
 	fi
 	$PRIV rm -f "/kernel/drv/$MACH64/igfx" /kernel/drv/igfx.conf \
 	    >/dev/null 2>&1 || true
+	if [ "$IGFX_FIRMWARE_INSTALLED" -eq 1 ]; then
+		$PRIV rm -f /kernel/firmware/igfx/kbl_guc_70.1.1.bin \
+		    /kernel/firmware/igfx/kbl_huc_4.0.0.bin \
+		    >/dev/null 2>&1 || true
+		$PRIV rmdir /kernel/firmware/igfx >/dev/null 2>&1 || true
+		IGFX_FIRMWARE_INSTALLED=0
+	fi
 
 	if [ -f /etc/path_to_inst ]; then
 		$PRIV sh -c '
@@ -980,46 +997,72 @@ igfx_setup()
 
 	$PRIV cp -f "$ROOT/kernel/drv/$MACH64/igfx" \
 	    "/kernel/drv/$MACH64/igfx"
-	if [ "$setup_mode" = display-only ]; then
-		$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\n" \
+	if [ "$setup_mode" = firmware-only ]; then
+		igfx_install_firmware || return 1
+		$PRIV sh -c 'printf "bringup_firmware=1;\n" \
 		    > /kernel/drv/igfx.conf'
+	elif [ "$setup_mode" = display-only ]; then
+		if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+			igfx_install_firmware || return 1
+			$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_firmware=1;\n" \
+			    > /kernel/drv/igfx.conf'
+		else
+			$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\n" \
+			    > /kernel/drv/igfx.conf'
+		fi
 	else
-		$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_fault_inject=1;\n" \
-		    > /kernel/drv/igfx.conf'
+		if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+			igfx_install_firmware || return 1
+			$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_fault_inject=1;\nbringup_firmware=1;\n" \
+			    > /kernel/drv/igfx.conf'
+		else
+			$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_fault_inject=1;\n" \
+			    > /kernel/drv/igfx.conf'
+		fi
+	fi
+	if [ "$setup_mode" = firmware-only ]; then
+		fw_ok_before=$(igfx_firmware_ok_count)
+		fw_fail_before=$(igfx_firmware_fail_count)
 	fi
 	$PRIV /usr/sbin/add_drv -i "$IGFX_PCI_ALIAS" \
 	    -m '* 0666 root sys' igfx
 	$PRIV "$IGFX_TMPDIR/devctl" online "$IGFX_DEV_PATH" \
 	    >/dev/null 2>&1 || true
 
-	if [ "$setup_mode" != display-only ]; then
-		if ! wait_for_igfx_render; then
-			$PRIV /usr/sbin/devfsadm -i igfx >/dev/null 2>&1 || true
-			$PRIV "$IGFX_TMPDIR/devctl" online "$IGFX_DEV_PATH" \
-			    >/dev/null 2>&1 || true
-			wait_for_igfx_render || {
-				print -u2 "igfx render node did not appear after attach."
-				return 1
-			}
-		fi
-	fi
-	if ! wait_for_igfx_display; then
-		print -u2 "igfx display node did not appear after attach."
-		return 1
-	fi
-	if [ "$setup_mode" = display-only ]; then
-		$PRIV chmod 0666 "$IGFX_DISPLAY_NODE"
-		for candidate in /devices/pseudo/gfx@0:render*; do
-			[ -e "$candidate" ] || continue
-			if printf '%s\n' "$before_render" |
-			    grep -Fxq "$candidate"; then
-				continue
-			fi
-			print -u2 "display-only igfx attach published unexpected render node $candidate"
+	if [ "$setup_mode" = firmware-only ]; then
+		if ! igfx_firmware_wait "$fw_ok_before" "$fw_fail_before"; then
 			return 1
-		done
+		fi
 	else
-		$PRIV chmod 0666 "$IGFX_RENDER_NODE" "$IGFX_DISPLAY_NODE"
+		if [ "$setup_mode" != display-only ]; then
+			if ! wait_for_igfx_render; then
+				$PRIV /usr/sbin/devfsadm -i igfx >/dev/null 2>&1 || true
+				$PRIV "$IGFX_TMPDIR/devctl" online "$IGFX_DEV_PATH" \
+				    >/dev/null 2>&1 || true
+				wait_for_igfx_render || {
+					print -u2 "igfx render node did not appear after attach."
+					return 1
+				}
+			fi
+		fi
+		if ! wait_for_igfx_display; then
+			print -u2 "igfx display node did not appear after attach."
+			return 1
+		fi
+		if [ "$setup_mode" = display-only ]; then
+			$PRIV chmod 0666 "$IGFX_DISPLAY_NODE"
+			for candidate in /devices/pseudo/gfx@0:render*; do
+				[ -e "$candidate" ] || continue
+				if printf '%s\n' "$before_render" |
+				    grep -Fxq "$candidate"; then
+					continue
+				fi
+				print -u2 "display-only igfx attach published unexpected render node $candidate"
+				return 1
+			done
+		else
+			$PRIV chmod 0666 "$IGFX_RENDER_NODE" "$IGFX_DISPLAY_NODE"
+		fi
 	fi
 
 	#
@@ -1036,6 +1079,10 @@ igfx_setup()
 		cat "$tmp.2" > "$f"
 		rm -f "$tmp" "$tmp.2"
 	' sh "$IGFX_PCI_ALIAS" "pciex8086,5912" >/dev/null 2>&1 || true
+	if [ "$setup_mode" = firmware-only ]; then
+		print "igfx firmware attach ok"
+		return 0
+	fi
 	if [ -n "$IGFX_RENDER_NODE" ]; then
 		print "igfx render node: $IGFX_RENDER_NODE"
 	fi
@@ -1280,6 +1327,61 @@ igfx_visual_run()
 	return 0
 }
 
+igfx_firmware_ok_count()
+{
+	dmesg 2>/dev/null | grep -Ec 'igfx: firmware load ok ' || true
+}
+
+igfx_firmware_fail_count()
+{
+	dmesg 2>/dev/null | grep -Ec \
+	    'igfx: (firmware (hardware load failed|.* load failed|WOPCM layout failed|log staging failed|ADS staging failed|HuC .* staging failed|GuC .* staging failed|DMA timeout)|GUC_WOPCM_SIZE verify failed|DMA_GUC_WOPCM_OFFSET verify failed|WOPCM already locked|GuC reset timeout|GuC load error|GuC load failed|GuC load attempt|HuC authentication (request failed|timeout))' \
+	    || true
+}
+
+igfx_firmware_wait()
+{
+	ok_before=${1:-0}
+	fail_before=${2:-0}
+	ok_after=0
+	fail_after=0
+	i=0
+
+	while [ "$i" -lt 100 ]; do
+		ok_after=$(igfx_firmware_ok_count)
+		fail_after=$(igfx_firmware_fail_count)
+		if [ "$fail_after" -gt "$fail_before" ]; then
+			print -u2 "igfx firmware load logged failure."
+			return 1
+		fi
+		if [ "$ok_after" -gt "$ok_before" ]; then
+			return 0
+		fi
+		sleep 0.1
+		i=$((i + 1))
+	done
+	print -u2 "igfx firmware load did not log success."
+	return 1
+}
+
+igfx_install_firmware()
+{
+	if [ "$IGFX_FIRMWARE_INSTALLED" -eq 1 ]; then
+		return 0
+	fi
+	if [ ! -f "$ROOT/kernel/firmware/igfx/kbl_guc_70.1.1.bin" ] ||
+	    [ ! -f "$ROOT/kernel/firmware/igfx/kbl_huc_4.0.0.bin" ]; then
+		print -u2 "igfx firmware images missing from proto area."
+		return 1
+	fi
+	$PRIV mkdir -p /kernel/firmware/igfx >/dev/null 2>&1 || true
+	$PRIV cp -f "$ROOT/kernel/firmware/igfx/kbl_guc_70.1.1.bin" \
+	    "$ROOT/kernel/firmware/igfx/kbl_huc_4.0.0.bin" \
+	    /kernel/firmware/igfx/
+	IGFX_FIRMWARE_INSTALLED=1
+	return 0
+}
+
 igfx_audio_log_count()
 {
 	if [ -r /var/adm/messages ]; then
@@ -1318,6 +1420,18 @@ igfx_audio_selftest_check()
 		return 1
 	fi
 	return 0
+}
+
+run_igfx_firmware_only()
+{
+	IGFX_RENDER_NODE=
+	IGFX_DISPLAY_NODE=
+	igfx_setup firmware-only
+	print "igfx firmware cycle 1 ok"
+	igfx_cleanup
+	igfx_setup firmware-only
+	print "igfx firmware cycle 2 ok"
+	igfx_cleanup
 }
 
 run_igfx_tests()
@@ -1448,6 +1562,11 @@ while [ "$#" -gt 0 ]; do
 		IGFX_ZONE_ONLY=1
 		shift
 		;;
+	--igfx-firmware)
+		IGFX_MODE=1
+		IGFX_FIRMWARE_ONLY=1
+		shift
+		;;
 	--igfx-hotplug-wait)
 		IGFX_MODE=1
 		IGFX_HOTPLUG_WAIT=1
@@ -1510,6 +1629,12 @@ elif [ "$IGFX_ZONE_ONLY" -eq 1 ]; then
 		exit 1
 	fi
 	igfx_cleanup
+elif [ "$IGFX_FIRMWARE_ONLY" -eq 1 ]; then
+	if [ "$HAVE_PRIV" -ne 1 ]; then
+		print -u2 "Root or pfexec authority is required for --igfx-firmware."
+		exit 1
+	fi
+	run_igfx_firmware_only
 elif [ "$IGFX_MODE" -eq 1 ]; then
 	if [ "$HAVE_PRIV" -ne 1 ]; then
 		print -u2 "Root or pfexec authority is required for --igfx."

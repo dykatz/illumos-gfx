@@ -50,6 +50,12 @@ with `GFX_ZONE_TEMPLATE`, `GFX_ZONE_PARENT`, or `GFX_ZONE_STATE=ready`). The
 temporary zone is halted, uninstalled, deleted, and its zonepath removed on
 exit.
 
+`--igfx-firmware` temporarily installs the vendored GuC/HuC images under
+`/kernel/firmware/igfx`, attaches `igfx` with `bringup_firmware=1` only,
+verifies the firmware load log, detaches, reattaches once to exercise the
+locked-WOPCM path, and cleans up.  `IGFX_BRINGUP_FIRMWARE=1` adds
+`bringup_firmware=1` to the full/display-only `--igfx` cycles.
+
 `--igfx-hotplug-wait [seconds]` attaches `igfx` display-only and runs the
 operator physical disconnect/reconnect test. `--igfx-visual` attaches `igfx`
 display-only and runs the operator-driven visual/console observation phases

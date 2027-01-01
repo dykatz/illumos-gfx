@@ -71,6 +71,12 @@ blitter path is unchanged when the property is off.  The path has been
 statically validated but **not yet hardware-validated**; `--igfx` does not
 enable `bringup_firmware`.
 
+The harness mode `./run-tests.sh --igfx-firmware` temporarily installs the
+vendored images under `/kernel/firmware/igfx`, attaches `igfx` with only
+`bringup_firmware=1`, verifies the load log, detaches/re-attaches once, and
+cleans up host artifacts.  `IGFX_BRINGUP_FIRMWARE=1` enables the property in
+the full/display-only `--igfx` cycles.
+
 The synthetic test `gate_f_igfx_firmware` compiles the parser/WOPCM helpers
 directly and covers valid GuC/HuC headers, submission-version extraction,
 malformed/truncated/oversized inputs and WOPCM layout limits without hardware,
