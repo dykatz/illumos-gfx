@@ -470,8 +470,13 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   sequencing and matched Linux AVI InfoFrame checksum/VIC/aspect/scan fields
   and full 32-byte DIP payload programming; revalidation on the T24C550 still
   showed the 1366x768 stripe artifact; a cross-check against Linux or another
-  source/sink is needed to distinguish sink behavior from an igfx difference. HDMI audio is explicitly unsupported in
-  this restricted display-only path (no HDA integration).
+  source/sink is needed to distinguish sink behavior from an igfx difference.
+  A full `./run-tests.sh --igfx` regression run after these changes passed
+  (`rc=0`) across the full, repeated-full and display-only cycles, with
+  43 successful display restores, zero restore failures/mismatches, zero
+  pipe-off timeouts and two successful accelerator resets. HDMI audio is
+  explicitly unsupported in this restricted display-only path (no HDA
+  integration).
   An approved
   `./run-tests.sh --igfx` run passed (`rc=0`) with
   `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB

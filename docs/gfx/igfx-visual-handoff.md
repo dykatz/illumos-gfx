@@ -74,6 +74,22 @@ Linux v6.6 EDID quirks were checked:
 - Samsung entries are for other models (SyncMaster 205BW detailed sync
   polarity and SyncMaster 22[5-6]BW preferred-mode quirks).
 
+## Regression validation after display/AVI changes
+
+An approved full `./run-tests.sh --igfx` regression run after the pipe
+sequencing and AVI/DIP changes passed with `rc=0`:
+
+- Full synthetic suite passed.
+- Full cycle, repeated combined full cycle and display-only cycle passed all
+  igfx display, modes, modeset, hotplug, scanout, recovery and combined tests.
+- Kernel log showed 43 successful display restores, zero restore
+  failures/mismatches, zero pipe-off timeouts and two successful accelerator
+  resets.
+- Host cleanup left only product `gfx`/`gdi` loaded, with no `igfx`/`vgfx*`
+  artifacts, aliases, `display@2` `path_to_inst` entry or `/dev/gfx` nodes.
+- The manual 1366x768 visual artifact remains unresolved pending the
+  T24C550/Linux/alternate-display cross-check.
+
 ## Current code and tests
 
 - Kernel display changes in `usr/src/uts/common/io/igfx/igfx.c` and

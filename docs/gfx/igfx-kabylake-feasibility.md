@@ -849,7 +849,11 @@ reported 1366x768@60). Pipe disable/enable sequencing and Linux-matching AVI
 InfoFrame checksum/VIC/aspect/scan fields plus full 32-byte DIP payload
 programming were implemented; revalidation on the T24C550 still showed the 1366x768 stripe artifact; a
 cross-check against Linux or another source/sink is needed to distinguish sink
-behavior from an igfx difference. HDMI audio is explicitly outside this restricted display-only path
+behavior from an igfx difference. A full `./run-tests.sh --igfx` regression
+run after these changes passed (`rc=0`) across full, repeated-full and
+display-only cycles, with 43 successful display restores, zero restore
+failures/mismatches, zero pipe-off timeouts and two successful accelerator
+resets. HDMI audio is explicitly outside this restricted display-only path
 because no HDA audio stack is integrated.
 
 P0.3 display lifecycle hardening is implemented and hardware-validated:
