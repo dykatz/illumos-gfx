@@ -7,21 +7,12 @@ This document hands off the display-side HDMI audio work completed in the
 `illumos-gate`. `audiohd` is not part of this repository; no `illumos-gate`
 changes are included here.
 
-The display side is implemented and hardware-validated for the restricted
-Intel Kaby Lake path. The remaining work is the `audiohd` consumer and HDA
-codec/controller integration needed for actual HDMI audio playback.
+The display side is implemented and hardware-validated on the Intel Kaby Lake
+path (register/ELD/selftest evidence only, not playback). The remaining work
+is the `audiohd` consumer and HDA codec/controller integration needed for
+actual HDMI audio playback.
 
-Repository: `/export/home/dkatz/src/illumos/illumos-gfx`
-Branch: `main`
-
-Relevant commits:
-
-- `842745e` — Add display-side HDMI audio capability and ELD contract
-- `c71cd72` — Record display-side HDMI audio runtime validation
-- `7129c2a` — Implement GDI audio consumer binding and enable/disable callbacks
-- `eba1b02` — Record GDI audio consumer runtime validation
-- `cc187b9` — Implement restricted igfx GPU display-audio programming
-- `6f1e009` — Record igfx GPU audio register programming runtime validation
+Repository: `/export/home/dkatz/src/illumos/illumos-gfx`, branch `main`.
 
 ## Target hardware and current host state
 
@@ -36,8 +27,9 @@ Relevant commits:
   (`audiohd#0 onboard1`) with the existing analog path.
 - Display under test: Samsung T24C550 over HDMIB/DDI B/transcoder A.
   EDID audio capability reports one SAD and a 32-byte ELD.
-- Restricted display path only: HDMIB, DDI B, transcoder A, 8 bpc progressive
-  HDMI, modes `1920x1080@60` and `1366x768@60`.
+- Validated display path: HDMIB, DDI B, transcoder A, 8 bpc progressive HDMI,
+  modes `1920x1080@60` and `1366x768@60` (use 1920x1080 for initial audio work
+  while the 1366x768 visual artifact remains open).
 
 ## What is implemented in illumos-gfx
 
@@ -158,7 +150,6 @@ Synthetic validation:
   bind, unsupported config, provider enable/disable failure preservation,
   duplicate enable, unbind-while-enabled, idempotent disable and
   unregister-while-enabled auto-disable.
-- This passed an approved `./run-tests.sh --igfx` runtime validation.
 
 ### igfx display-side audio and GPU register programming
 
@@ -179,8 +170,8 @@ Implemented:
   cleared on disconnect; exposed via `gdo_get_audio`.
 - Optional `bringup_audio=1` property gates `gdo_audio_enable`/
   `gdo_audio_disable` registration and all GPU audio register writes.
-- Enable requires active restricted HDMIB scanout, connected selected
-  connector and valid ELD endpoint. It programs:
+- Enable requires active HDMIB scanout, connected active connector and valid
+  ELD endpoint. It programs:
   - `HSW_AUD_PIN_ELD_CP_VLD`: set `AUDIO_OUTPUT_ENABLE(TRANS_A)`, clear
     `AUDIO_ELD_VALID(TRANS_A)` (ELD is conveyed through the GDI endpoint, not
     the hardware ELD buffer)
@@ -201,18 +192,9 @@ Implemented:
   `igfx: audio selftest ok count=...` or failure. It calls the locked
   register helper directly; it is not a GDI consumer-path or playback test.
 
-Runtime validation evidence (`./run-tests.sh --igfx`, `rc=0`):
-
-- Selftest logged `igfx: audio selftest ok count=1` in full, repeated-full
-  and display-only cycles.
-- HDMIB firmware audio state: `cfg=0x70fa60 mcts=0x0 pin=0x0`.
-- Enable at 48 kHz stereo: `aud_cfg=0x79fa60 mcts=0x0 pin=0x4`.
-- Disable restored `pin=0x0`.
-- 43 successful display restores, zero restore failures/mismatches, zero
-  audio readback/selftest failures, zero pipe-off timeouts, two accelerator
-  resets.
-- Host cleanup left only product `gfx`/`gdi` loaded, no `igfx`/`vgfx*`
-  artifacts, aliases, `display@2` path entry or `/dev/gfx`.
+Validation state: the synthetic consumer self-test and the `igfx` 48 kHz
+stereo register selftest/readback (including display restore) pass on
+hardware. No real bound `igfx` consumer or HDMI playback has been validated.
 
 ## Important gaps and boundaries
 
@@ -225,10 +207,11 @@ Runtime validation evidence (`./run-tests.sh --igfx`, `rc=0`):
   mapping, audio DIP infoframe, ELD/jack notification or `/dev/sound` HDMI
   PCM sink exists yet.
 - No actual HDMI audio playback has been validated.
-- Restricted path only: one HDMIB/DDI B/transcoder A connector, 8 bpc
-  progressive HDMI, LPCM only. No DP audio, scaling, scrambling, HBR/AC-3,
-  multichannel beyond ELD-summary/core limits, HDR/VRR, suspend/resume or
-  unprivileged audio.
+- Current validated audio path: HDMIB/DDI B/transcoder A, 8 bpc progressive
+  HDMI, LPCM only. No DP audio, scaling, scrambling, HBR/AC-3, multichannel
+  beyond ELD-summary/core limits, HDR/VRR, suspend/resume or unprivileged
+  audio. The expanded display backend has capability-gated paths but audio
+  integration remains scoped to this path initially.
 - `igfx` does not write the hardware ELD buffer or set `AUDIO_ELD_VALID`;
   `audiohd` must consume the ELD supplied through the GDI endpoint (the
   same model as Linux i915 audio component conveying ELD in memory).
@@ -314,7 +297,7 @@ Runtime validation evidence (`./run-tests.sh --igfx`, `rc=0`):
    update, and `audiohd`/`igfx` withdrawal while bound/enabled.
 5. Check display restore logs have zero failures/mismatches and host cleanup
    leaves no test artifacts.
-6. Keep restricted-path claims explicit; do not claim full `I02`/`C10` or
+6. Keep capability/evidence claims explicit; do not claim full `I02`/`C10` or
    broad HDMI audio support until playback, hotplug and lifecycle tests pass.
 
 ## Open design questions for illumos-gate
@@ -327,7 +310,7 @@ Runtime validation evidence (`./run-tests.sh --igfx`, `rc=0`):
   handling of partial failures.
 - Whether to populate/use ELD audio sync delay, port ID/HDP fields and
   hardware ELD buffer vs the GDI component-style ELD path.
-- Scope of initial audio support: likely stereo LPCM 48 kHz on the restricted
+- Scope of initial audio support: likely stereo LPCM 48 kHz on the selected
   HDMIB path; multichannel/HBR/AC-3/DP audio later.
 - Audio power domain/codec wake override and suspend/resume behavior in
   `audiohd`/`igfx`.

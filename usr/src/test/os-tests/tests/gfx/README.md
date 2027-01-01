@@ -20,31 +20,28 @@ build.
 
 The `--igfx` flag runs the same build/module/synthetic-suite path, then
 temporarily binds the Intel `igfx` driver with `bringup_selftest=1`,
-`bringup_provider=1` and `bringup_display=1` (VBT/OpRegion discovery,
-restricted display-provider topology and restricted HDMIB scanout commit
-path), runs `gate_f_igfx_provider`, `gate_f_igfx_job`,
-`gate_f_igfx_isolation`, `gate_f_igfx_display`,
-`gate_f_igfx_display_stress`, `gate_f_igfx_display_features`,
-`gate_f_igfx_modes`, `gate_f_igfx_modeset`,
-`gate_f_igfx_hotplug`, `gate_f_igfx_scanout`, `gate_f_igfx_recovery` and
-`gate_f_igfx_combined` on the
-newly attached render/display nodes, removes
-the temporary PCI alias
-immediately after attach, and cleans up the `igfx` module, config, alias,
-`path_to_inst` entry and test binaries on exit. `--igfx-hotplug-wait
-[seconds]` attaches igfx display-only and runs the operator physical
-disconnect/reconnect test instead of the synthetic/non-disruptive suite. The recovery run also leaves
-a scanout active while the harness detaches and unloads `igfx`, then checks
-the kernel restore log for a successful display-state restore. `--igfx` then
-repeats a full combined attach/lifecycle cycle and unloads igfx while active
-scanout and a pending accelerator job are held, then runs a display-only
-attach (`bringup_display=1` only, plus `bringup_hotplug=1`) with the display,
-mode, modeset, hotplug, scanout and recovery tests and verifies no render node
-is published. `--igfx-visual` attaches igfx display-only and runs the
-operator-driven visual/console observation phases (`preferred`, `alternate`,
-`disabled`, `reset-active`, `reset-done`, `unload`) using ready/advance files
-so an operator can inspect the physical display and confirm console
-restoration.
+`bringup_provider=1`, `bringup_display=1`, `bringup_hotplug=1`,
+`bringup_audio=1`, `bringup_audio_selftest=1` and `bringup_fault_inject=1`.
+It runs the synthetic suite plus the hardware `igfx` tests
+(`gate_f_igfx_provider`, `gate_f_igfx_job`, `gate_f_igfx_cancel`,
+`gate_f_igfx_gpuvm`, `gate_f_igfx_isolation`, `gate_f_igfx_display`,
+`gate_f_igfx_display_full`, `gate_f_igfx_display_features`,
+`gate_f_igfx_display_stress`, `gate_f_igfx_modes`, `gate_f_igfx_audio`,
+`gate_f_igfx_modeset`, `gate_f_igfx_hotplug`, `gate_f_igfx_scanout`,
+`gate_f_igfx_recovery`, `gate_f_igfx_fault_scanout`,
+`gate_f_igfx_reset_stress` and `gate_f_igfx_combined`) on the attached
+render/display nodes. It removes the temporary PCI alias immediately after
+attach and cleans up the `igfx` module, config, alias, `path_to_inst` entry and
+test binaries on exit. The run repeats a full combined lifecycle and live
+withdrawal, then performs a display-only attach (`bringup_display=1` plus
+`bringup_hotplug=1`) and verifies no render node is published.
+
+`--igfx-hotplug-wait [seconds]` attaches `igfx` display-only and runs the
+operator physical disconnect/reconnect test. `--igfx-visual` attaches `igfx`
+display-only and runs the operator-driven visual/console observation phases
+(`preferred`, `alternate`, `disabled`, `reset-active`, `reset-done`, `unload`)
+using ready/advance files so an operator can inspect the physical display and
+confirm console restoration.
 It requires root or `pfexec` authority and loads kernel modules/runs hardware
 tests:
 
@@ -85,23 +82,26 @@ make
 ./gate_e_authority /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/render1
 ```
 
-`gate_f_igfx_provider`, `gate_f_igfx_job` and `gate_f_igfx_isolation` require
-an attached igfx device with `bringup_provider=1`; `gate_f_igfx_display`,
-`gate_f_igfx_display_stress`,
-`gate_f_igfx_display_features`, `gate_f_igfx_modes`, `gate_f_igfx_audio`, `gate_f_igfx_modeset`,
-`gate_f_igfx_hotplug`, `gate_f_igfx_scanout`, `gate_f_igfx_recovery` and
-`gate_f_igfx_combined` require `bringup_display=1` (combined also requires
-`bringup_provider=1`), and
-the modeset, hotplug, scanout, recovery and combined tests require an active
-HDMIB/DDI B/transcoder A path. Hotplug polling additionally requires
-`bringup_hotplug=1` (enabled by `run-tests.sh --igfx`). They are run by `./run-tests.sh --igfx`, or
-individually by passing their render or display node explicitly:
+Accelerator hardware tests (`gate_f_igfx_provider`, `gate_f_igfx_job`,
+`gate_f_igfx_cancel`, `gate_f_igfx_gpuvm`, `gate_f_igfx_isolation`,
+`gate_f_igfx_fault_scanout` and `gate_f_igfx_reset_stress`) require an attached
+`igfx` device with `bringup_provider=1`; `gate_f_igfx_gpuvm` also requires
+`bringup_fault_inject=1`. Display tests require `bringup_display=1` (combined
+also requires `bringup_provider=1`); modeset, hotplug, scanout, recovery and
+combined tests require an active HDMIB/DDI B/transcoder A path, and hotplug
+polling requires `bringup_hotplug=1`. `run-tests.sh --igfx` enables these
+properties. Tests can also be run individually by passing their render or
+display node explicitly:
 
 ```sh
 ./gate_f_igfx_provider /dev/gfx/render0
 ./gate_f_igfx_job /dev/gfx/render0
+./gate_f_igfx_cancel /dev/gfx/render0
+./gate_f_igfx_gpuvm /dev/gfx/render0
 ./gate_f_igfx_isolation /dev/gfx/render0
+./gate_f_igfx_reset_stress /dev/gfx/render0
 ./gate_f_igfx_display /dev/gfx/display0
+./gate_f_igfx_display_full /dev/gfx/display0
 ./gate_f_igfx_display_stress /dev/gfx/display0
 ./gate_f_igfx_display_features /dev/gfx/display0
 ./gate_f_igfx_modes /dev/gfx/display0
@@ -110,6 +110,7 @@ individually by passing their render or display node explicitly:
 ./gate_f_igfx_hotplug /dev/gfx/display0
 ./gate_f_igfx_scanout /dev/gfx/display0
 ./gate_f_igfx_recovery /dev/gfx/display0
+./gate_f_igfx_fault_scanout /dev/gfx/display0 /dev/gfx/render0
 ./gate_f_igfx_combined /dev/gfx/display0 /dev/gfx/render0
 ```
 
@@ -219,8 +220,7 @@ dependency waits and timeouts, controlled failure after programming begins,
 failed and successful display reset, power-off storage survival, event framing
 and poll behavior, and bounded event-queue overflow recovery. Controlled
 `TEST_DELAYED`/`TEST_FAIL`/`TEST_STUCK` display flags are synthetic and are
-not hardware evidence. Split-provider module topologies remain future Gate E
-work.
+not hardware evidence.
 
 The synthetic `vgfx` display provider also runs an attach-time audio-consumer
 self-test through the core binding API: consumer register/duplicate rejection,
@@ -228,8 +228,7 @@ endpoint notification, bind/invalid-bind, configuration validation,
 enable/disable provider callbacks, controlled enable/disable failure
 preservation, idempotent disable, unbind-while-enabled rejection and
 unregister-while-enabled auto-disable.  A module attach failure indicates the
-core audio-consumer contract regressed. An approved `./run-tests.sh --igfx`
-run passed with the self-test executing during `vgfx`/`vgfxd` module load.
+core audio-consumer contract regressed.
 
 ### Gate E split-provider topology
 
@@ -275,9 +274,7 @@ and shared release-fence semantics; extended formats and 10-bit YCbCr 4:2:0;
 HDR static metadata and VRR head properties; malformed-header, wrong-node,
 invalid-mode, unsupported-format, scaling-limit, invalid-rotation,
 plane/head-mask and VRR-range negative cases. It uses the synthetic `vgfx`
-provider and is run as part of the default synthetic suite. An approved
-`./run-tests.sh --igfx` run passed with `gate-e-display-full: ok connectors=2
-heads=2 planes=3 modes=3 commits=4`.
+provider and is run as part of the default synthetic suite.
 
 ### Gate D reset and concurrency races
 
@@ -290,41 +287,36 @@ reaches a terminal state and accounting returns to baseline.
 ### Gate F igfx EDID/ELD parser
 
 `gate_f_igfx_edid` compiles the in-tree `igfx_edid.c` parser directly and
-exercises synthetic base EDID plus CEA extension data: monitor-name
-descriptor extraction, audio data block SADs, speaker allocation, HDMI VSDB
-AI flag, CEA-861D ELD header/length/SAD layout, base-only and no-audio
-extensions, bad checksums and invalid-argument rejection. It requires no
-kernel modules or hardware and is run as part of the synthetic suite.
+exercises synthetic base EDID plus CEA extension data: monitor-name extraction,
+audio data block SADs, speaker allocation, HDMI VSDB AI flag, CEA-861D ELD
+header/length/SAD layout, base-only and no-audio extensions, bad checksums and
+invalid-argument rejection. It requires no kernel modules or hardware and runs
+as part of the synthetic suite.
 
 ### Gate F igfx display-audio capability query
 
 `gate_f_igfx_audio` queries `GDI_IOC_DISPLAY_AUDIO` for every connector,
 validates the fixed-width response and ELD header/summary fields, requires a
 connected HDMI/DisplayPort connector to report a valid ELD with at least one
-SAD, and checks invalid-connector and malformed-header rejection. This is
-display-side capability/ELD evidence only; it does not open an audio device,
-program GPU audio registers or prove HDMI playback. It requires hardware and
-`bringup_display=1`. An approved `./run-tests.sh --igfx` run reported
-`gate-f-igfx-audio: ok connectors=4 audio=1 sads=1 eld=32` in full and
-display-only cycles (HDMIB log `audio=present sads=1 eld=32`). With
-`bringup_audio=1` and `bringup_audio_selftest=1` enabled by `run-tests.sh`,
-the first successful scanout commit runs a one-shot 48 kHz stereo GPU
-audio-register enable/disable probe and logs `igfx: audio selftest ok
-count=...`; this is a bring-up test hook, not playback evidence. An approved
-`./run-tests.sh --igfx` run passed with `igfx: audio selftest ok count=1` in
-full, repeated-full and display-only cycles.
+SAD, and checks invalid-connector and malformed-header rejection. With
+`bringup_audio=1` and `bringup_audio_selftest=1`, the first successful scanout
+commit runs a one-shot 48 kHz stereo GPU audio-register enable/disable probe
+and logs `igfx: audio selftest ok count=...`; the harness checks
+`/var/adm/messages` baseline counts for selftest success/failure. This is
+display-side query and register-bring-up evidence only; it does not open an
+audio device or prove HDMI playback. Requires hardware and
+`bringup_display=1`.
 
 ### Gate F igfx EDID mode discovery
 
 `gate_f_igfx_modes` queries the display-provider mode list through
-`GDI_IOC_DISPLAY_MODES` for every connector, validates the explicit timing
-fields and flags, requires at least one connected connector to expose a
-preferred EDID detailed timing, and checks invalid-connector, malformed-header
-and wrong-node rejection. The igfx provider parses EDID base-block detailed
-timings, CEA-861/CTA VICs, standard-timing table entries, DisplayID type I
-detailed timings and HDMI/CEA capability blocks (deep color, YCbCr, HDR
-static metadata, SCDC/HDMI 2.0 and VRR) into a bounded mode/capability list.
-Mode discovery is the first P0.2 step; PLL/HDMI modesetting is still pending.
+`GDI_IOC_DISPLAY_MODES` for every connector, validates explicit timing fields
+and flags, requires at least one connected connector to expose a preferred
+EDID detailed timing, and checks invalid-connector, malformed-header and
+wrong-node rejection. `igfx` parses base-block detailed timings, CEA-861/CTA
+VICs, standard-timing table entries, DisplayID type I detailed timings and
+HDMI/CEA capability blocks (deep color, YCbCr, HDR static metadata,
+SCDC/HDMI 2.0 and VRR) into a bounded mode/capability list.
 
 ### Gate F igfx scanout recovery
 
@@ -332,145 +324,101 @@ Mode discovery is the first P0.2 step; PLL/HDMI modesetting is still pending.
 captured firmware display state, release-fence signaling and owner state after
 each transition, repeated enable/disable cycles, replacement failure rollback
 using controlled `GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL` injection, and display BO
-accounting baseline after all objects are released. In the live-withdrawal
-mode used by `./run-tests.sh --igfx`, it leaves scanout active while the
-harness detaches/unloads `igfx`. The igfx provider restores all display
-registers it changed and verifies GGTT PTE and register readback, logging
-`igfx: display restore ok` or a mismatch warning; a failed restore keeps
-scanout pinned and returns `EIO` for disable/reset/power-off. The controlled
-`TEST_FAIL` injection is a rollback-path test hook, not hardware fault
-evidence. Visual console and panel output remain a manual observation and are
-not proven by SSH-only testing.
+accounting baseline after all objects are released. In live-withdrawal mode,
+it leaves scanout active while the harness detaches/unloads `igfx`. The
+provider restores changed display registers and verifies GGTT PTE/register
+readback, logging `igfx: display restore ok` or a mismatch warning; a failed
+restore keeps scanout pinned and returns `EIO` for disable/reset/power-off.
+Visual console/panel output remains a manual observation.
 
 ### Gate F igfx combined display + accelerator lifecycle
 
-`gate_f_igfx_combined` exercises the combined igfx provider through separate
-display and render opens. It verifies role identity and wrong-node rejection,
-creates a render-owned BO used for display scanout and a display-owned BO used
-for an accelerator job, runs concurrent scanout and GPU work, chains a render
-completion fence into a display commit dependency, chains a scanout release
-fence into an accelerator job dependency, resets display with a pending
-accelerator job, resets the accelerator with active scanout preserved
-(including a failed reset that leaves both roles intact), closes the display
-owner while active scanout and a pending render job are held so release-fence
-signaling lets renderer-owned storage complete the job, and checks final BO
-accounting returns to baseline. `--withdraw <ready-file>` holds active scanout
-and a pending job while the harness unloads igfx and verifies release-fence
-signaling and `EIO` job terminalization. It requires hardware with
-`bringup_provider=1` and `bringup_display=1`.
+`gate_f_igfx_combined` exercises the combined `igfx` provider through separate
+display and render opens: role identity and wrong-node rejection, render-owned
+BO used for display scanout and display-owned BO used for an accelerator job,
+concurrent scanout and GPU work, render-completion-to-display-commit and
+scanout-release-to-job fence chains, display reset with pending accelerator
+work, accelerator reset preserving active scanout (including failed reset),
+display owner close while scanout and a pending job are held, and final BO
+accounting baseline. `--withdraw <ready-file>` holds active scanout and a
+pending job while the harness unloads `igfx` and verifies release-fence
+signaling and `EIO` job terminalization. Requires `bringup_provider=1` and
+`bringup_display=1`.
 
 ### Gate F igfx visual/console observation
 
-`gate_f_igfx_visual` is an operator-driven manual observation helper. It
-holds the preferred and alternate EDID modes with distinct solid colors,
-disables and resets scanout for console-restoration checks, and finally holds
-an active scanout for live unload while using ready/advance files to pause
-between phases. It is not an automated visual pass: the operator must observe
-the physical display and report the result. `run-tests.sh --igfx-visual`
-wraps attach, phase coordination and cleanup.
-
-### Gate D jobs and reset
-
-### Gate D scheduler helpers
-
-`gate_d_sched` covers accelerator engine capability discovery, display-node
-rejection, queue create/query/destroy validation and lifecycle, in-order queue
-dispatch, priority selection among runnable queues, bounded starvation aging,
-queue depth admission (`ENOSPC`), live-job queue destruction, cross-open queue
-ownership and per-client queue limits.
-
-`gate_d_job` covers job submit/query/destroy, completion-fence signaling,
-immediate/delayed/out-of-order completion, binary and timeline dependency
-waits, dependency error propagation, display-release-to-job and
-render-job-to-display cross-role flows, stuck-job storage retention across
-handle destroy and VM unbind, nonblocking timeout while hardware is active,
-failed reset (`EIO`) retaining active job storage, successful reset
-terminalizing jobs, admission limits (`ENOSPC`), token idempotency, copyout
-failure acceptance recovery and token reuse after handle destruction. Job
-execution uses the controlled test flags (`TEST_DELAYED`, `TEST_FAIL`,
-`TEST_STUCK`) interpreted by the vgfx provider callback and is not hardware
-evidence; provider-certified completion is asynchronous.
+`gate_f_igfx_visual` is an operator-driven manual observation helper. It holds
+preferred and alternate EDID modes with distinct solid colors, disables and
+resets scanout for console-restoration checks, and finally holds active
+scanout for live unload while using ready/advance files to pause between
+phases. It is not an automated visual pass: the operator must observe the
+physical display and report the result. `run-tests.sh --igfx-visual` wraps
+attach, phase coordination and cleanup.
 
 ### Gate F igfx provider registration
 
-`gate_f_igfx_provider` covers the registered igfx accelerator role: render-node
+`gate_f_igfx_provider` covers the registered accelerator role: render-node
 identity, blitter engine discovery, accelerator-owned system-memory BO
-accounting, queue lifecycle, and clean job failure until BO/VM/job execution is
-wired. It requires hardware and `bringup_provider=1`; it is not synthetic
-hardware-execution evidence and does not test the internal blitter self-test.
+accounting, queue lifecycle and fail-closed no-BO job submission. Requires
+hardware and `bringup_provider=1`; it does not test the internal blitter
+selftest.
 
-### Gate F igfx restricted display provider
+### Gate F igfx display provider
 
 `gate_f_igfx_display` checks display-node identity and wrong-node rejection,
 queries the VBT-derived connector/head/plane topology, and exercises owner
-acquire/release plus power-off/on, disable and reset callbacks. The provider exposes VBT-derived connectors, encoders, heads and
-primary/sprite/cursor planes, with capability-gated validation; unsupported
-combinations fail closed. It requires hardware and `bringup_display=1`; it is
-not full `I02`/`C10` evidence.
+acquire/release plus power-off/on, disable and reset callbacks. The provider
+exposes VBT-derived connectors, encoders, heads and primary/sprite/cursor
+planes with capability-gated validation; unsupported combinations fail closed.
+Requires hardware and `bringup_display=1`.
 
-### Gate F igfx full display contract
+### Gate F igfx full display contract and features
 
 `gate_f_igfx_display_full` queries `GDI_IOC_DISPLAY_TOPOLOGY` and
 `GDI_IOC_DISPLAY_MODES`, validates the VBT-derived connector/encoder/head/plane
 graph (three planes per head) and mode list, rejects an invalid mode id,
 unsupported format and scaling/mode mismatch, then performs a primary-plane
 commit on a dynamically selected HDMI connector/DDI and verifies completion,
-active scanout, release-fence signaling and disable. `gate_f_igfx_display_features`
-exercises overlay/cursor multi-plane commits, scaling, alpha/z-order, 10-bit
-format validation, and VRR/HDR capability gating. An approved `./run-tests.sh --igfx` run passed with
-`gate-f-igfx-display-features: ok planes=15 commit=1920x1080`,
-`gate-f-igfx-display-full: ok connectors=5 modes=9 commit=1920x1080` and
-`gate-f-igfx-display-stress: ok cycles=4 commits=15 resets=5
-events_dropped=86`, with 58 display restores, zero failures/mismatches, zero
-pipe-off timeouts and clean host teardown. It requires hardware and
-`bringup_display=1`; an approved `./run-tests.sh --igfx` run passed with
-`gate-f-igfx-display-full: ok connectors=5 modes=2 commit=1920x1080`.
+active scanout, release-fence signaling and disable.
+`gate_f_igfx_display_features` exercises overlay/cursor multi-plane commits,
+scaling, alpha/z-order, 10-bit format validation, and VRR/HDR capability
+gating. Both require hardware and `bringup_display=1`. These are
+commit/register/lifecycle checks; expanded sink-dependent features remain
+unvalidated without suitable sinks.
 
 ### Gate F igfx display lifecycle stress and observability
 
 `gate_f_igfx_display_stress` exercises repeated modeset/disable, power-off/on
 and reset cycles, lease-mediated ownership handoff with active scanout followed
 by creator revocation, owner close with active scanout, event queue overflow
-and recovery, restricted-scope fail-closed checks, and the
-`GDI_IOC_DISPLAY_STATS` counters through `gdi_display_stats()`. It requires
-hardware and `bringup_display=1`; an approved `./run-tests.sh --igfx` run
-passed with `gate-f-igfx-display-stress: ok cycles=4 commits=13 resets=5
-events_dropped=86` and 55 display restores with zero failures/mismatches.
+and recovery, fail-closed unsupported-format/connector checks, controlled
+failed-commit completion, and `GDI_IOC_DISPLAY_STATS` counters through
+`gdi_display_stats()`. Requires hardware and `bringup_display=1`.
 
-### Gate F igfx restricted BO job execution
+### Gate F igfx BO job execution
 
-`gate_f_igfx_job` maps a core system-memory BO, submits restricted igfx jobs
-with different CPU-provided patterns, waits on the core completion fence, and
-verifies the GPU-written values by CPU readback. It also verifies that
-missing-BO and oversized-BO jobs fail closed, and exercises persistent per-VM
-PPGTT mappings: multiple mappings across 2 MiB regions, a 2-page mapping
-crossing a 2 MiB boundary, overlapping replace, unbind/VA reuse, read-only
-mapping rejection and unmap while a dependent job is pending. It also covers
-VM hardening: aliased mappings with one VA unbound, oversized provider mapping
-rejection rollback, independent multi-VM lifecycle, and VM handle destruction
-while a dependent job is pending so provider teardown waits for job release.
-It also verifies role-scoped reset: reset without delegation fails `EACCES`,
-simulated reset
-failure leaves a pending job active and marks the role wedged so new jobs fail
-closed, and successful reset terminalizes the pending job with `EIO` and
-allows a post-reset job to complete with correct CPU readback. With the provider
-interrupt path enabled, jobs wait for the BCS user interrupt before completion.
-It requires hardware and `bringup_provider=1`; it does not test full GPUVM
-isolation/fault containment, display or unprivileged submission.
+`gate_f_igfx_job` maps a core system-memory BO, submits `igfx` jobs with
+different CPU-provided patterns, waits on the core completion fence and
+verifies GPU-written values by CPU readback. It covers missing/oversized-BO
+fail-closed behavior, persistent per-VM PPGTT mappings (multiple mappings
+across 2 MiB regions, a 2-page mapping crossing a 2 MiB boundary, overlapping
+replace, unbind/VA reuse, read-only mapping rejection, unmap while a dependent
+job is pending), aliased mappings, oversized provider mapping rollback,
+independent multi-VM lifecycle, VM handle destruction with a pending job, and
+role-scoped reset (delegation check, simulated failed reset retaining jobs and
+wedging the role, successful reset terminalizing jobs and allowing recovery).
+Requires hardware and `bringup_provider=1`.
 
 ### Gate F igfx accelerator isolation and fault containment
 
 `gate_f_igfx_isolation` exercises four persistent VMs mapping distinct BOs at
-the same VA over three concurrent job rounds, verifies a BO aliased into a
-second VM does not corrupt that VM's own BO, injects a controlled engine fault
-via `GDI_JOB_FLAG_TEST_FAULT` and verifies only that job fails before a normal
-job succeeds, destroys a pending job handle while retaining completion/storage,
+the same VA over concurrent job rounds, verifies a BO aliased into a second VM
+does not corrupt that VM's own BO, injects a controlled engine fault via
+`GDI_JOB_FLAG_TEST_FAULT` and verifies only that job fails before a normal job
+succeeds, destroys a pending job handle while retaining completion/storage,
 and runs a job from an unprivileged child process through the provider's
-`GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` path. It requires hardware and
-`bringup_provider=1`; an approved `./run-tests.sh --igfx` run passed with
-`gate-f-igfx-isolation: ok vms=4 jobs=15 alias fault pending unpriv`, and the
-harness observed the injected engine-fault log.
-
+`GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` path. Requires hardware and
+`bringup_provider=1`.
 
 ### Gate F igfx accelerator hardening
 
@@ -486,13 +434,7 @@ scanout and that a fresh scanout commit succeeds afterward.
 `gate_f_igfx_reset_stress` runs repeated fault/timeout/reset cycles, concurrent
 client jobs during reset, and open-close with an active stuck job. Synthetic
 `gate_d_job_cancel` covers pending/active/stuck cancel, timeout, terminal
-cancel rejection and mapping replacement at the mapping limit. These tests
-require hardware and `bringup_provider=1` (plus `bringup_fault_inject=1` for
-the GPUVM allocation-failure hook). An approved `./run-tests.sh --igfx` run
-passed with `gate-d-job-cancel: ok cancel timeout replace`,
-`gate-f-igfx-cancel: ok cancel timeout wedged reset`,
-`gate-f-igfx-gpuvm: ok multiclient alias readonly busy fault limit`,
-`gate-f-igfx-fault-scanout: ok fault timeout wedged reset scanout` and
-`gate-f-igfx-reset-stress: ok cycles=10 faults=10 timeouts=10`, with 59 display
-restores, zero failures/mismatches, three audio selftests and clean host
-teardown.
+cancel rejection and mapping replacement at the mapping limit. The hardware
+tests require `bringup_provider=1`; `gate_f_igfx_gpuvm` also requires
+`bringup_fault_inject=1`; `gate_f_igfx_fault_scanout` also requires
+`bringup_display=1`.

@@ -2,7 +2,7 @@
 
 Revision: 4 — 2026-12-30  
 Working subsystem name: **gfx**  
-Status: implementation specification; interfaces remain experimental until the stabilization gate.
+Status: implementation roadmap; Gates A–E complete, Gate F `igfx` partially validated, interfaces remain experimental until the stabilization gate.
 
 This document supersedes the original handoff for planning purposes. It incorporates the adversarial review, the subsequent hardware-validation decisions, and the decision to make display control and command submission first-class, independently registered provider roles with core-mediated memory domains and cross-role contracts. It is self-contained. No framework implementation or hardware support is claimed by this document.
 
@@ -43,7 +43,7 @@ The deliverable is a validated framework with narrowly scoped demonstration prov
 
 No wholesale Linux DRM import; no Linux kernel-internal structure ABI; no production multi-generation Intel/NVIDIA support; no automatic compatibility with proprietary NVIDIA userspace; no assumption that a libdrm naming shim ports Mesa; no universal cross-device zero-copy guarantee; no LDI-based peer transport inside gfx; no combined provider abstraction that assumes display and submission share one lifecycle or address space.
 
-Protected content, GPU virtualization/passthrough, SVM/PASID, recoverable GPU page faults, arbitrary user-memory registration, HDR, VRR and complex display topologies are deferred unless needed by the exact selected baseline. Advertise them as unsupported. Define extension boundaries rather than implementing placeholder success paths.
+Protected content, GPU virtualization/passthrough, SVM/PASID, recoverable GPU page faults and arbitrary user-memory registration are deferred and must fail closed. Expanded display features (HDR, VRR, complex topologies, DP/eDP, MST/DSC) are capability-gated and must not be advertised as supported until validated; define extension boundaries rather than implementing placeholder success paths.
 
 ## 3. Target selection and feasibility gate
 
@@ -281,69 +281,35 @@ Pass tests for duplicate registration per role, independent opens, duplicated de
 
 ### Gate C — Storage, mappings and FD sharing
 
-Prototype implementation status: Gate C is implemented and runtime-tested on
-illumos. `gate_c_bo` covers storage, mappings, sharing, aliases, exporter exit
-and rollback. `gate_c_withdraw` covers provider withdrawal while a BO is mapped
-and pinned by synthetic scanout and job references. `gate_c_fault` covers
-address/segment/IOMMU constraints and allocation, attachment and mapping
-failure rollback. `gate_c_baseline` verifies global, client and domain
-accounting baselines. The synthetic scanout/job references are Gate C
-stand-ins only; real scanout and job objects and their withdrawal semantics
-remain Gate D/E work. Detailed test coverage is in
+Status: complete (synthetic and runtime-tested). BOs, mappings, sharing,
+accounting, constraint/failure rollback and synthetic scanout/job withdrawal
+coverage are documented in `docs/gfx/decisions.md` and
 `usr/src/test/os-tests/tests/gfx/README.md`.
 
 Deliver memory domains, BOs, bounded accounting, canonical identity, CPU mappings/access contract, exports/imports and per-provider attachments. Extend the synthetic providers with core-owned, display-owned and accelerator-owned memory domains and distinct address/segment/IOMMU constraints and failure injection.
 
-Pass create/map/share/import/destroy tests; exporter exit; mapping inheritance/partial unmap; FD exhaustion; copyout failure; alias handling; incompatible attachments; cross-role export/import in both directions; provider withdrawal while attached, synthetically scanned out or synthetically referenced by a job; zeroing and allocation-limit tests. Reference and charge counts return to baseline after final release. Real scanout/job withdrawal coverage remains Gate D/E work.
+Pass create/map/share/import/destroy tests; exporter exit; mapping inheritance/partial unmap; FD exhaustion; copyout failure; alias handling; incompatible attachments; cross-role export/import in both directions; provider withdrawal while attached, synthetically scanned out or synthetically referenced by a job; zeroing and allocation-limit tests. Reference and charge counts return to baseline after final release. Real scanout/job withdrawal coverage is provided by Gate D/E tests.
+
 ### Gate D — Synchronization, jobs and VM transactions
 
-Prototype implementation status: Gate D is implemented and runtime-tested on
-illumos. `gate_d_sync` covers fences, binary/timeline sync objects,
-delayed/out-of-order completion, wait-any/all, timeout, interruption, error
-propagation, poll integration and both cross-role wait flows;
-`gate_d_withdraw` covers provider-death fence/job terminalization (including
-draining delayed provider callbacks) and VM/BO quarantine; `gate_d_vm` covers
-VM bind/replace/unbind, validation, aliasing, VA reuse, limits, lifetime and
-contention; `gate_d_job` covers submission acceptance and idempotent retry,
-completion fences, dependency waits, storage retention across timeout/failed
-reset, role-scoped reset and admission limits; `gate_d_sched` covers engine
-capability discovery, queue lifecycle, in-order queue dispatch, priority
-selection, bounded starvation aging, queue depth admission and cross-open
-ownership; `gate_d_race` covers provider-certified completion after reset,
-concurrent submission/reset, VM bind/unbind/reset and queue-destroy races.
-Job completion is provider-certified through the accelerator callback KPI;
-controlled delayed/stuck test execution and reset flags remain synthetic and
-are not hardware evidence. Restricted Intel/NVIDIA execution experiments
-remain blocked on Gate F target selection.
+Status: complete (synthetic and runtime-tested). Fences, timelines, jobs, VM
+transactions, scheduler helpers, provider-certified completion and reset/race
+coverage are documented in `docs/gfx/decisions.md` and the test README. The
+Intel `igfx` accelerator path is validated under Gate F; NVIDIA hardware
+experiments remain blocked on target selection.
 
 Deliver core-owned completion fences, required binary/timeline operations, native event-loop integration, cross-role fence import/wait, optional accelerator scheduler helpers and accelerator VM bind/unbind transactions. Display providers must not require GPUVM or scheduler support. A controlled test signal source may precede real submission.
 
 Pass delayed/out-of-order completion, dependency waits, interruption, wait-before-signal, bounded unsatisfied dependencies, error propagation, multi-object contention and reset races. Exercise render-completion-to-display-commit and display-release-to-accelerator-wait flows, and provider-death fence terminalization. Test hardware-still-active-after-timeout and failed-reset simulation without unsafe reclamation.
 
-Begin restricted Intel and NVIDIA execution experiments as soon as their needed memory/sync subset exists. Keep render access restricted until isolation evidence passes; do not wait for an entire display stack to investigate GPU execution.
+Begin vendor execution experiments as soon as their needed memory/sync subset exists. Keep unprivileged render access gated until isolation evidence passes; do not wait for an entire display stack to investigate GPU execution.
 
 ### Gate E — Display and split-provider contract proof
 
-Prototype implementation status: Gate E is implemented and runtime-tested on
-illumos. `gate_e_display` covers display topology snapshots, exclusive
-ownership with explicit revocation/handoff and owner-close release, atomic
-plane commits with provider-certified completion, input fences, completion and
-scanout-release fences, explicit disable/power/reset, bounded framed event
-queues with poll and overflow recovery, and renderer-to-display and
-display-to-accelerator fence flows. `gate_e_split` covers combined `vgfx` versus
-separate `vgfxd`/`vgfxa` provider modules, both attach orders, software
-rendering with no accelerator, headless accelerator with no display, domain
-mismatch rejection and allocation directions, independent withdrawal/reset/
-power, display scanout surviving accelerator reset/withdrawal, renderer storage
-surviving display withdrawal, and concurrent commit/ownership race stress.
-Display lease objects (creation, export/import, lease-mediated ownership
-handoff, revocation, creator death, lessee close, provider-withdrawal
-revocation and admission limits) are implemented and runtime-tested in
-`gate_e_leases`. Render-node delegation, privileged reset/high-priority
-capability checks and cross-zone FD-transfer rejection are implemented and
-runtime-tested in `gate_e_authority` (cross-zone transfer is not testable from
-the global zone). Synthetic Gate E contract proof is complete; physical/virtual
-hardware evidence remains Gate F and is blocked on target selection.
+Status: complete (synthetic and runtime-tested). Display ownership, commits,
+events, split-provider topologies, leases and delegation coverage are
+documented in `docs/gfx/decisions.md` and the test README. Physical/virtual
+hardware evidence is covered by Gate F target scopes.
 
 Deliver atomic display transactions, ownership, event queueing, input/output synchronization and explicit scanout release. Exercise the split in both topologies: (1) a combined driver registering display and accelerator roles against a shared private device context, and (2) separate display and accelerator providers/modules. Neither role may reach into the other's private structures or use LDI node calls for cross-role coordination.
 
@@ -353,106 +319,55 @@ This synthetic split-provider gate is mandatory before stabilizing discovery, sh
 
 ### Gate F — Physical and virtual target evidence
 
-Preliminary target-selection status: the Intel `igfx` target is selected
-(`8086:5912`, Kaby Lake HD Graphics 630), its feasibility/bring-up plan is
-recorded in `docs/gfx/igfx-kabylake-feasibility.md`, and an `igfx` probe
-skeleton is built and statically validated. Probe attach/BAR mapping,
-forcewake/status reads and a restricted internal blitter self-test (GGTT +
-execlists `MI_STORE_DWORD_IMM` with CPU readback of `0x5a5a1234`) were verified
-on the host over SSH with the GPU left unbound. A property-gated restricted
-core accelerator-provider registration path is implemented and
-runtime-validated (`gate_f_igfx_provider`, including node teardown on
-detach/unload). A restricted `gao_submit_job` core-BO GGTT/taskq execution
-path was runtime-validated with `gate_f_igfx_job` (core fence wait and CPU
-readback, plus fail-closed negative cases); the first-submission timeout was
-fixed by writing both Gen8/9 ELSP ports and flushing scratch DMA before
-submission. Interrupt setup/handler and interrupt-driven job completion were
-runtime-validated with MSI. Fixed GGTT windows were replaced by a locked
-bitmap allocator over the BAR0 PTE region; selftest and 1/2/9-page BO jobs were
-runtime-validated with dynamic GGTT bases and repeated reuse.
-Provider-specific default memory-domain selection (memory-domain descriptor
-v4) was runtime-validated with the full synthetic suite and the igfx hardware
-tests. A restricted per-job 3-level PPGTT path (job descriptor v2 with core VM
-mapping snapshot, missing-mapping rejection and blitter reset fallback) was
-runtime-validated for a 2-page mapping crossing a 2 MiB boundary. Persistent
-per-VM 3-level PPGTT support (ops v3 VM callbacks and job descriptor v3 with
-mapping id) was then runtime-validated via `./run-tests.sh --igfx`: multiple
-mappings, overlapping replace, unbind/VA reuse, read-only rejection, pending
-job unmap failing `EIO`, and provider VM teardown. Accelerator ops version 4
-adds provider `gao_reset`; restricted reset/failure handling was
-runtime-validated with simulated reset failure retaining pending work, wedged
-role rejecting new jobs, successful reset terminalizing work and post-reset
-job completion. Persistent-VM hardening additionally validated aliased
-mappings, rejected oversized-mapping rollback, independent multi-VM lifecycle
-and VM handle destruction while a dependent job is pending. Accelerator
-isolation/gating hardening is implemented pending hardware validation:
-provider descriptor version 5 gates unprivileged job submission on
-`GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` or `drv_priv(9F)`; `igfx`
-advertises the fixed kernel-built blitter path, validates job/BO/VM
-invariants, supports controlled `GDI_JOB_FLAG_TEST_FAULT` engine-fault
-injection, serializes reset against the job worker with `is_engine_lock`, and
-marks the role wedged on unsafe engine-stop failure. `gate_f_igfx_isolation`
-covers four-VM same-VA isolation, concurrent multi-VM rounds, same-BO alias,
-fault recovery, pending-job-handle destruction and unprivileged child
-submission. An approved `./run-tests.sh --igfx` run passed (`rc=0`):
-`gate-f-igfx-isolation: ok vms=4 jobs=15 alias fault pending unpriv`; the
-controlled fault injection logged engine faults (`esr=0x1 eir=0x1`, two
-attempts) and later jobs succeeded, all existing synthetic and `igfx` tests
-passed across full, repeated-full and display-only cycles with 43 display
-restores, zero restore failures/mismatches, zero pipe-off timeouts and zero
-audio readback/selftest failures. Validation exposed a stale/default
-`DSPSTRIDE_A=0x200` while the firmware plane was disabled; display setup now
-derives the minimum aligned stride from `PIPESRC` (`display plane disabled;
-using minimum stride=0x1e00`, 2025 pages). Host cleanup left only product
-`gfx`/`gdi` loaded. Display lifecycle hardening and observability are
-implemented pending hardware validation: `GDI_IOC_DISPLAY_STATS` exposes
-per-provider display counters via `libgfx` `gdi_display_stats()`,
-`gate_e_display` checks stats plus event overflow/owner/power/commit
-behavior, and `gate_f_igfx_display_stress` covers repeated modeset/disable/
-power/reset cycles, lease handoff/revocation with active scanout, owner close
-with active scanout, event overflow/recovery and restricted-scope fail-closed
-checks. An approved `./run-tests.sh --igfx` run passed (`rc=0`) with
-`gate-f-igfx-display-stress: ok cycles=4 commits=13 resets=5
-events_dropped=86`; the run completed 55 display restores (33 full + 5
-repeated + 17 display-only) with zero restore failures/mismatches, zero
-pipe-off timeouts and zero audio readback/selftest failures, and host
-cleanup left only product `gfx`/`gdi` loaded. Read-only
-VBT/OpRegion discovery was then implemented and runtime-validated: the probe
-maps the ACPI OpRegion at the raw ASLS offset, parses VBT version 100 / BDB
-version 209 and enumerates the child-device table (DPA, HDMIB, DPC, DPD and
-DPE entries). A restricted display-provider registration path was then
-implemented and runtime-validated to expose up to four VBT-derived
-connectors/heads/planes with `UNKNOWN` status and fail-closed `ENOTSUP`
-commits; `gate_f_igfx_display` verified display-node identity, wrong-node
-rejection, topology, ownership, power/disable/reset, and reported four
-connectors with one VBT entry truncated. A read-only GMBUS EDID probe was
-then added and hardware-validated: GMBUS was accessible but all four exposed
-connectors reported `edid=absent rc=-1`, leaving connector status `UNKNOWN`.
-Distinct GMBUS reason reporting was added afterward; a further run reported
-`reason=timeout` on all four connectors, so the GMBUS register window was
-corrected to PCH offsets (`0xc5100`..`0xc5120`). The next run found a valid
-EDID on HDMIB (DPA timeout, DPC NAK, DPD timeout), but the first accelerator
-job failed to observe its BCS user interrupt. Masking GMBUS alone did not fix
-it; masking/clearing display/PCH interrupt status/mask registers around
-restricted GT interrupt setup fixed the regression and was hardware-validated
-with HDMIB `edid=present` and all accelerator jobs completing. A read-only
-DDI/HDMI path probe was hardware-validated: HDMIB is selected on DDI B with
-its DDI buffer enabled and transcoder A configured; DPC/DPD DDI buffers are
-disabled. A restricted HDMIB/DDI B/transcoder A scanout commit path was
-hardware-validated using captured firmware pipe timing, the firmware display
-surface's saved contiguous GGTT PTE range, and display-taskq plane/pipe/DDI
-programming with rollback/restore and reset (`gate_f_igfx_scanout: ok
-mode=1920x1080`; commit, replacement/disable/reset release fences and owner
-scanout state passed; no visual output inspection). This is not yet a full
-core accelerator-role `I01` result or display `I02`/`C10` evidence; full GPUVM
-isolation/security, full fault containment, PLL/link modesetting, visual
-verification and console recovery remain.
-NVIDIA, VirtualBox and ARM remain blocked on hardware/configuration
-selection. The full Gate F pass criteria below still apply.
+Current status: the Intel `igfx` target is selected (`8086:5912`, Kaby Lake
+HD Graphics 630; profile in `docs/gfx/targets.md`, plan in
+`docs/gfx/igfx-kabylake-feasibility.md`). `igfx` has hardware validation for
+its display and accelerator roles within the scopes below. NVIDIA,
+VirtualBox and ARM remain blocked on hardware/configuration selection.
 
-Run the common conformance suite and target-specific tests in Section 9. Implement only the exact allowlisted devices. Retain hardware quirks behind providers, and revise common contracts when more than one provider demonstrates a genuine missing abstraction. Report display-controller and accelerator evidence separately for each target; a display-only milestone may pass independently of accelerator bring-up.
+Implemented and hardware-validated for `igfx`:
 
-Pass the Intel, NVIDIA and VirtualBox baseline evidence separately. The integrated three-provider milestone is incomplete until all three pass their declared role scope. Physical ARM is an additional named gate, required before claiming Rockchip/Mali hardware support; synthetic success is not a replacement.
+- Accelerator role: fixed kernel-built blitter jobs over core BOs, dynamic
+  GGTT and persistent per-VM PPGTT, interrupt-driven completion, provider
+  reset/wedged handling, job cancellation and timeouts, unprivileged
+  submission gating, fault injection, multi-VM isolation and
+  display-survival/reset-stress coverage. Contract and error matrix:
+  `docs/gfx/accelerator-hardening.md`.
+- Display role: canonical full display contract, VBT/EDID topology and mode
+  discovery, DPLL/DDI/pipe modesetting, hotplug (including physical
+  disconnect/reconnect), scanout commit/restore, display lifecycle stress and
+  observability, combined display+accelerator lifecycle and withdrawal.
+  Expanded capability-gated paths exist for multi-plane/cursor/scaling/
+  rotation, extended formats/color/HDR/VRR metadata, DP/eDP/MST/DSC and
+  expanded EDID/CEA/DisplayID parsing.
+- Display audio: per-connector ELD/audio query, core audio-consumer binding,
+  and opt-in `igfx` GPU audio register programming with register readback and
+  selftest.
+
+Evidence boundaries: hardware commit/register/lifecycle results are not visual
+acceptance; synthetic tests are not hardware evidence; display-audio register
+selftest is not HDMI playback; sink-dependent expanded display paths remain
+unvalidated where the host lacks the sink or feature.
+
+Remaining Gate F `igfx` work:
+
+- Resolve the T24C550 1366x768 visual stripe artifact and complete manual
+  visual/console acceptance for all supported modes
+  (`docs/gfx/igfx-visual-handoff.md`).
+- Hardware-validate expanded display breadth: simultaneous multi-head scanout,
+  cursor/overlay/scaling/rotation visual output, HDR/deep-color/YCbCr, VRR,
+  DP/eDP link training, MST/DSC, eDP panel/backlight and EDID negative/edge
+  cases.
+- Implement HDMI audio playback through `audiohd` in `illumos-gate` (Intel
+  HDMI codec `0x8086280b`, pin/converter mapping, HDA DMA, ELD/jack/DIP,
+  `/dev/sound` enumeration and playback), plus optional test-only consumer
+  coverage on `igfx` (`docs/gfx/igfx-hdmi-audio-audiohd-handoff.md`).
+- Broaden accelerator `I01` conformance/security: hostile-client and
+  zone-boundary matrix, max VM/mapping limits and allocation-failure paths,
+  deeper timeout/wedged and close/withdrawal race stress, and command/path
+  conformance beyond the fixed kernel-built blitter stream.
+- Keep NVIDIA, VirtualBox and ARM targets explicitly BLOCKED until hardware
+  and configuration are selected.
 
 ### Gate G — Existing userspace integration
 
@@ -462,15 +377,22 @@ Pass device discovery, repeated presentation, consumer restart, allocation press
 
 ### Gate H — Hardening and operational acceptance
 
-Not started. Gate F is blocked on target selection in `docs/gfx/targets.md`;
-Gate G is blocked on pinned external userspace integration repositories.
-Gate H's remaining scope includes role-aware zone delegation/accounting,
-suspend/resume, FMA/wedged reporting, console recovery, mdb diagnostics,
-observability and performance baselines.
+Partially exercised by Gate F `igfx` isolation, fault-containment, reset-stress
+and display-lifecycle tests; Gate H operational acceptance is not complete.
+Gate G remains blocked on pinned external userspace integration repositories.
 
-Complete lease implementation/tests, role-aware zone delegation/accounting, independent display/accelerator suspend/resume, reset and withdrawal, wedged-device reporting/FMA, console recovery, mdb diagnostics and required performance baselines. Run fault, concurrency and regression suites on debug kernels and normal builds.
+Remaining Gate H work includes role-aware zone delegation/accounting, independent
+display/accelerator suspend/resume, FMA/wedged reporting, console recovery,
+mdb diagnostics (core `gdi` module and provider-private `igfx` walkers),
+DTrace events, performance baselines and broader hostile-client/cross-zone
+quota, teardown-under-load and bounded-storage testing.
 
-Pass hostile-client isolation across display and accelerator roles, cross-zone quota and accounting tests including provider withdrawal, teardown under load, repeated reset where hardware supports it, display survival while the accelerator is wedged or reset and vice versa, and bounded event/job storage. Record exact residual limitations and unsupported operations. Optional hardware features do not pass by silently skipping tests.
+Pass hostile-client isolation across display and accelerator roles, cross-zone
+quota and accounting tests including provider withdrawal, teardown under load,
+repeated reset where hardware supports it, display survival while the
+accelerator is wedged or reset and vice versa, and bounded event/job storage.
+Record exact residual limitations and unsupported operations. Optional hardware
+features do not pass by silently skipping tests.
 
 ### Gate I — ABI stabilization and release
 
@@ -527,153 +449,59 @@ Provide DTrace events for provider-role registration/withdrawal, memory-domain a
 
 Record latency/throughput baselines for allocation, sharing, submit-to-completion, presentation and CPU/GPU transfers, plus CPU overhead and memory high-water marks. Set target-specific regression budgets after measurement. Correct output, bounded resources and safety take precedence over performance.
 
-## 11. Current implementation state and next work
+## 11. Current implementation state and remaining work
 
-Implemented and runtime-tested on illumos:
+This section is the single source of truth for remaining work. Historical
+implementation and validation logs are intentionally not duplicated here; use
+git history and the focused documents below.
 
-- Gates A–C: role-specific nodes/registries, exported FD prototypes, BOs,
-  mappings, sharing, attachments, withdrawal/quarantine, constraints, fault
-  injection, accounting baselines and synthetic scanout/job references.
-- Gate D synchronization, jobs, VM transactions, scheduler helpers and
-  provider-certified completion: core-owned completion fences, binary sync
-  objects and timelines; wait-any/all, timeout, interruption and error
-  propagation; pollable exported fence descriptors; cross-role export/import;
-  provider-death terminalization; accelerator VM bind/replace/unbind; job
-  submission with dependency waits, storage pinning, idempotent token
-  acceptance, role-scoped reset and provider completion callbacks; engine
-  capabilities, queues, in-order dispatch, priority selection and bounded
-  starvation aging; reset/concurrency race coverage (`gate_d_sync`,
-  `gate_d_withdraw`, `gate_d_vm`, `gate_d_job`, `gate_d_sched`,
-  `gate_d_race`).
-- `libgfx`, `gfxinfo`, build integration and runtime test harness.
+Implemented synthetic framework contracts: Gates A–E (role-specific nodes and
+registries, exported FDs, BO/mapping/sharing/withdrawal, synchronization,
+jobs, VM transactions, scheduler helpers, display ownership/commits/events,
+split-provider topologies, leases and delegation) are runtime-tested.
 
-Next implementation work: preliminary Gate F work has started for the
-selected Intel target (`igfx`: Kaby Lake HD Graphics 630, `8086:5912`; profile
-in `docs/gfx/targets.md`, feasibility and staged plan in
-`docs/gfx/igfx-kabylake-feasibility.md`). Restricted accelerator execution
-(self-test, provider registration, core-BO jobs, MSI completion, dynamic
-GGTT allocation, provider-specific default memory-domain selection, restricted
-per-job PPGTT execution/reset fallback, restricted persistent per-VM PPGTT
-bind/replace/unbind and restricted provider reset/wedged-role handling) is
-runtime-validated; read-only VBT/OpRegion child enumeration is also
-runtime-validated; restricted display-provider registration/topology is also
-runtime-validated (four VBT-derived connectors, fail-closed commit, no
-scanout), and the read-only GMBUS EDID probe was hardware-validated with no
-EDID found on the exposed connectors; after correcting the GMBUS window to
-PCH offsets, HDMIB reported a valid EDID but exposed a BCS user-interrupt
-regression from GMBUS interrupt masking; masking/clearing display/PCH
-interrupt status/mask registers around restricted GT interrupt setup fixed it
-and was hardware-validated. The read-only DDI/HDMI path probe was also
-hardware-validated (HDMIB/DDI B selected; DDI buffer enabled; transcoder A
-configured). Restricted HDMIB/DDI B/transcoder A scanout programming was
-hardware-validated (`gate_f_igfx_scanout: ok mode=1920x1080`, restricted
-fence/lifecycle evidence without visual output inspection). Full GPUVM
-isolation/security and full fault-containment work remain, and display
-bring-up remains pending PLL/link modesetting, visual verification and
-console recovery.
-`./run-tests.sh --igfx` encodes the approved
-synthetic-plus-igfx validation and cleanup workflow; after the `gdi` rename
-and test-only `vgfx*` changes it was revalidated (`rc=0`) with the synthetic
-suite, `gate-f-igfx-display` and `gate-f-igfx-scanout` passing and test-only
-providers removed on exit. The recovery path now saves/restores all display
-registers changed by commit and verifies GGTT PTE/register readback;
-`gate_f_igfx_recovery` covers disable/reset/power-off and the harness covers
-live detach/unload withdrawal. An approved `./run-tests.sh --igfx` run passed
-(`rc=0`) with both recovery modes, seven `display restore ok` logs (2025 PTEs
-and `dspcntr=0x0`/`surf=0x0` matching) and no mismatch/failure. Visual
-console/panel observation remains a separate manual check and was not
-performed on the SSH-only host. P0.2 mode discovery is implemented and hardware-validated (EDID base-block
-detailed-timing parser, `GDI_IOC_DISPLAY_MODES`, `gdo_get_modes` provider ops
-version 2, `gate_f_igfx_modes` and synthetic negative checks): an approved
-`./run-tests.sh --igfx` run passed (`rc=0`) with `gate-f-igfx-modes: ok
-connectors=4 modes=2 preferred=1920x1080@60`, HDMIB reporting 1920x1080@60
-and 1366x768@60 detailed timings. P0.2b real modesetting is
-hardware-validated: an approved `./run-tests.sh --igfx` run passed (`rc=0`)
-for the full and display-only cycles, switching explicit EDID modes
-1920x1080@60 -> 1366x768@60 -> 1920x1080@60 with DPLL1/DDI/pipe/plane
-programming, AVI/GCP infoframes, rollback snapshots and successful
-replacement/disable release fences; each cycle logged 17 successful firmware
-restores with no mismatch/failure; a second approved run repeated `rc=0`
-with the same transitions and restore counts. Hotplug polling and connector
-status notifications are hardware-validated for the non-disruptive path:
-`gate-f-igfx-hotplug: ok connectors=4 connected=1 modes=2` passed in both
-cycles of an approved `./run-tests.sh --igfx` run (`rc=0`). Physical
-disconnect/reconnect uses the operator `gate_f_igfx_hotplug --wait` mode
-(`run-tests.sh --igfx-hotplug-wait [seconds]`), which holds an active scanout
-and verifies disconnect events/release/scanout loss/mode clearing/validation
-rejection followed by reconnect event/restored modes/fresh scanout commit.
-Physical hardware validation passed
-(`gate-f-igfx-hotplug: ok disconnect reconnect scanout modes=2`): HDMIB
-disconnect logged `reason=nak` with 2025 PTEs restored, reconnect restored
-`modes=2`, and a fresh 1920x1080 scanout commit/restore passed. Combined
-display + accelerator lifecycle coverage is implemented in
-`gate_f_igfx_combined` (cross-role BO use, concurrent scanout/jobs, both
-cross-role fence chains, independent resets, display owner close, accounting
-and live combined withdrawal). An approved `./run-tests.sh --igfx` run passed
-(`rc=0`) with `gate-f-igfx-combined: ok scanout jobs fences reset close` in the
-full and repeated full cycles and `gate-f-igfx-combined: ok withdrawal` during
-live combined unload; 43 display restores succeeded with zero
-failures/mismatches and two accelerator resets succeeded (`faults=0`). The
-first attempt exposed a test provider-name expectation bug fixed in
-`7a7a2fd`. Manual visual observation with an operator at the physical display
-(Samsung T24C550) confirmed preferred 1920x1080 solid-color scanout and
-console restoration after disable, reset and live unload, but exposed an
-alternate 1366x768 artifact (green/black stripes while the monitor OSD
-reported 1366x768@60); current setup/cross-check handoff is recorded in
-`docs/gfx/igfx-visual-handoff.md`. Pipe disable/enable sequencing and Linux-matching AVI
-InfoFrame checksum/VIC/aspect/scan fields plus full 32-byte DIP payload
-programming were implemented; revalidation on the T24C550 still showed the 1366x768 stripe artifact; a
-cross-check against Linux or another source/sink is needed to distinguish sink
-behavior from an igfx difference. A full `./run-tests.sh --igfx` regression
-run after these changes passed (`rc=0`) across full, repeated-full and
-display-only cycles, with 43 successful display restores, zero restore
-failures/mismatches, zero pipe-off timeouts and two successful accelerator
-resets. HDMI audio is explicitly outside the restricted display-only path
-(no HDA integration); initial architecture investigation is recorded in
-`docs/gfx/igfx-hdmi-audio-investigation.md`, and the `audiohd` integration
-handoff for `illumos-gate` is in
-`docs/gfx/igfx-hdmi-audio-audiohd-handoff.md`. Display-side groundwork is
-implemented without an `audiohd` consumer: `gdi` ops v4 adds `gdo_get_audio`
-and `GDI_IOC_DISPLAY_AUDIO` with core ELD validation; `igfx_edid` parses CEA
-audio/speaker/HDMI-VSDB blocks and builds a CEA-861D ELD; `igfx` reads the
-first CEA extension, stores per-connector audio/ELD state, exposes it through
-the query and clears it on disconnect; `gate_f_igfx_edid` and
-`gate_e_display` cover the synthetic contract, and `gate_f_igfx_audio` adds a
-hardware display-audio query test.  An approved `./run-tests.sh --igfx` run
-passed (`rc=0`) with `gate-f-igfx-edid: ok sads=2 eld=36` and
-`gate-f-igfx-audio: ok connectors=4 audio=1 sads=1 eld=32` in full and
-display-only cycles (HDMIB log `audio=present sads=1 eld=32`; 43 restores, zero
-failures/mismatches, zero pipe-off timeouts, two accelerator resets).  GDI
-audio consumer registration/binding and provider enable/disable callbacks are
-implemented in `gdi` core (`gdi_audio.h`, display ops v5) with a synthetic
-`vgfx` attach-time consumer self-test.  An approved `./run-tests.sh --igfx`
-run passed (`rc=0`) with the self-test executing during module load, all
-existing tests passing, and `gate-f-igfx-audio: ok connectors=4 audio=1
-sads=1 eld=32` in full and display-only cycles (43 restores, zero
-failures/mismatches, zero pipe-off timeouts, two accelerator resets).
-`igfx` GPU display-audio register programming and `igfx` audio enable/disable
-callbacks are implemented behind `bringup_audio=1` with
-`HSW_AUD_PIN_ELD_CP_VLD`/`HSW_AUD_CFG_A`/`HSW_AUD_M_CTS_ENABLE_A`
-programming, display snapshot/restore/rollback coverage and a one-shot
-`bringup_audio_selftest=1` 48 kHz stereo probe after the first successful
-scanout commit; `run-tests.sh --igfx` enables the properties and checks
-selftest logs.  An approved `./run-tests.sh --igfx` run passed (`rc=0`):
-selftest logged `igfx: audio selftest ok count=1` in full, repeated-full and
-display-only cycles; HDMIB firmware audio state was
-`cfg=0x70fa60 mcts=0x0 pin=0x0`, enable programmed
-`aud_cfg=0x79fa60 mcts=0x0 pin=0x4` at 48 kHz stereo and disable restored
-`pin=0x0`; 43 display restores succeeded with zero failures/mismatches, zero
-audio readback/selftest failures, zero pipe-off timeouts and two accelerator
-resets.  Actual `audiohd` consumer integration and HDMI playback remain
-pending. P0.3 display-lifecycle hardening is hardware-validated: an approved
-`./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only
-cycles, with no render node or accelerator setup in display-only mode,
-repeated enable/disable cycles, controlled replacement-failure rollback
-(commits 91/109), display BO accounting baseline checks, 16 successful restores
-per cycle and clean host teardown. Runtime hardware experiments await explicit
-approval. NVIDIA, VirtualBox and ARM targets remain blocked on
-hardware/configuration selection; Gate G remains blocked on pinned external
-userspace integration repositories.
+Gate F `igfx` has hardware evidence for the accelerator and display scopes
+listed under Gate F above, including expanded capability-gated display paths.
+Gate G is blocked on pinned external userspace integration repositories.
+Other Gate F targets (NVIDIA, VirtualBox, ARM) are blocked on hardware or
+configuration selection. Gate H operational acceptance and Gate I ABI
+stabilization remain open.
+
+Remaining work:
+
+1. **Gate F `igfx` visual and sink-dependent validation:** resolve the
+   T24C550 1366x768 artifact; complete manual visual/console acceptance and
+   hardware validation of multi-head, cursor/overlay/scaling/rotation,
+   HDR/deep-color/YCbCr, VRR, DP/eDP, MST/DSC and eDP panel/backlight paths.
+2. **Gate F `igfx` HDMI audio playback:** `audiohd` consumer, Intel HDMI codec
+   `0x8086280b`, pin/converter mapping, HDA DMA, ELD/jack/DIP and real
+   playback in `illumos-gate`; optional test-only consumer on `igfx`.
+3. **Accelerator `I01` follow-on conformance:** full GPUVM isolation/security
+   and hostile-client/zone matrix, max limits/allocation-failure coverage,
+   deeper fault/timeout/reset/withdrawal/close race stress, and broader
+   command/path conformance.
+4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
+   ARM Rockchip/Mali hardware/configuration.
+5. **Gate G:** pin external userspace integration repositories and validate a
+   real consumer path.
+6. **Gate H:** zone delegation/accounting, independent suspend/resume,
+   FMA/wedged reporting, console recovery, mdb diagnostics, DTrace,
+   performance baselines and broader stress/hostile-client acceptance.
+7. **Gate I:** stabilize interfaces incrementally as evidence and consumers
+   support it; publish supported matrices and recovery instructions.
+
+Focused documents:
+
+- `docs/gfx/decisions.md` — architecture and current contract decisions.
+- `docs/gfx/targets.md` — selected target profiles and host facts.
+- `docs/gfx/igfx-kabylake-feasibility.md` — `igfx` architecture, milestones
+  and remaining risks.
+- `docs/gfx/accelerator-hardening.md` — accelerator `I01` state/error
+  contract and test coverage.
+- `docs/gfx/igfx-visual-handoff.md` — manual visual/console artifact and
+  cross-check plan.
+- `docs/gfx/igfx-hdmi-audio-investigation.md` — audio architecture decisions.
+- `docs/gfx/igfx-hdmi-audio-audiohd-handoff.md` — remaining `audiohd` work.
 
 Before merging any feature, include its contract, negative tests, ownership
 transitions and teardown behavior.
@@ -685,31 +513,44 @@ following remain open:
 
 | Decision | Deadline |
 | --- | --- |
-| Exact Intel generation and Turing GTX 16-series variant/PCI IDs | Gate A; before hardware-specific implementation. Intel resolved: Kaby Lake HD Graphics 630 `8086:5912`; Turing still open |
-| VirtualBox controller/release and acceleration scope | Gate A |
-| Cross-role relationship/constraint model and independent reset/power semantics | Before Gate E implementation |
-| Combined-driver shared-context versus separate-provider module lifecycle | Before combined hardware bring-up |
-| Initial Mesa/GBM/compositor versions and port boundaries | Gate A |
-| Sync protocol baseline and ambiguous-submit resolution | Before Gate D implementation |
-| Display ownership, release and event semantics | Before Gate E implementation |
+| Turing GTX 16-series variant/PCI IDs | Before NVIDIA hardware work |
+| VirtualBox controller/release and acceleration scope | Before VirtualBox hardware work |
 | ARM board/platform dependencies and exact output | Before physical ARM work |
-| Lower-level platform/display-link interfaces that use DDI/platform APIs versus LDI | Before physical ARM/display bring-up |
-| Concrete ioctl numbering/errno/extensibility and stable subset | Defined with implementation; reviewed in Gate I |
+| T24C550 1366x768 artifact disposition and visual acceptance scope | Before full `I02`/`C10` claim |
+| Expanded display breadth validation scope (multi-head, DP/eDP, MST/DSC, VRR, HDR) | Before advertising those capabilities as supported |
+| `audiohd` optional GDI dependency and pin/converter mapping | Before HDMI audio playback |
+| Gate H zone/accounting, suspend/resume and FMA/console recovery scope | Before Gate H acceptance |
+| Concrete ioctl numbering/errno/extensible stable subset | Gate I |
 | GBM/libdrm packaging, symbols and coexistence | Before installing userspace libraries |
 
-The implementation agent should resolve routine implementation choices using evidence and record them as architecture decisions. Hardware not available to the agent remains BLOCKED with a reproducible test plan. Do not invent results or claim unsupported features. Working rules are in `AGENTS.md`.
+The implementation agent should resolve routine implementation choices using
+evidence and record them as architecture decisions. Hardware not available to
+the agent remains BLOCKED with a reproducible test plan. Do not invent results
+or claim unsupported features. Working rules are in `AGENTS.md`.
 
 Release labels must distinguish:
 
-- **Framework prototype:** Gates B–E synthetic contracts demonstrated, including both combined-driver and separate-provider split topologies; UAPI experimental.
-- **Three-provider architecture validation:** Intel, NVIDIA and VirtualBox declared role scopes pass Gate F plus applicable common tests; state whether display and accelerator roles are both validated per target.
-- **Physical split-provider validation:** selected Rockchip/Mali display and accelerator providers pass A01–A03 and related common tests.
-- **Supported userspace path:** Gate G evidence for a named consumer/API combination using display and/or accelerator roles as declared.
-- **Stable supported release:** applicable Gate H/I checks pass, supported role scope and exclusions published.
+- **Framework prototype:** Gates B–E synthetic contracts demonstrated,
+  including both combined-driver and separate-provider split topologies; UAPI
+  experimental.
+- **Three-provider architecture validation:** Intel, NVIDIA and VirtualBox
+  declared role scopes pass Gate F plus applicable common tests; state whether
+  display and accelerator roles are both validated per target.
+- **Physical split-provider validation:** selected Rockchip/Mali display and
+  accelerator providers pass A01–A03 and related common tests.
+- **Supported userspace path:** Gate G evidence for a named consumer/API
+  combination using display and/or accelerator roles as declared.
+- **Stable supported release:** applicable Gate H/I checks pass, supported role
+  scope and exclusions published.
 
-A display-only validation must not be labeled accelerated or combined-device validation.
+A display-only validation must not be labeled accelerated or combined-device
+validation.
 
-Maintain a provenance inventory for reused code, headers, register descriptions and firmware, including source revision and redistribution terms. Keep Linux reference semantics separate from permission to reuse particular implementation files. Pin all external integration revisions and document maintainership and upgrade responsibilities.
+Maintain a provenance inventory for reused code, headers, register descriptions
+and firmware, including source revision and redistribution terms. Keep Linux
+reference semantics separate from permission to reuse particular implementation
+files. Pin all external integration revisions and document maintainership and
+upgrade responsibilities.
 
 ## 13. Reference basis
 
@@ -735,82 +576,3 @@ These references support the design constraints; they are not a promise that the
 ## Final instruction to the implementation agent
 
 Continue implementation incrementally: preserve first-class display and accelerator provider roles and memory-domain ownership, then validate the hard contracts through distinct providers and existing userspace. Preserve the requested Intel, NVIDIA and VirtualBox targets while narrowing initial device support. Exercise both combined-driver and separate-provider split topologies before the ABI settles, without using LDI as the internal peer transport. Treat memory safety, unprivileged isolation, lifetime correctness and truthful test evidence as release requirements. Hardware knowledge belongs behind providers; display and accelerator roles must remain independently usable and independently recoverable where hardware permits; shared semantics must survive all four architectural cases.
-
-
-## Full display contract implementation checkpoint
-
-The restricted display contract has been replaced by the canonical full
-display contract rather than retained as a compatibility layer:
-
-- `GDI_IOC_DISPLAY_TOPOLOGY`, `GDI_IOC_DISPLAY_MODES`,
-  `GDI_IOC_DISPLAY_COMMIT` and `GDI_IOC_DISPLAY_COMMIT_QUERY` now use the
-  capability-driven multi-connector/encoder/head/plane topology, full mode
-  descriptors, multi-plane/multi-head atomic commits, scaling, rotation,
-  alpha/z-order, extended formats, HDR/VRR/color properties and release-fence
-  semantics. The temporary `_V2` ioctl names and old v1 display structures
-  have been removed.
-- Provider contract version 4 / display ops version 6 exposes the canonical
-  topology arrays and `gdo_get_modes`, `gdo_validate` and `gdo_commit`.
-- Core validates structural state and delegates hardware constraints to the
-  provider; the synthetic `vgfx` provider implements the full feature set.
-- `gate_e_display_full` validates the synthetic full contract (topology, full
-  mode queries, multi-plane/multi-head, scaling/rotation/alpha/z-order, HDR/VRR
-  and negative cases).
-- `igfx` builds topology/modes from VBT/EDID, polls all connectors for hotplug
-  changes and implements dynamic connector/DDI selection for the primary-plane
-  HDMI path, with capability descriptors advertising only the currently
-  implemented path. Hardware multi-plane/scaling/HDR/VRR, DP link training and
-  broader connector/clock support remain follow-up work before full
-  `I02`/`C10`.
-- An approved `./run-tests.sh --igfx` runtime run passed with
-  `gate-e-display-full: ok connectors=2 heads=2 planes=3 modes=3 commits=4`
-  and `gate-f-igfx-display-full: ok connectors=5 modes=2 commit=1920x1080`
-  (the expanded canonical topology now includes the DPE VBT child), 56
-  successful display restores and zero restore failures/mismatches, pipe-off
-  timeouts or audio readback/selftest failures; host cleanup left only product
-  `gfx`/`gdi` loaded.
-
-
-## Expanded display hardware breadth implementation checkpoint
-
-The `igfx` display backend now implements the planned full display breadth
-behind capability-gated validation: three planes per head (primary, overlay,
-cursor), multi-head resource assignment, universal-plane/cursor/scaler/rotation
-programming, alpha/z-order, extended RGB/YCbCr format encodings, generalized
-AVI/GCP/HDR DIP generation, expanded EDID/CEA/DisplayID discovery, VRR
-capability gating and DP/eDP/MST/DSC programming helpers. `igfx` derives
-connector/head/plane capabilities from parsed EDID and DPCD and fails closed
-for unsupported combinations. `gate_f_igfx_display_features` was added to the
-hardware suite and the existing topology expectations were updated for the
-three-planes-per-head model. This checkpoint passed an approved `./run-tests.sh --igfx` runtime run
-(`rc=0`): `gate-f-igfx-display-features: ok planes=15 commit=1920x1080`,
-`gate-f-igfx-display-full: ok connectors=5 modes=9 commit=1920x1080`,
-`gate-f-igfx-display-stress: ok cycles=4 commits=15 resets=5
-events_dropped=86`, all synthetic and existing igfx tests passed across full,
-repeated-full and display-only cycles, 58 display restores succeeded with zero
-failures/mismatches, zero pipe-off timeouts, three audio selftests passed and
-host cleanup was clean. The run is commit/register/lifecycle evidence for the
-multi-plane/overlay/cursor and scaling/alpha/z-order paths; visual output and
-sink-dependent HDR/VRR/DP/MST/DSC behavior remain unvalidated or
-capability-gated and are not full `I02`/`C10` evidence.
-
-
-## Accelerator `I01` hardening implementation checkpoint
-
-The `igfx` accelerator path now implements explicit userspace job
-cancellation, per-job timeout terminalization, stuck-job cancel/timeout
-support, failed-reset wedging and reset recovery, active-job mapping mutation
-protection, provider PPGTT allocation rollback with a controlled
-fault-injection hook, multi-process GPUVM isolation tests and display-survival
-fault-containment/reset-stress tests. The hardening contract and error matrix
-are in `docs/gfx/accelerator-hardening.md`. Static validation passed
-(`cstyle`, `smatch`, kernel/libgfx/test builds, `ksh93 -n`, 32/64-bit UAPI
-layout check). An approved `./run-tests.sh --igfx` runtime validation run
-passed (`rc=0`): `gate-d-job-cancel: ok cancel timeout replace`,
-`gate-f-igfx-cancel: ok cancel timeout wedged reset`,
-`gate-f-igfx-gpuvm: ok multiclient alias readonly busy fault limit`,
-`gate-f-igfx-fault-scanout: ok fault timeout wedged reset scanout`,
-`gate-f-igfx-reset-stress: ok cycles=10 faults=10 timeouts=10`, all existing
-tests passed across full/repeated-full/display-only cycles, 59 display restores
-with zero failures/mismatches, zero pipe-off timeouts, three audio selftests,
-13 injected engine faults, 32 accelerator resets and clean host teardown.

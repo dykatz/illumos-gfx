@@ -159,7 +159,7 @@ provider and job, and terminalizes the job if it is still active and
 provider-owned. If the provider withdrew, the job was reset, or the job is
 already terminal, the completion is ignored and returns success, so late DMA
 or timer completion cannot double-release storage or change terminal state.
-The restricted `igfx` provider dispatches BO jobs to a single-thread DDI taskq
+The `igfx` provider dispatches BO jobs to a single-thread DDI taskq
 from `gao_submit_job`, marks jobs canceled from `gao_cancel`, and drains and
 destroys the taskq during provider unregister/teardown before freeing state.
 Its high-level interrupt handler only acknowledges the GT IIR and dispatches a
