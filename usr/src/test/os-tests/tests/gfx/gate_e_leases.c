@@ -211,7 +211,7 @@ main(int argc, char *argv[])
 	gdi_ioc_sync_query_t sq;
 	gdi_ioc_bo_create_t bo;
 	uint32_t lease1 = 0, lease2 = 0, lease3 = 0, lease4 = 0, lease5 = 0;
-	uint32_t lease1_b = 0, lease1_c = 0;
+	uint32_t lease1_b = 0, lease1_c = 0, lease1_ro = 0;
 	uint32_t lease2_b = 0, lease3_b = 0, lease4_b = 0, lease5_b = 0;
 	uint32_t lease1_id = 0;
 	uint32_t commit1 = 0, cfence1 = 0, rfence1 = 0;
@@ -221,6 +221,7 @@ main(int argc, char *argv[])
 	uint32_t oid, rights, handle;
 	uint64_t base = 0, now = 0;
 	int lfd = -1;
+	int tmpfd = -1;
 	int d = -1, d1 = -1, b = -1, cfd = -1, r = -1;
 	int rc = EXIT_FAILURE;
 	int i;
@@ -271,7 +272,25 @@ main(int argc, char *argv[])
 	    "non-owner release") != 0)
 		goto out;
 
-	/* Export/import validation. */
+	/* Export/import validation, including restricted handle rights. */
+	if (expect_ok(gdi_display_lease_export(d, lease1,
+	    GDI_EXPORT_RIGHT_LEASE | GDI_EXPORT_RIGHT_IMPORT, &oid, &lfd),
+	    "restricted lease export") != 0 ||
+	    expect_errno(gdi_display_lease_import(b, GDI_EXPORT_LEASE_RIGHTS,
+	    lfd, &oid, &rights, &handle), EACCES,
+	    "overbroad lease import") != 0 ||
+	    expect_ok(gdi_display_lease_import(b,
+	    GDI_EXPORT_RIGHT_LEASE | GDI_EXPORT_RIGHT_IMPORT, lfd, &oid,
+	    &rights, &lease1_ro), "restricted lease import") != 0 ||
+	    expect_errno(gdi_display_lease_export(b, lease1_ro,
+	    GDI_EXPORT_LEASE_RIGHTS, &oid, &tmpfd), EACCES,
+	    "lease re-export without export right") != 0 ||
+	    expect_ok(gdi_display_lease_destroy(b, lease1_ro),
+	    "destroy restricted lease handle") != 0)
+		goto out;
+	lease1_ro = 0;
+	(void) close(lfd);
+	lfd = -1;
 	if (expect_ok(gdi_display_lease_export(d, lease1,
 	    GDI_EXPORT_LEASE_RIGHTS, &oid, &lfd), "lease export") != 0 ||
 	    oid != lease1_id)

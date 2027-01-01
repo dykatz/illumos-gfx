@@ -480,10 +480,14 @@ Remaining work:
    (sync/VM/queue/job limits, provider submit-failure hook, GPUVM
    boundary/allocation-failure matrix, engine-stop/interrupt/reset fault
    matrix and close/pending-job lifecycle stress) is implemented, statically
-   validated and hardware runtime-validated. Remaining: hostile-client/
-   cross-zone matrix, broader command/path conformance beyond the fixed
-   kernel-built blitter stream, optional second fixed engine or render-engine
-   work, and GuC/HuC/power/suspend-resume evaluation.
+   validated and hardware runtime-validated. The follow-on pass (privileged
+   delegation creation, lease/delegation handle rights, hostile-client and
+   credential-boundary matrix, command/path conformance, and synthetic/hardware
+   soak tests) is implemented and statically validated; its hardware runtime
+   validation is pending explicit approval. Remaining: runtime validation of
+   that follow-on pass, true second-zone FD transfer test, optional second
+   fixed engine/render-engine work, and GuC/HuC/power/suspend-resume
+   implementation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.
 5. **Gate G:** pin external userspace integration repositories and validate a

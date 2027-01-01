@@ -407,6 +407,7 @@ typedef struct gdi_display_lease_handle {
 	gdi_display_lease_t *gdlh_lease;
 	gdi_open_t *gdlh_open;
 	uint32_t gdlh_handle;
+	uint32_t gdlh_rights;
 } gdi_display_lease_handle_t;
 
 typedef struct gdi_accel_delegation {
@@ -427,6 +428,7 @@ typedef struct gdi_delegation_handle {
 	gdi_accel_delegation_t *gdlgh_delegation;
 	gdi_open_t *gdlgh_open;
 	uint32_t gdlgh_handle;
+	uint32_t gdlgh_rights;
 } gdi_delegation_handle_t;
 
 typedef struct gdi_audio_consumer_inst gdi_audio_consumer_inst_t;
@@ -603,13 +605,13 @@ static gdi_delegation_handle_t *gdi_delegation_handle_find_locked(
     gdi_open_t *, uint32_t);
 static uint32_t gdi_delegation_handle_alloc_locked(gdi_open_t *);
 static uint32_t gdi_delegation_handle_add_locked(gdi_open_t *,
-    gdi_accel_delegation_t *, gdi_delegation_handle_t *);
+    gdi_accel_delegation_t *, gdi_delegation_handle_t *, uint32_t);
 static boolean_t gdi_open_has_delegation_locked(gdi_open_t *,
     gdi_provider_inst_t *, uint32_t);
 static void gdi_delegations_revoke_open_locked(gdi_open_t *);
 static void gdi_delegations_revoke_provider_locked(gdi_provider_inst_t *);
 static void gdi_open_delegation_cleanup_locked(gdi_open_t *);
-static int gdi_ioc_accel_delegation_create(dev_t, intptr_t, int);
+static int gdi_ioc_accel_delegation_create(dev_t, intptr_t, int, cred_t *);
 static int gdi_ioc_accel_delegation_query(dev_t, intptr_t, int);
 static int gdi_ioc_accel_delegation_revoke(dev_t, intptr_t, int);
 static int gdi_ioc_accel_delegation_destroy(dev_t, intptr_t, int);
@@ -5095,7 +5097,8 @@ gdi_ioc_accel_reset(dev_t dev, intptr_t arg, int mode)
 }
 
 static int
-gdi_ioc_accel_delegation_create(dev_t dev, intptr_t arg, int mode)
+gdi_ioc_accel_delegation_create(dev_t dev, intptr_t arg, int mode,
+    cred_t *cr)
 {
 	gdi_ioc_delegation_t ent;
 	gdi_open_t *op;
@@ -5134,6 +5137,8 @@ gdi_ioc_accel_delegation_create(dev_t dev, intptr_t arg, int mode)
 	error = gdi_open_accel_role_locked(op);
 	if (error == 0 && op->go_provider->gpi_withdrawn)
 		error = ENXIO;
+	if (error == 0 && drv_priv(cr) != 0)
+		error = EACCES;
 	if (error != 0)
 		goto fail;
 	p = op->go_provider;
@@ -5162,7 +5167,8 @@ gdi_ioc_accel_delegation_create(dev_t dev, intptr_t arg, int mode)
 	gdi_open_hold_locked(op);
 	list_insert_tail(&gdi_delegations, d);
 	gdi_delegation_count++;
-	handle = gdi_delegation_handle_add_locked(op, d, h);
+	handle = gdi_delegation_handle_add_locked(op, d, h,
+	    GDI_EXPORT_DELEGATION_RIGHTS);
 	ASSERT(handle != 0);
 	h = NULL;
 	ent.gdlg_handle = handle;
@@ -5442,7 +5448,7 @@ gdi_delegation_handle_alloc_locked(gdi_open_t *op)
 
 static uint32_t
 gdi_delegation_handle_add_locked(gdi_open_t *op,
-    gdi_accel_delegation_t *d, gdi_delegation_handle_t *h)
+    gdi_accel_delegation_t *d, gdi_delegation_handle_t *h, uint32_t rights)
 {
 	uint32_t handle = gdi_delegation_handle_alloc_locked(op);
 
@@ -5451,6 +5457,7 @@ gdi_delegation_handle_add_locked(gdi_open_t *op,
 	h->gdlgh_delegation = d;
 	h->gdlgh_open = op;
 	h->gdlgh_handle = handle;
+	h->gdlgh_rights = rights;
 	list_insert_tail(&op->go_delegation_handles, h);
 	d->gdlg_handle_count++;
 	gdi_delegation_hold_locked(d);
@@ -5589,7 +5596,8 @@ gdi_display_lease_handle_alloc_locked(gdi_open_t *op)
 
 static uint32_t
 gdi_display_lease_handle_add_locked(gdi_open_t *op,
-    gdi_display_lease_t *lease, gdi_display_lease_handle_t *h)
+    gdi_display_lease_t *lease, gdi_display_lease_handle_t *h,
+    uint32_t rights)
 {
 	uint32_t handle = gdi_display_lease_handle_alloc_locked(op);
 
@@ -5598,6 +5606,7 @@ gdi_display_lease_handle_add_locked(gdi_open_t *op,
 	h->gdlh_lease = lease;
 	h->gdlh_open = op;
 	h->gdlh_handle = handle;
+	h->gdlh_rights = rights;
 	list_insert_tail(&op->go_display_lease_handles, h);
 	lease->gdl_handle_count++;
 	gdi_display_lease_hold_locked(lease);
@@ -7340,7 +7349,8 @@ gdi_ioc_display_lease_create(dev_t dev, intptr_t arg, int mode)
 	gdi_open_hold_locked(op);
 	list_insert_tail(&gdi_display_leases, lease);
 	gdi_display_lease_count++;
-	handle = gdi_display_lease_handle_add_locked(op, lease, h);
+	handle = gdi_display_lease_handle_add_locked(op, lease, h,
+	    GDI_EXPORT_LEASE_RIGHTS);
 	ASSERT(handle != 0);
 	h = NULL;
 	ent.gdl_handle = handle;
@@ -9232,12 +9242,12 @@ gdi_export_import_info(gdi_open_t *op, int fd, uint32_t req_type,
 				error = EMFILE;
 		} else if (glh != NULL) {
 			out->gii_handle = gdi_display_lease_handle_add_locked(
-			    op, obj->geo_lease, glh);
+			    op, obj->geo_lease, glh, rights);
 			if (out->gii_handle == 0)
 				error = EMFILE;
 		} else if (gdh != NULL) {
 			out->gii_handle = gdi_delegation_handle_add_locked(
-			    op, obj->geo_delegation, gdh);
+			    op, obj->geo_delegation, gdh, rights);
 			if (out->gii_handle == 0)
 				error = EMFILE;
 		}
@@ -9550,6 +9560,11 @@ gdi_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 			    ent.gie_handle);
 			if (lh == NULL) {
 				error = EBADF;
+			} else if ((lh->gdlh_rights &
+			    GDI_EXPORT_RIGHT_EXPORT) == 0 ||
+			    (lh->gdlh_rights & ent.gie_rights) !=
+			    ent.gie_rights) {
+				error = EACCES;
 			} else {
 				lease = lh->gdlh_lease;
 				gdi_display_lease_hold_locked(lease);
@@ -9566,6 +9581,11 @@ gdi_ioc_export_common(dev_t dev, intptr_t arg, int mode)
 			    ent.gie_handle);
 			if (dh == NULL) {
 				error = EBADF;
+			} else if ((dh->gdlgh_rights &
+			    GDI_EXPORT_RIGHT_EXPORT) == 0 ||
+			    (dh->gdlgh_rights & ent.gie_rights) !=
+			    ent.gie_rights) {
+				error = EACCES;
 			} else {
 				delegation = dh->gdlgh_delegation;
 				gdi_delegation_hold_locked(delegation);
@@ -9759,7 +9779,8 @@ gdi_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 	if (cmd == GDI_IOC_DISPLAY_STATS)
 		return (gdi_ioc_display_stats(dev, arg, mode));
 	if (cmd == GDI_IOC_ACCEL_DELEGATE_CREATE)
-		return (gdi_ioc_accel_delegation_create(dev, arg, mode));
+		return (gdi_ioc_accel_delegation_create(dev, arg, mode,
+		    cr));
 	if (cmd == GDI_IOC_ACCEL_DELEGATE_QUERY)
 		return (gdi_ioc_accel_delegation_query(dev, arg, mode));
 	if (cmd == GDI_IOC_ACCEL_DELEGATE_REVOKE)

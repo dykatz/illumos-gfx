@@ -56,6 +56,7 @@ IGFX_DEV_PATH=${IGFX_DEV_PATH:-/devices/pci@0,0/display@2}
 IGFX_PCI_ALIAS=${IGFX_PCI_ALIAS:-pci8086,5912}
 IGFX_RENDER_NODE=${IGFX_RENDER_NODE:-}
 IGFX_DISPLAY_NODE=${IGFX_DISPLAY_NODE:-}
+IGFX_SOAK_CYCLES=${IGFX_SOAK_CYCLES:-24}
 IGFX_TMPDIR=
 IGFX_CLEANUP_NEEDED=0
 PRIV=
@@ -82,6 +83,7 @@ usage()
 	print "  IGFX_PCI_ALIAS    PCI alias (default $IGFX_PCI_ALIAS)"
 	print "  IGFX_RENDER_NODE  render node (default: detect newly attached node)"
 	print "  IGFX_DISPLAY_NODE display node (default: detect newly attached node)"
+	print "  IGFX_SOAK_CYCLES  accelerator soak cycles (default $IGFX_SOAK_CYCLES)"
 }
 
 igfx_cleanup()
@@ -175,6 +177,12 @@ cleanup()
 		    "$TESTDIR/gate_d_lifecycle" \
 		    "$TESTDIR/gate_d_lifecycle.o" \
 		    "$TESTDIR/gate_d_lifecycle.d" \
+		    "$TESTDIR/gate_d_hostile" \
+		    "$TESTDIR/gate_d_hostile.o" \
+		    "$TESTDIR/gate_d_hostile.d" \
+		    "$TESTDIR/gate_d_soak" \
+		    "$TESTDIR/gate_d_soak.o" \
+		    "$TESTDIR/gate_d_soak.d" \
 		    "$TESTDIR/gate_f_igfx_provider" \
 		    "$TESTDIR/gate_f_igfx_provider.o" \
 		    "$TESTDIR/gate_f_igfx_provider.d" \
@@ -199,6 +207,15 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_lifecycle" \
 		    "$TESTDIR/gate_f_igfx_lifecycle.o" \
 		    "$TESTDIR/gate_f_igfx_lifecycle.d" \
+		    "$TESTDIR/gate_f_igfx_security" \
+		    "$TESTDIR/gate_f_igfx_security.o" \
+		    "$TESTDIR/gate_f_igfx_security.d" \
+		    "$TESTDIR/gate_f_igfx_conformance" \
+		    "$TESTDIR/gate_f_igfx_conformance.o" \
+		    "$TESTDIR/gate_f_igfx_conformance.d" \
+		    "$TESTDIR/gate_f_igfx_soak" \
+		    "$TESTDIR/gate_f_igfx_soak.o" \
+		    "$TESTDIR/gate_f_igfx_soak.d" \
 		    "$TESTDIR/gate_f_igfx_fault_scanout" \
 		    "$TESTDIR/gate_f_igfx_fault_scanout.o" \
 		    "$TESTDIR/gate_f_igfx_fault_scanout.d" \
@@ -493,6 +510,18 @@ setup_runtime_env()
 	export LD_LIBRARY_PATH_64="$LIB64${LD_LIBRARY_PATH_64:+:$LD_LIBRARY_PATH_64}"
 }
 
+run_test()
+{
+	if [ -n "$PRIV" ]; then
+		$PRIV /usr/bin/env \
+		    LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" \
+		    LD_LIBRARY_PATH_32="${LD_LIBRARY_PATH_32:-}" \
+		    LD_LIBRARY_PATH_64="${LD_LIBRARY_PATH_64:-}" "$@"
+	else
+		"$@"
+	fi
+}
+
 run_synthetic_tests()
 {
 	if [ "$#" -eq 0 ]; then
@@ -504,26 +533,28 @@ run_synthetic_tests()
 		fi
 	fi
 
-	"$TESTDIR/gate_a_fd" "$@"
-	"$TESTDIR/gate_c_bo" "$@"
-	"$TESTDIR/gate_c_withdraw" "$@"
-	"$TESTDIR/gate_c_fault" "$@"
-	"$TESTDIR/gate_c_baseline" "$@"
-	"$TESTDIR/gate_d_sync" "$@"
-	"$TESTDIR/gate_d_withdraw" "$@"
-	"$TESTDIR/gate_d_vm" "$@"
-	"$TESTDIR/gate_d_job" "$@"
-	"$TESTDIR/gate_d_job_cancel" "$@"
-	"$TESTDIR/gate_d_limits" "$@"
-	"$TESTDIR/gate_d_lifecycle" "$@"
-	"$TESTDIR/gate_d_sched" "$@"
-	"$TESTDIR/gate_d_race" "$@"
-	"$TESTDIR/gate_e_display" "$@"
-	"$TESTDIR/gate_e_display_full" "$@"
-	"$TESTDIR/gate_e_split" "$@"
-	"$TESTDIR/gate_e_leases" "$@"
-	"$TESTDIR/gate_e_authority" "$@"
-	"$TESTDIR/gate_f_igfx_edid"
+	run_test "$TESTDIR/gate_a_fd" "$@"
+	run_test "$TESTDIR/gate_c_bo" "$@"
+	run_test "$TESTDIR/gate_c_withdraw" "$@"
+	run_test "$TESTDIR/gate_c_fault" "$@"
+	run_test "$TESTDIR/gate_c_baseline" "$@"
+	run_test "$TESTDIR/gate_d_sync" "$@"
+	run_test "$TESTDIR/gate_d_withdraw" "$@"
+	run_test "$TESTDIR/gate_d_vm" "$@"
+	run_test "$TESTDIR/gate_d_job" "$@"
+	run_test "$TESTDIR/gate_d_job_cancel" "$@"
+	run_test "$TESTDIR/gate_d_limits" "$@"
+	run_test "$TESTDIR/gate_d_lifecycle" "$@"
+	run_test "$TESTDIR/gate_d_hostile" "$@"
+	run_test "$TESTDIR/gate_d_soak" "$@"
+	run_test "$TESTDIR/gate_d_sched" "$@"
+	run_test "$TESTDIR/gate_d_race" "$@"
+	run_test "$TESTDIR/gate_e_display" "$@"
+	run_test "$TESTDIR/gate_e_display_full" "$@"
+	run_test "$TESTDIR/gate_e_split" "$@"
+	run_test "$TESTDIR/gate_e_leases" "$@"
+	run_test "$TESTDIR/gate_e_authority" "$@"
+	run_test "$TESTDIR/gate_f_igfx_edid"
 }
 
 build_devctl_helper()
@@ -734,7 +765,7 @@ igfx_recovery_withdrawal()
 	    /igfx: display restore failed/ ||
 	    /igfx: display restore mismatch/ { n++ }
 	    END { print n + 0 }')
-	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE" "$ready" &
+	run_test "$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE" "$ready" &
 	pid=$!
 	i=1
 	while [ ! -e "$ready" ] && [ "$i" -le 10 ]; do
@@ -810,7 +841,7 @@ igfx_combined_withdrawal()
 	    /igfx: display restore failed/ ||
 	    /igfx: display restore mismatch/ { n++ }
 	    END { print n + 0 }')
-	"$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
+	run_test "$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE" --withdraw "$ready" &
 	pid=$!
 	i=1
@@ -892,7 +923,7 @@ igfx_visual_run()
 	    /igfx: display restore failed/ ||
 	    /igfx: display restore mismatch/ { n++ }
 	    END { print n + 0 }')
-	"$TESTDIR/gate_f_igfx_visual" "$IGFX_DISPLAY_NODE" "$ready" \
+	run_test "$TESTDIR/gate_f_igfx_visual" "$IGFX_DISPLAY_NODE" "$ready" \
 	    "$advance" &
 	pid=$!
 	while kill -0 "$pid" 2>/dev/null; do
@@ -994,16 +1025,19 @@ run_igfx_tests()
 	audio_ok_before=$(igfx_audio_ok_count)
 	audio_fail_before=$(igfx_audio_fail_count)
 	igfx_setup
-	"$TESTDIR/gate_f_igfx_provider" "$IGFX_RENDER_NODE"
-	"$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
-	"$TESTDIR/gate_f_igfx_cancel" "$IGFX_RENDER_NODE"
-	"$TESTDIR/gate_f_igfx_gpuvm" "$IGFX_RENDER_NODE"
-	"$TESTDIR/gate_f_igfx_gpuvm_matrix" "$IGFX_RENDER_NODE"
+	run_test "$TESTDIR/gate_f_igfx_provider" "$IGFX_RENDER_NODE"
+	run_test "$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
+	run_test "$TESTDIR/gate_f_igfx_cancel" "$IGFX_RENDER_NODE"
+	run_test "$TESTDIR/gate_f_igfx_gpuvm" "$IGFX_RENDER_NODE"
+	run_test "$TESTDIR/gate_f_igfx_gpuvm_matrix" "$IGFX_RENDER_NODE"
+	run_test "$TESTDIR/gate_f_igfx_conformance" "$IGFX_RENDER_NODE"
+	run_test "$TESTDIR/gate_f_igfx_security" "$IGFX_DISPLAY_NODE" \
+	    "$IGFX_RENDER_NODE"
 	stop_fail_before=$(igfx_audio_log_count \
 	    'igfx: accelerator wedged: injected engine stop failure')
 	reset_fail_before=$(igfx_audio_log_count \
 	    'igfx: injected blitter reset failure')
-	"$TESTDIR/gate_f_igfx_fault_matrix" "$IGFX_RENDER_NODE"
+	run_test "$TESTDIR/gate_f_igfx_fault_matrix" "$IGFX_RENDER_NODE"
 	tries=0
 	while [ "$tries" -lt 20 ]; do
 		stop_fail_after=$(igfx_audio_log_count \
@@ -1024,28 +1058,30 @@ run_igfx_tests()
 	fi
 	iso_fault_before=$(dmesg 2>/dev/null |
 	    grep -c 'igfx: job engine fault' || true)
-	"$TESTDIR/gate_f_igfx_isolation" "$IGFX_RENDER_NODE"
+	run_test "$TESTDIR/gate_f_igfx_isolation" "$IGFX_RENDER_NODE"
 	iso_fault_after=$(dmesg 2>/dev/null |
 	    grep -c 'igfx: job engine fault' || true)
 	if [ "$iso_fault_after" -le "$iso_fault_before" ]; then
 		print -u2 "igfx isolation fault injection did not log an engine fault."
 		return 1
 	fi
-	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_display_full" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_display_features" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_display_stress" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_audio" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_modeset" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_fault_scanout" "$IGFX_DISPLAY_NODE" \
+	run_test "$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_display_full" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_display_features" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_display_stress" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_audio" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_modeset" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_fault_scanout" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
-	"$TESTDIR/gate_f_igfx_reset_stress" "$IGFX_RENDER_NODE"
-	"$TESTDIR/gate_f_igfx_lifecycle" "$IGFX_RENDER_NODE"
-	"$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
+	run_test "$TESTDIR/gate_f_igfx_reset_stress" "$IGFX_RENDER_NODE"
+	run_test "$TESTDIR/gate_f_igfx_lifecycle" "$IGFX_RENDER_NODE"
+	run_test "$TESTDIR/gate_f_igfx_soak" "$IGFX_RENDER_NODE" \
+	    "$IGFX_SOAK_CYCLES"
+	run_test "$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
 	igfx_recovery_withdrawal
 	igfx_audio_selftest_check "$audio_ok_before" "$audio_fail_before"
@@ -1058,7 +1094,7 @@ run_igfx_tests()
 	IGFX_RENDER_NODE=
 	IGFX_DISPLAY_NODE=
 	igfx_setup
-	"$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
+	run_test "$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
 	igfx_combined_withdrawal
 	igfx_cleanup
@@ -1073,14 +1109,14 @@ run_igfx_tests()
 	audio_ok_before=$(igfx_audio_ok_count)
 	audio_fail_before=$(igfx_audio_fail_count)
 	igfx_setup display-only
-	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_display_features" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_audio" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_modeset" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
-	"$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_display_features" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_audio" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_modeset" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_scanout" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_f_igfx_recovery" "$IGFX_DISPLAY_NODE"
 	igfx_recovery_withdrawal
 	igfx_audio_selftest_check "$audio_ok_before" "$audio_fail_before"
 }
@@ -1144,7 +1180,7 @@ elif [ "$IGFX_HOTPLUG_WAIT" -eq 1 ]; then
 		exit 1
 	fi
 	igfx_setup display-only
-	"$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE" --wait \
+	run_test "$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE" --wait \
 	    "$IGFX_HOTPLUG_TIMEOUT"
 	igfx_cleanup
 elif [ "$IGFX_MODE" -eq 1 ]; then

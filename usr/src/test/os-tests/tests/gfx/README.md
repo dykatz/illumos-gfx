@@ -24,13 +24,17 @@ temporarily binds the Intel `igfx` driver with `bringup_selftest=1`,
 `bringup_audio=1`, `bringup_audio_selftest=1` and `bringup_fault_inject=1`.
 It runs the synthetic suite plus the hardware `igfx` tests
 (`gate_f_igfx_provider`, `gate_f_igfx_job`, `gate_f_igfx_cancel`,
-`gate_f_igfx_gpuvm`, `gate_f_igfx_isolation`, `gate_f_igfx_display`,
+`gate_f_igfx_gpuvm`, `gate_f_igfx_gpuvm_matrix`, `gate_f_igfx_fault_matrix`,
+`gate_f_igfx_lifecycle`, `gate_f_igfx_isolation`, `gate_f_igfx_conformance`,
+`gate_f_igfx_security`, `gate_f_igfx_display`,
 `gate_f_igfx_display_full`, `gate_f_igfx_display_features`,
 `gate_f_igfx_display_stress`, `gate_f_igfx_modes`, `gate_f_igfx_audio`,
 `gate_f_igfx_modeset`, `gate_f_igfx_hotplug`, `gate_f_igfx_scanout`,
 `gate_f_igfx_recovery`, `gate_f_igfx_fault_scanout`,
-`gate_f_igfx_reset_stress` and `gate_f_igfx_combined`) on the attached
-render/display nodes. It removes the temporary PCI alias immediately after
+`gate_f_igfx_reset_stress`, `gate_f_igfx_soak` and `gate_f_igfx_combined`)
+on the attached render/display nodes. When root or `pfexec` authority is
+available, test binaries are run through it so tests that drop privileges
+exercise the real unprivileged credential boundary. It removes the temporary PCI alias immediately after
 attach and cleans up the `igfx` module, config, alias, `path_to_inst` entry and
 test binaries on exit. The run repeats a full combined lifecycle and live
 withdrawal, then performs a display-only attach (`bringup_display=1` plus
@@ -55,9 +59,10 @@ tests:
 ./run-tests.sh --igfx-visual
 ```
 
-`IGFX_DEV_PATH`, `IGFX_PCI_ALIAS`, `IGFX_RENDER_NODE` and
-`IGFX_DISPLAY_NODE` may override the default device path, PCI alias and
-render/display node detection.
+`IGFX_DEV_PATH`, `IGFX_PCI_ALIAS`, `IGFX_RENDER_NODE`,
+`IGFX_DISPLAY_NODE` and `IGFX_SOAK_CYCLES` (default 24) may override the
+default device path, PCI alias, render/display node detection and soak cycle
+count.
 
 Individual tests can also be built and run after loading modules:
 
@@ -74,6 +79,8 @@ make
 ./gate_d_withdraw /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_vm /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_job /dev/gfx/display0 /dev/gfx/render0
+./gate_d_hostile /dev/gfx/display0 /dev/gfx/render0
+./gate_d_soak /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_sched /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_race /dev/gfx/display0 /dev/gfx/render0
 ./gate_e_display /dev/gfx/display0 /dev/gfx/render0
@@ -85,9 +92,11 @@ make
 Accelerator hardware tests (`gate_f_igfx_provider`, `gate_f_igfx_job`,
 `gate_f_igfx_cancel`, `gate_f_igfx_gpuvm`, `gate_f_igfx_gpuvm_matrix`,
 `gate_f_igfx_fault_matrix`, `gate_f_igfx_lifecycle`, `gate_f_igfx_isolation`,
+`gate_f_igfx_conformance`, `gate_f_igfx_security`, `gate_f_igfx_soak`,
 `gate_f_igfx_fault_scanout` and `gate_f_igfx_reset_stress`) require an attached
-`igfx` device with `bringup_provider=1`; `gate_f_igfx_gpuvm` also requires
-`bringup_fault_inject=1`. Display tests require `bringup_display=1` (combined
+`igfx` device with `bringup_provider=1`; `gate_f_igfx_security` also needs the
+display node for wrong-node checks; `gate_f_igfx_gpuvm` and
+`gate_f_igfx_gpuvm_matrix` also require `bringup_fault_inject=1`. Display tests require `bringup_display=1` (combined
 also requires `bringup_provider=1`); modeset, hotplug, scanout, recovery and
 combined tests require an active HDMIB/DDI B/transcoder A path, and hotplug
 polling requires `bringup_hotplug=1`. `run-tests.sh --igfx` enables these
@@ -103,6 +112,9 @@ display node explicitly:
 ./gate_f_igfx_fault_matrix /dev/gfx/render0
 ./gate_f_igfx_isolation /dev/gfx/render0
 ./gate_f_igfx_lifecycle /dev/gfx/render0
+./gate_f_igfx_conformance /dev/gfx/render0
+./gate_f_igfx_security /dev/gfx/display0 /dev/gfx/render0
+./gate_f_igfx_soak /dev/gfx/render0 24
 ./gate_f_igfx_reset_stress /dev/gfx/render0
 ./gate_f_igfx_display /dev/gfx/display0
 ./gate_f_igfx_display_full /dev/gfx/display0
@@ -471,6 +483,27 @@ execution after each failure path.
 `gate_f_igfx_lifecycle` covers closing a client with active/queued stuck jobs
 followed by reset recovery, destroying VM/BO/dependency handles while a job is
 pending, concurrent client open/job/close cycles, and BO accounting cleanup.
+
+### Gate D/E hostile-client, conformance and soak coverage
+
+`gate_d_hostile` covers unprivileged denial of delegation creation, accelerator
+reset and elevated-priority queues while preserving base render access,
+wrong-node ioctls, malformed request sweeps, cross-open/foreign handles,
+restricted BO/delegation handle rights and re-export denial, and revocation of
+an imported delegation's capabilities. `gate_e_leases` also checks restricted
+lease handle export/import rights. `gate_d_soak` runs repeated normal, fault,
+timeout and cancel jobs with VM mapping churn and BO accounting cleanup.
+
+`gate_f_igfx_security` exercises the same credential boundary on hardware,
+including unprivileged base submission, delegation creation/reset denial,
+wrong-node and malformed ioctl rejection, cross-open handles, restricted
+BO/delegation rights, read-only mapping job failure and imported delegation
+reset capability revocation. `gate_f_igfx_conformance` covers the fixed
+`igfx-bcs0` engine descriptor, queue validation/depth admission, GGTT and PPGTT
+job paths, token idempotency, terminal cancel, missing-BO/unmapped-VM failures,
+malformed descriptors and stale handles. `gate_f_igfx_soak` runs a configurable
+mix of normal jobs, injected faults, timeouts, cancels, explicit resets and VM
+mapping churn.
 
 An approved `./run-tests.sh --igfx` runtime validation run passed with
 `gate-d-limits: ok sync vm queue job submitfail stale`,

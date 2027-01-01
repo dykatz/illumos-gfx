@@ -85,9 +85,11 @@ and accelerator operation must not depend on a display role being active.
    sync/VM/queue/job limits, provider submit-failure handling, GPUVM
    boundary/allocation-failure coverage, fault-injection matrix and lifecycle
    stress; it is statically validated and hardware runtime-validated. Contract
-   and error matrix: `docs/gfx/accelerator-hardening.md`. Broader
-   command-stream conformance and hostile-client/cross-zone coverage remain
-   open (see below).
+   and error matrix: `docs/gfx/accelerator-hardening.md`. The follow-on
+   hostile-client/credential-boundary, command/path conformance and soak pass
+   is implemented and statically validated; hardware runtime validation is
+   pending explicit approval. True cross-zone FD transfer runtime testing
+   remains unavailable in the global-zone test environment.
 4. **Display bring-up:** canonical full display contract implemented and
    hardware-validated for topology/modes, DPLL/DDI/pipe modesetting, hotplug
    including physical disconnect/reconnect, scanout commit/restore, display
@@ -120,10 +122,11 @@ and accelerator operation must not depend on a display role being active.
   `0x8086280b` recognition, pin/converter mapping, HDA DMA, ELD/jack/DIP
   handling, `/dev/sound` HDMI enumeration and real playback; optional
   test-only GDI consumer on `igfx`.
-- **Accelerator follow-on:** hostile-client/zone-boundary testing;
-  command/path conformance beyond the fixed kernel-built blitter stream;
-  optional second fixed engine/render-engine work; GuC/HuC, power and
-  suspend/resume evaluation.
+- **Accelerator follow-on:** hardware runtime validation of the follow-on
+  hostile-client/credential-boundary, conformance and soak tests; true
+  cross-zone FD transfer test; optional second fixed engine/render-engine
+  work; GuC/HuC, power and suspend/resume implementation (evaluated and
+  deferred in `docs/gfx/accelerator-hardening.md`).
 - **Operational/Gate H:** zone delegation/accounting, independent suspend/
   resume, FMA/wedged reporting, console recovery, mdb diagnostics, DTrace,
   performance baselines and broader stress/hostile-client acceptance.

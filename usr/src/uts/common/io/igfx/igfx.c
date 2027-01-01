@@ -26,9 +26,10 @@
  * VRR/DP/eDP/MST/DSC paths, hotplug polling and connector display-audio/ELD
  * queries.  Visual console observation, HDMI audio playback/audiohd
  * integration and broader hardware validation remain incomplete.  Extended
- * accelerator hardening runtime validation is pending; unprivileged
- * submission is advertised only for the kernel-built blitter command path
- * with validated BO/VM mappings.
+ * accelerator hardening is hardware-validated; follow-on hostile-client,
+ * conformance and soak tests are statically validated pending runtime
+ * approval.  Unprivileged submission is advertised only for the kernel-built
+ * blitter command path with validated BO/VM mappings.
  */
 
 #include <sys/types.h>

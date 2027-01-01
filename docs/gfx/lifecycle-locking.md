@@ -245,7 +245,9 @@ references. Delegation revocation only marks the object `REVOKED` and bumps
 its generation, so imported handles immediately lose capability checks while
 already-created queues/jobs and base render access remain valid. Creator-open
 close revokes delegations before removing handles; accelerator provider
-withdrawal revokes all delegations bound to that provider. Cross-zone FD
+withdrawal revokes all delegations bound to that provider. Delegation and
+lease handles store their granted rights; export requires the handle's EXPORT
+right and requested rights within the granted set. Cross-zone FD
 transfer checks compare the importing open's stored credential zone id with
 the exporting open's zone id recorded in the export object before any handle is
 created.

@@ -13,6 +13,10 @@ BO/VM mappings; userspace still supplies no GPU command buffers.
 | Job timeout exceeds `GDI_JOB_TIMEOUT_MAX_NS` | `EINVAL` |
 | Foreign/cross-open job, VM or BO handle | `EBADF` |
 | Display node receives accel-only ioctl | `ENOTTY` |
+| Unprivileged delegation create | `EACCES` |
+| Delegation/lease handle export without EXPORT or overbroad rights | `EACCES` |
+| Cross-open or foreign numeric handle | `EBADF` |
+| Malformed size/version/reserved/flags/alignment | `EINVAL` |
 | Unprivileged submit without provider opt-in | `EACCES` |
 | VM/mapping/job/queue admission limit | `ENOSPC`/`EMFILE` |
 | Sync object per-client/global limit | `ENOSPC` |
@@ -56,6 +60,15 @@ BO/VM mappings; userspace still supplies no GPU command buffers.
   UAPI. Normal BOs are unaffected when the property is enabled.
 - Provider `igfx` VM teardown keeps VM/page-table storage pinned while active
   jobs hold references, and cleanup releases any remaining VM references.
+- Core delegation creation requires `drv_priv(9F)` credentials (`EACCES`
+  otherwise) while role validation still runs first so display nodes return
+  `ENOTTY`.  Delegation and display-lease per-open handles now carry granted
+  rights; export requires `GDI_EXPORT_RIGHT_EXPORT` and requested rights
+  within the handle rights, and imported handles receive only the requested
+  rights.
+- The test harness runs test binaries with root/pfexec authority when
+  available, so unprivileged child tests actually drop to uid/gid 65534
+  instead of running with the invoking user's credentials.
 - New tests:
   - `gate_d_job_cancel` (synthetic): cancel pending/active/stuck jobs, double
     cancel, terminal cancel rejection, pending/active timeout, invalid timeout,
@@ -88,6 +101,52 @@ BO/VM mappings; userspace still supplies no GPU command buffers.
   - `gate_f_igfx_lifecycle` (hardware): close with active/queued stuck jobs,
     reset recovery, pending-job handle destruction, concurrent client cycles
     and BO accounting cleanup.
+  - `gate_d_hostile` (synthetic): unprivileged delegation/reset/priority
+    denial with base render access preserved, wrong-node ioctls, malformed
+    request sweep, cross-open/foreign handle rejection, restricted BO and
+    delegation handle rights/re-export denial, and imported-delegation
+    capability revocation.
+  - `gate_d_soak` (synthetic): 64-cycle normal/fault/timeout/cancel job mix
+    with VM mapping churn and BO accounting baseline check.
+  - `gate_f_igfx_security` (hardware): unprivileged credential-boundary
+    matrix, wrong-node and malformed ioctl rejection, cross-open handles,
+    restricted BO/delegation rights, read-only mapping job failure, and
+    imported delegation reset capability revoked by the creator.
+  - `gate_f_igfx_conformance` (hardware): exact engine descriptor, queue
+    validation/default depth/depth admission, GGTT and PPGTT job paths,
+    idempotent token retry, terminal-cancel `EALREADY`, missing-BO and
+    unmapped-VM failure semantics, malformed descriptor rejection and stale
+    handles.
+  - `gate_f_igfx_soak` (hardware): configurable multi-cycle mix of normal
+    jobs, injected engine faults, stuck-job timeouts, cancels, explicit resets
+    and VM mapping churn.
+
+## Conformance scope and follow-on evaluation
+
+The accelerator role remains the single fixed kernel-built blitter engine
+(`igfx-bcs0`) with core software scheduling and no userspace GPU command
+stream.  The conformance test covers engine/queue/job path behavior within
+that boundary, including both GGTT and persistent PPGTT execution.
+
+The following are intentionally deferred rather than implemented here:
+
+- **Second fixed engine / render engine:** `igfx` still exposes only engine 0
+  (`igfx-bcs0`).  A render-engine path would require its own validated register
+  programming, command-stream construction and fault/reset isolation; merely
+  advertising a second logical engine without distinct hardware validation
+  would overstate support.
+- **GuC/HuC firmware:** no firmware is loaded or vendored.  Using GuC/HuC
+  requires pinned firmware provenance, redistribution terms, load/verify
+  sequencing and recovery behavior; the current path deliberately avoids them.
+- **Accelerator suspend/resume and power management:** `igfx` remains
+  `ddi_quiesce_not_needed` with no `devo_power` implementation.  Independent
+  accelerator suspend/resume, display/audio interaction and power-domain
+  sequencing remain Gate H work and require a hardware-validated design rather
+  than a partial suspend hook.
+- **Cross-zone FD transfer runtime test:** the core compares exporting and
+  importing open zone ids (`EACCES` on mismatch), but the global-zone test
+  environment cannot exercise a second zone; this remains implemented but
+  untested at runtime.
 
 ## Validation status
 
@@ -137,3 +196,11 @@ handle reuse ordering in `gate_d_limits`, missing VM mappings/out-of-range VA
 in `gate_d_lifecycle`, out-of-range/overlapping VA in
 `gate_f_igfx_gpuvm_matrix`, and a syslog-flush race in the fault-matrix log
 check.
+
+
+The follow-on security/conformance/soak pass (privileged delegation creation,
+lease/delegation handle rights, harness credential drop, synthetic hostile and
+soak tests, hardware security/conformance/soak tests) passed static validation
+(`cstyle`, `smatch`, kernel and test builds, `ksh93 -n run-tests.sh`).  Hardware
+runtime validation is pending explicit approval; the new hardware tests have
+not yet been run on the device.

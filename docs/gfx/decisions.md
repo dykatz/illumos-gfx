@@ -311,12 +311,17 @@ acceptance and Gate I ABI stabilization remain open.
   `GDI_DELEGATION_CAP_HIGH_PRIORITY` (queue priority above 0) and the reserved
   `GDI_DELEGATION_CAP_TELEMETRY` bit. Only render opens create/use delegation
   objects; display nodes reject the delegation ioctls with `ENOTTY`.
+  Delegation creation requires `drv_priv(9F)` credentials (`EACCES` otherwise).
 - Delegation handles use the per-open handle namespace and export/import as
-  `GDI_EXPORT_TYPE_DELEGATION` with the delegation rights mask. Import is
+  `GDI_EXPORT_TYPE_DELEGATION` with the delegation rights mask. Creator
+  handles carry the full delegation rights; imported handles carry only the
+  requested rights. Export requires `GDI_EXPORT_RIGHT_EXPORT` and requested
+  rights within the handle rights (`EACCES` otherwise). Import is
   limited to the same accelerator provider: render-node imports on a different
   provider fail `EINVAL` and display imports fail `ENOTTY`. Delegations are
   bounded per client and globally (`ENOSPC`) and carry a generation that
-  increments on revocation.
+  increments on revocation. Display lease handles follow the same granted
+  rights/export enforcement rule.
 - Active delegation handles on an open grant their capabilities to that open.
   Queue creation with `gqc_priority > 0` requires an active delegation with
   `GDI_DELEGATION_CAP_HIGH_PRIORITY` (`EACCES` otherwise); accelerator reset
@@ -336,6 +341,17 @@ acceptance and Gate I ABI stabilization remain open.
   bypass the check. Explicit cross-zone transfer remains unsupported. This rule
   is implemented in core but cannot be exercised from the global-zone test
   environment and is recorded as untested here.
+- Hostile-client/credential-boundary coverage uses unprivileged child
+  processes (`setuid(65534)` when the harness runs tests as root), malformed
+  ioctl sweeps, wrong-node checks, cross-open handle rejection and handle
+  rights enforcement. `run-tests.sh` runs test binaries through `pfexec` when
+  available so the unprivileged child path is exercised; direct non-root test
+  invocation cannot create privileged delegations.
+- Accelerator conformance remains bounded to the fixed kernel-built blitter
+  engine (`igfx-bcs0`, software-scheduled, no userspace command stream).
+  A second engine/render engine, GuC/HuC firmware, and independent
+  accelerator suspend/resume/power management remain deferred per
+  `docs/gfx/accelerator-hardening.md`.
 
 ## Gate F `igfx` target and provider decisions
 

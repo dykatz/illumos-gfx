@@ -62,3 +62,8 @@ pics/
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_gpuvm_matrix
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_fault_matrix
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_lifecycle
+/usr/src/test/os-tests/tests/gfx/gate_d_hostile
+/usr/src/test/os-tests/tests/gfx/gate_d_soak
+/usr/src/test/os-tests/tests/gfx/gate_f_igfx_security
+/usr/src/test/os-tests/tests/gfx/gate_f_igfx_conformance
+/usr/src/test/os-tests/tests/gfx/gate_f_igfx_soak
