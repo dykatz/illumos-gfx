@@ -597,7 +597,8 @@ run after these changes passed (`rc=0`) across full, repeated-full and
 display-only cycles, with 43 successful display restores, zero restore
 failures/mismatches, zero pipe-off timeouts and two successful accelerator
 resets. HDMI audio is explicitly outside the restricted display-only path
-(no HDA integration). P0.3 display-lifecycle hardening is hardware-validated: an approved
+(no HDA integration); initial architecture investigation is recorded in
+`docs/gfx/igfx-hdmi-audio-investigation.md`. P0.3 display-lifecycle hardening is hardware-validated: an approved
 `./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only
 cycles, with no render node or accelerator setup in display-only mode,
 repeated enable/disable cycles, controlled replacement-failure rollback
