@@ -41,7 +41,7 @@
 #define	IGFX_ISO_BO_BYTES	8192ULL
 #define	IGFX_ISO_VM_BYTES	(4ULL * 1024ULL * 1024ULL)
 #define	IGFX_ISO_VA		0x00200000ULL
-#define	IGFX_ISO_ALIAS_VA	0x00400000ULL
+#define	IGFX_ISO_ALIAS_VA	0x00300000ULL
 #define	IGFX_ISO_TIMEOUT_NS	(10ULL * 1000000000ULL)
 
 typedef struct iso_vm {
@@ -191,7 +191,12 @@ pending_handle_destroy_test(int fd, uint32_t vm, uint32_t bo,
 	words[0] = 0x2468ace0U;
 	words[1] = 0;
 	__sync_synchronize();
-	if (submit_job(fd, vm, bo, GDI_JOB_FLAG_NONE, token, &js) != 0)
+	js.gjs_vm_handle = vm;
+	js.gjs_bo_handle = bo;
+	js.gjs_token = token;
+	js.gjs_dep_count = 1;
+	js.gjs_dep_handles[0] = dep;
+	if (expect_ok(gdi_job_submit(fd, &js), "pending job submit") != 0)
 		goto out_dep;
 	if (js.gjs_state != GDI_JOB_STATE_PENDING) {
 		(void) fprintf(stderr, "pending job state %u\n",

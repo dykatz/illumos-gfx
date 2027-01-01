@@ -4670,6 +4670,35 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 				    PAGESIZE);
 			}
 		}
+		/*
+		 * A disabled firmware plane may leave DSPSTRIDE at a stale or
+		 * reset default value.  Derive the minimum aligned stride from
+		 * PIPESRC so the existing firmware GGTT surface range can still
+		 * be captured for restricted scanout takeover.
+		 */
+		if ((dspcntr & IGFX_DSPCNTR_ENABLE) == 0 && width > 0 &&
+		    width <= 4096 && height > 0 && height <= 2160 &&
+		    width <= 0xffffffffU / 4U) {
+			uint32_t min_stride = (width * 4U + 63U) & ~63U;
+
+			if (min_stride != 0 &&
+			    min_stride <= 0xffffffffU / height) {
+				uint32_t min_pages = (uint32_t)(((uint64_t)
+				    min_stride * height + PAGESIZE - 1) /
+				    PAGESIZE);
+
+				if (surf_pages == 0 ||
+				    surf_pages > IGFX_DISPLAY_MAX_PAGES) {
+					surf_pages = min_pages;
+					dspstride = min_stride >>
+					    IGFX_DSPSTRIDE_SHIFT;
+					cmn_err(CE_NOTE,
+					    "igfx: display plane disabled; "
+					    "using minimum stride=0x%x",
+					    min_stride);
+				}
+			}
+		}
 		orig_ptes = NULL;
 		if (st->is_selected_connector >= 0 &&
 		    st->is_selected_ddi == 1 &&
