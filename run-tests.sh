@@ -166,7 +166,10 @@ cleanup()
 	igfx_cleanup || true
 	vgfx_cleanup || true
 	if [ "$IGFX_MODE" -eq 1 ]; then
-		rm -f "$TESTDIR/gate_f_igfx_provider" \
+		rm -f "$TESTDIR/gate_d_job_cancel" \
+		    "$TESTDIR/gate_d_job_cancel.o" \
+		    "$TESTDIR/gate_d_job_cancel.d" \
+		    "$TESTDIR/gate_f_igfx_provider" \
 		    "$TESTDIR/gate_f_igfx_provider.o" \
 		    "$TESTDIR/gate_f_igfx_provider.d" \
 		    "$TESTDIR/gate_f_igfx_job" \
