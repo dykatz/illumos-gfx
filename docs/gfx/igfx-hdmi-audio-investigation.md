@@ -5,7 +5,8 @@
 This document starts the Gate F `igfx` HDMI audio investigation. It records
 the current hardware/software split, the gaps in illumos and `gdi`/`igfx`, and
 the options for connecting the `gdi` display path to the illumos audio
-subsystem.
+subsystem.  The follow-up handoff for `audiohd` work in `illumos-gate` is in
+`docs/gfx/igfx-hdmi-audio-audiohd-handoff.md`.
 
 No kernel modules were loaded or changed, and no hardware was accessed for
 this investigation beyond read-only host inventory (`prtconf`, `/dev/sndstat`,

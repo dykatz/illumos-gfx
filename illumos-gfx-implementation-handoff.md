@@ -598,7 +598,9 @@ display-only cycles, with 43 successful display restores, zero restore
 failures/mismatches, zero pipe-off timeouts and two successful accelerator
 resets. HDMI audio is explicitly outside the restricted display-only path
 (no HDA integration); initial architecture investigation is recorded in
-`docs/gfx/igfx-hdmi-audio-investigation.md`. Display-side groundwork is
+`docs/gfx/igfx-hdmi-audio-investigation.md`, and the `audiohd` integration
+handoff for `illumos-gate` is in
+`docs/gfx/igfx-hdmi-audio-audiohd-handoff.md`. Display-side groundwork is
 implemented without an `audiohd` consumer: `gdi` ops v4 adds `gdo_get_audio`
 and `GDI_IOC_DISPLAY_AUDIO` with core ELD validation; `igfx_edid` parses CEA
 audio/speaker/HDMI-VSDB blocks and builds a CEA-861D ELD; `igfx` reads the
