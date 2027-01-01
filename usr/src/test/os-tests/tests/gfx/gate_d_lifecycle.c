@@ -260,6 +260,11 @@ main(int argc, char *argv[])
 		goto out;
 	bo_handle = bo.gbc_handle;
 	vm = vmc.gvc_handle;
+	if (expect_ok(gdi_vm_bind(render, vm, bo_handle,
+	    (uint64_t)page_size * 4, (uint64_t)page_size * 2,
+	    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
+	    "pending bind") != 0)
+		goto out;
 
 	/* 3. Destroy handles while a dependent job remains pending. */
 	if (expect_ok(gdi_sync_create(render, GDI_SYNC_KIND_BINARY, 0, 0, 0,
