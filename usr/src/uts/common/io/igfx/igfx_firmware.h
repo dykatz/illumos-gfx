@@ -25,6 +25,26 @@
 #define	IGFX_FW_MAX_IMAGE_SIZE		(4U * 1024U * 1024U)
 
 /*
+ * Kaby Lake display DMC firmware container constants (CSS header, package
+ * header with fw_info entries, and DMC header v1).
+ */
+#define	IGFX_FW_DMC_CSS_HEADER_SIZE	128U
+#define	IGFX_FW_DMC_OFF_HEADER_LEN	4U
+#define	IGFX_FW_DMC_OFF_SIZE		24U
+#define	IGFX_FW_DMC_OFF_VERSION		88U
+#define	IGFX_FW_DMC_PACKAGE_HEADER_SIZE	16U
+#define	IGFX_FW_DMC_FW_INFO_SIZE		12U
+#define	IGFX_FW_DMC_MAX_ENTRIES_V1	20U
+#define	IGFX_FW_DMC_MAX_ENTRIES_V2	32U
+#define	IGFX_FW_DMC_HEADER_V1_SIZE	128U
+#define	IGFX_FW_DMC_MAX_MMIO		8U
+#define	IGFX_FW_DMC_SIGNATURE		0x40403e3eU
+#define	IGFX_FW_DMC_START_MMIOADDR	0x80000U
+#define	IGFX_FW_DMC_MMIO_START		0x80000U
+#define	IGFX_FW_DMC_MMIO_END		0x8ffffU
+#define	IGFX_FW_DMC_MAX_PAYLOAD_SIZE	0x40000U
+
+/*
  * Gen9 WOPCM partition constants (1 MiB WOPCM, 16 KiB reserved areas and
  * the Gen9 128 KiB GuC firmware reservation).
  */
@@ -81,13 +101,30 @@ typedef struct igfx_fw_blob {
 	size_t		ifb_size;
 } igfx_fw_blob_t;
 
+typedef struct igfx_fw_dmc {
+	uint32_t	ifd_image_size;
+	uint32_t	ifd_sw_version;
+	uint8_t		ifd_major;
+	uint8_t		ifd_minor;
+	uint32_t	ifd_payload_offset;
+	uint32_t	ifd_payload_size;
+	uint32_t	ifd_start_mmioaddr;
+	uint32_t	ifd_mmio_count;
+	uint32_t	ifd_mmioaddr[IGFX_FW_DMC_MAX_MMIO];
+	uint32_t	ifd_mmiodata[IGFX_FW_DMC_MAX_MMIO];
+} igfx_fw_dmc_t;
+
 int igfx_fw_parse(const void *, size_t, igfx_fw_kind_t, igfx_fw_image_t *);
+int igfx_fw_dmc_parse(const void *, size_t, igfx_fw_dmc_t *);
 int igfx_fw_wopcm_layout(uint32_t, uint32_t, igfx_fw_wopcm_t *);
 int igfx_fw_version_match(const igfx_fw_image_t *, uint8_t, uint8_t, uint8_t);
+int igfx_fw_dmc_version_match(const igfx_fw_dmc_t *, uint8_t, uint8_t);
 
 #ifdef _KERNEL
 int igfx_fw_load(const char *, igfx_fw_kind_t, uint8_t, uint8_t, uint8_t,
     igfx_fw_blob_t *);
+int igfx_fw_dmc_load(const char *, uint8_t, uint8_t, igfx_fw_blob_t *,
+    igfx_fw_dmc_t *);
 void igfx_fw_unload(igfx_fw_blob_t *);
 #endif
 

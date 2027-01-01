@@ -36,7 +36,8 @@ and accelerator operation must not depend on a display role being active.
   runs bind it temporarily with a console recovery path and clean up host
   artifacts afterwards.
 - **Firmware:** the unmodified Kaby Lake GuC/HuC binaries
-  (`kbl_guc_70.1.1.bin`, `kbl_huc_4.0.0.bin`) are vendored under
+  (`kbl_guc_70.1.1.bin`, `kbl_huc_4.0.0.bin`) and display DMC binary
+  (`kbl_dmc_ver1_04.bin`) are vendored under
   `usr/src/uts/common/io/igfx/firmware`, installed under
   `kernel/firmware/igfx` and covered by `THIRDPARTYLICENSE.i915`. The fixed
   blitter path still avoids GuC/HuC dependencies. An opt-in
@@ -135,9 +136,12 @@ and accelerator operation must not depend on a display role being active.
   hardware-validated for load/startup/HuC authentication via the targeted
   `--igfx-firmware` mode, including negative-image attach failure cases and
   post-reset GuC/HuC health across accelerator resets and injected faults;
-  GuC scheduling/logging use remains open; power management integration is
-  being investigated (`docs/gfx/igfx-power-management-investigation.md`) and
-  suspend/resume implementation remains deferred
+  GuC scheduling/logging use remains open; opt-in power management
+  (`bringup_power=1`: probe, GT RC6, DMC/DC5/power wells, PM components and
+  suspend/resume entry points) is implemented and statically validated, with
+  hardware validation pending (`docs/gfx/igfx-power-management-investigation.md`);
+  optional RPS/GuC power features and system suspend/resume hardware
+  validation remain open
   (`docs/gfx/igfx-firmware.md`, `docs/gfx/accelerator-hardening.md`).
 - **Operational/Gate H:** zone delegation/accounting, independent suspend/
   resume, FMA/wedged reporting, console recovery, mdb diagnostics, DTrace,

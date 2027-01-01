@@ -33,6 +33,9 @@
 # negative-image attach failures (missing, truncated, wrong-version, oversized
 # and malformed images) and two positive attach/detach cycles.
 #
+# With --igfx-power, run the full --igfx suite with bringup_power=1 enabled
+# (power probe, DMC/DC5/power-well management, GT RC6, PM components).
+#
 # Usage:
 #   ./run-tests.sh [/dev/gfx/displayN /dev/gfx/renderN]
 #   ./run-tests.sh --igfx [--] [/dev/gfx/displayN /dev/gfx/renderN]
@@ -61,6 +64,7 @@ IGFX_VISUAL=0
 IGFX_ZONE_ONLY=0
 IGFX_FIRMWARE_ONLY=0
 IGFX_FIRMWARE_INSTALLED=0
+IGFX_BRINGUP_POWER=${IGFX_BRINGUP_POWER:-0}
 IGFX_DEV_PATH=${IGFX_DEV_PATH:-/devices/pci@0,0/display@2}
 IGFX_PCI_ALIAS=${IGFX_PCI_ALIAS:-pci8086,5912}
 IGFX_RENDER_NODE=${IGFX_RENDER_NODE:-}
@@ -103,6 +107,9 @@ usage()
 	print "check negative-image attach failures, detach/re-attach twice,"
 	print "and clean up."
 	print ""
+	print "With --igfx-power, run the full --igfx suite with bringup_power=1"
+	print "(power probe, DMC/DC5/power wells, GT RC6, PM components)."
+	print ""
 	print "With --igfx-hotplug-wait, bind igfx display-only and run the"
 	print "operator physical disconnect/reconnect hotplug test."
 	print ""
@@ -113,6 +120,7 @@ usage()
 	print "  IGFX_DISPLAY_NODE display node (default: detect newly attached node)"
 	print "  IGFX_SOAK_CYCLES  accelerator soak cycles (default $IGFX_SOAK_CYCLES)"
 	print "  IGFX_BRINGUP_FIRMWARE=1 enable firmware in full/display-only --igfx"
+	print "  IGFX_BRINGUP_POWER=1 enable power management in --igfx cycles"
 	print "  GFX_ZONE_TEMPLATE zonecfg template (default TRIBsparse)"
 	print "  GFX_ZONE_PARENT   ZFS mountpoint parent for temporary zone root"
 	print "  GFX_ZONE_STATE    zone state before test: running or ready (default running)"
@@ -146,6 +154,7 @@ igfx_cleanup()
 	if [ "$IGFX_FIRMWARE_INSTALLED" -eq 1 ]; then
 		$PRIV rm -f /kernel/firmware/igfx/kbl_guc_70.1.1.bin \
 		    /kernel/firmware/igfx/kbl_huc_4.0.0.bin \
+		    /kernel/firmware/igfx/kbl_dmc_ver1_04.bin \
 		    >/dev/null 2>&1 || true
 		$PRIV rmdir /kernel/firmware/igfx >/dev/null 2>&1 || true
 		IGFX_FIRMWARE_INSTALLED=0
@@ -1029,28 +1038,49 @@ igfx_setup()
 		$PRIV sh -c 'printf "bringup_firmware=1;\n" \
 		    > /kernel/drv/igfx.conf'
 	elif [ "$setup_mode" = display-only ]; then
-		if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+		if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ] ||
+		    [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
 			igfx_install_firmware || return 1
-			$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_firmware=1;\n" \
-			    > /kernel/drv/igfx.conf'
+		fi
+		if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+			if [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
+				$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_firmware=1;\nbringup_power=1;\n" > /kernel/drv/igfx.conf'
+			else
+				$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_firmware=1;\n" > /kernel/drv/igfx.conf'
+			fi
+		elif [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
+			$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_power=1;\n" > /kernel/drv/igfx.conf'
 		else
-			$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\n" \
-			    > /kernel/drv/igfx.conf'
+			$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\n" > /kernel/drv/igfx.conf'
 		fi
 	else
-		if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+		if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ] ||
+		    [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
 			igfx_install_firmware || return 1
-			$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_fault_inject=1;\nbringup_firmware=1;\n" \
-			    > /kernel/drv/igfx.conf'
+		fi
+		if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+			if [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
+				$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_fault_inject=1;\nbringup_firmware=1;\nbringup_power=1;\n" > /kernel/drv/igfx.conf'
+			else
+				$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_fault_inject=1;\nbringup_firmware=1;\n" > /kernel/drv/igfx.conf'
+			fi
+		elif [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
+			$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_fault_inject=1;\nbringup_power=1;\n" > /kernel/drv/igfx.conf'
 		else
-			$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_fault_inject=1;\n" \
-			    > /kernel/drv/igfx.conf'
+			$PRIV sh -c 'printf "bringup_selftest=1;\nbringup_provider=1;\nbringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_fault_inject=1;\n" > /kernel/drv/igfx.conf'
 		fi
 	fi
 	if [ "$setup_mode" = firmware-only ] ||
 	    [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
 		setup_fw_ok_before=$(igfx_firmware_ok_count)
 		setup_fw_fail_before=$(igfx_firmware_fail_count)
+	fi
+	if [ "$IGFX_BRINGUP_POWER" -eq 1 ] &&
+	    [ "$setup_mode" != firmware-only ]; then
+		setup_pw_probe_before=$(igfx_power_probe_count)
+		setup_pw_dmc_before=$(igfx_dmc_ok_count)
+		setup_pw_rc6_before=$(igfx_rc6_enabled_count)
+		setup_pw_fail_before=$(igfx_power_fail_log_count)
 	fi
 	$PRIV /usr/sbin/add_drv -i "$IGFX_PCI_ALIAS" \
 	    -m '* 0666 root sys' igfx
@@ -1103,6 +1133,13 @@ igfx_setup()
 			fi
 			if ! igfx_dev_attached; then
 				print -u2 "igfx attach did not bind device."
+				return 1
+			fi
+		fi
+		if [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
+			if ! igfx_power_attach_check "$setup_pw_probe_before" \
+			    "$setup_pw_dmc_before" "$setup_pw_rc6_before" \
+			    "$setup_pw_fail_before"; then
 				return 1
 			fi
 		fi
@@ -1413,13 +1450,15 @@ igfx_install_firmware()
 		return 0
 	fi
 	if [ ! -f "$ROOT/kernel/firmware/igfx/kbl_guc_70.1.1.bin" ] ||
-	    [ ! -f "$ROOT/kernel/firmware/igfx/kbl_huc_4.0.0.bin" ]; then
+	    [ ! -f "$ROOT/kernel/firmware/igfx/kbl_huc_4.0.0.bin" ] ||
+	    [ ! -f "$ROOT/kernel/firmware/igfx/kbl_dmc_ver1_04.bin" ]; then
 		print -u2 "igfx firmware images missing from proto area."
 		return 1
 	fi
 	$PRIV mkdir -p /kernel/firmware/igfx >/dev/null 2>&1 || true
 	$PRIV cp -f "$ROOT/kernel/firmware/igfx/kbl_guc_70.1.1.bin" \
 	    "$ROOT/kernel/firmware/igfx/kbl_huc_4.0.0.bin" \
+	    "$ROOT/kernel/firmware/igfx/kbl_dmc_ver1_04.bin" \
 	    /kernel/firmware/igfx/
 	IGFX_FIRMWARE_INSTALLED=1
 	return 0
@@ -1513,6 +1552,89 @@ igfx_firmware_fail_log_count()
 {
 	igfx_audio_log_count \
 	    'igfx: (firmware (hardware load failed|.* load failed|.* staging failed|WOPCM layout failed|DMA timeout)|GUC_WOPCM_SIZE verify failed|DMA_GUC_WOPCM_OFFSET verify failed|WOPCM already locked|GuC reset timeout|GuC load error|GuC load failed|GuC load attempt|GuC self_cfg .* (failed|rejected|bad reply)|GuC CTB (setup|enable) failed|GuC CT (response timeout|fence mismatch|bad response)|HuC authentication (request failed|timeout))'
+}
+
+igfx_power_probe_count()
+{
+	igfx_audio_log_count 'igfx: power probe display '
+}
+
+igfx_dmc_ok_count()
+{
+	igfx_audio_log_count 'igfx: DMC load ok '
+}
+
+igfx_rc6_enabled_count()
+{
+	igfx_audio_log_count 'igfx: RC6 enabled '
+}
+
+igfx_power_fail_log_count()
+{
+	igfx_audio_log_count \
+	    'igfx: (power probe unavailable|DMC firmware .*failed|DMC firmware unavailable|display power wells unavailable|RC6 enable failed|RC6 arm readback mismatch|display power wake failed|display DC5 enable readback mismatch|power well [0-9]+ .*timeout|power management components property failed|suspend engine stop failed|suspend display restore failed|resume forcewake failed|firmware hardware reload failed|interrupt setup failed after resume)'
+}
+
+igfx_power_attach_check()
+{
+	probe_before=${1:-0}
+	dmc_before=${2:-0}
+	rc6_before=${3:-0}
+	fail_before=${4:-0}
+	i=0
+	probe_after=0
+	dmc_after=0
+	rc6_after=0
+	fail_after=0
+
+	while [ "$i" -lt 20 ]; do
+		probe_after=$(igfx_power_probe_count)
+		dmc_after=$(igfx_dmc_ok_count)
+		rc6_after=$(igfx_rc6_enabled_count)
+		fail_after=$(igfx_power_fail_log_count)
+		if [ "$probe_after" -gt "$probe_before" ] &&
+		    [ "$dmc_after" -gt "$dmc_before" ] &&
+		    [ "$rc6_after" -gt "$rc6_before" ]; then
+			break
+		fi
+		sleep 0.1
+		i=$((i + 1))
+	done
+	if [ "$probe_after" -le "$probe_before" ]; then
+		print -u2 "igfx power probe did not log."
+		return 1
+	fi
+	if [ "$dmc_after" -le "$dmc_before" ]; then
+		print -u2 "igfx DMC load did not log."
+		return 1
+	fi
+	if [ "$rc6_after" -le "$rc6_before" ]; then
+		print -u2 "igfx RC6 enable did not log."
+		return 1
+	fi
+	if [ "$fail_after" -gt "$fail_before" ]; then
+		print -u2 "igfx power failure logged during attach."
+		return 1
+	fi
+	return 0
+}
+
+igfx_power_cycle_check()
+{
+	fail_before=${1:-0}
+	fail_after=0
+	i=0
+
+	while [ "$i" -lt 20 ]; do
+		fail_after=$(igfx_power_fail_log_count)
+		if [ "$fail_after" -le "$fail_before" ]; then
+			return 0
+		fi
+		sleep 0.1
+		i=$((i + 1))
+	done
+	print -u2 "igfx power failure logged during run."
+	return 1
 }
 
 igfx_firmware_health_check()
@@ -1690,6 +1812,9 @@ run_igfx_tests()
 		fw_health_bad_before=$(igfx_firmware_health_degraded_count)
 		fw_fail_before=$(igfx_firmware_fail_log_count)
 	fi
+	if [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
+		pw_fail_before=$(igfx_power_fail_log_count)
+	fi
 	igfx_setup
 	run_test "$TESTDIR/gate_f_igfx_provider" "$IGFX_RENDER_NODE"
 	run_test "$TESTDIR/gate_f_igfx_job" "$IGFX_RENDER_NODE"
@@ -1762,6 +1887,12 @@ run_igfx_tests()
 			return 1
 		fi
 	fi
+	if [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
+		if ! igfx_power_cycle_check "$pw_fail_before"; then
+			igfx_cleanup
+			return 1
+		fi
+	fi
 	igfx_recovery_withdrawal
 	igfx_audio_selftest_check "$audio_ok_before" "$audio_fail_before"
 	igfx_cleanup
@@ -1777,12 +1908,21 @@ run_igfx_tests()
 		fw_health_bad_before=$(igfx_firmware_health_degraded_count)
 		fw_fail_before=$(igfx_firmware_fail_log_count)
 	fi
+	if [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
+		pw_fail_before=$(igfx_power_fail_log_count)
+	fi
 	igfx_setup
 	run_test "$TESTDIR/gate_f_igfx_combined" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
 	if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
 		if ! igfx_firmware_health_check "$fw_health_ok_before" \
 		    "$fw_health_bad_before" "$fw_fail_before" 1; then
+			igfx_cleanup
+			return 1
+		fi
+	fi
+	if [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
+		if ! igfx_power_cycle_check "$pw_fail_before"; then
 			igfx_cleanup
 			return 1
 		fi
@@ -1804,6 +1944,9 @@ run_igfx_tests()
 		fw_health_bad_before=$(igfx_firmware_health_degraded_count)
 		fw_fail_before=$(igfx_firmware_fail_log_count)
 	fi
+	if [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
+		pw_fail_before=$(igfx_power_fail_log_count)
+	fi
 	igfx_setup display-only
 	run_test "$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
 	run_test "$TESTDIR/gate_f_igfx_display_features" "$IGFX_DISPLAY_NODE"
@@ -1816,6 +1959,12 @@ run_igfx_tests()
 	if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
 		if ! igfx_firmware_health_check "$fw_health_ok_before" \
 		    "$fw_health_bad_before" "$fw_fail_before" 0; then
+			igfx_cleanup
+			return 1
+		fi
+	fi
+	if [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
+		if ! igfx_power_cycle_check "$pw_fail_before"; then
 			igfx_cleanup
 			return 1
 		fi
@@ -1848,6 +1997,11 @@ while [ "$#" -gt 0 ]; do
 	--igfx-firmware)
 		IGFX_MODE=1
 		IGFX_FIRMWARE_ONLY=1
+		shift
+		;;
+	--igfx-power)
+		IGFX_MODE=1
+		IGFX_BRINGUP_POWER=1
 		shift
 		;;
 	--igfx-hotplug-wait)

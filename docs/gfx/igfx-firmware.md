@@ -1,7 +1,7 @@
-# igfx GuC/HuC firmware path
+# igfx GuC/HuC/DMC firmware path
 
-This document records the implemented Gate F `igfx` GuC/HuC firmware path
-and the remaining hardware-validation and recovery work.
+This document records the implemented Gate F `igfx` GuC/HuC/DMC firmware
+path and the remaining hardware-validation and recovery work.
 
 ## Vendored firmware and license
 
@@ -15,11 +15,16 @@ The unmodified Kaby Lake GuC/HuC firmware binaries are vendored under
 - `kbl_huc_4.0.0.bin` — Kaby Lake HuC CSS version 4.0.0
   - 226,048 bytes
   - SHA-256 `8bc643aa06a173c2969ac5946e9183544521048985d53e7148b85a898e85d10f`
+- `kbl_dmc_ver1_04.bin` — Kaby Lake display DMC API/ABI version 1.4
+  - 8,840 bytes
+  - SHA-256 `2cde41c3e5ad181423bcc3e98ff9c49f743c88f18646af4d0b3c3a9664b831a1`
 
-The images were taken unmodified from upstream `linux-firmware` (recorded
-source commit `9a2a3333228a853a6e1f0fbb4ce0176335c337df`) and match the
-Kaby Lake entries in the Linux v6.6 `i915` firmware selection table, used
-only as a semantic reference.
+The GuC/HuC images were taken unmodified from upstream `linux-firmware`
+(recorded source commit `9a2a3333228a853a6e1f0fbb4ce0176335c337df`) and
+match the Kaby Lake entries in the Linux v6.6 `i915` firmware selection
+table, used only as a semantic reference.  The DMC image matches the
+upstream `linux-firmware` `WHENCE` entry for `i915/kbl_dmc_ver1_04.bin`
+(DMC API/ABI ver 1 release 04 for Kabylake, covered by `LICENSE.i915`).
 
 They are covered by the Intel GPU firmware license in
 `usr/src/uts/common/io/igfx/firmware/THIRDPARTYLICENSE.i915`, with the
@@ -29,6 +34,10 @@ requires the copyright notice/disclaimer to be reproduced, prohibits
 endorsement and reverse engineering/decompilation/disassembly, and is not
 CDDL. Any firmware update must preserve the unmodified binaries, provenance
 and license notices.
+
+The DMC image is used only by the opt-in `bringup_power=1` display power
+path (`docs/gfx/igfx-power-management-investigation.md`); its hardware
+validation is pending the power-management validation run.
 
 ## Implemented firmware path
 
@@ -43,6 +52,11 @@ and license notices.
   layout constraints, and returns `E2BIG`/`EINVAL` on failure.
 - Kernel loader/unloader using `firmware_open(9F)` / `firmware_read(9F)` with
   bounded image size and expected-version matching.
+- Kaby Lake DMC firmware parsing (CSS header, package header and fw_info
+  wildcard matching, DMC header v1 with signature/length/payload/MMIO-pair
+  validation and version 1.4 matching) and loading under the opt-in
+  `bringup_power=1` path.  DMC failures disable display DC states fail-safe
+  rather than failing attach.
 
 `igfx` exposes an opt-in property:
 

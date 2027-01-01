@@ -6,7 +6,7 @@ ROOTMODULE = $(ROOT_DRV_DIR)/$(MODULE)
 CONF_SRCDIR = $(UTSBASE)/common/io/igfx
 
 FWDIR = $(UTSBASE)/common/io/igfx/firmware
-FWFILES = kbl_guc_70.1.1.bin kbl_huc_4.0.0.bin
+FWFILES = kbl_guc_70.1.1.bin kbl_huc_4.0.0.bin kbl_dmc_ver1_04.bin
 ROOTFIRMWARE = $(FWFILES:%=$(ROOT_FIRMWARE_DIR)/$(MODULE)/%)
 
 include $(UTSBASE)/intel/Makefile.intel

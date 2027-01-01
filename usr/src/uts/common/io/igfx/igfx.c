@@ -29,11 +29,15 @@
  * firmware probe validates pinned Kaby Lake GuC/HuC images and computes the
  * Gen9 WOPCM layout, uploads HuC/GuC through WOPCM DMA, starts GuC with a
  * minimal log/ADS parameter block and authenticates HuC through GuC.  Hardware
- * validation of the firmware path is pending.
+ * validation of the positive firmware path, negative-image attach cases and
+ * post-reset GuC/HuC health has passed.
  * Extended accelerator hardening and the follow-on hostile-client,
  * conformance and soak tests are hardware-validated.  Unprivileged
  * submission is advertised only for the kernel-built blitter command path
- * with validated BO/VM mappings.
+ * with validated BO/VM mappings.  Opt-in power management
+ * (`bringup_power=1`) adds read-only power-state probing, GT RC6 idle power
+ * saving, display power-well/DC5 management with DMC firmware, illumos PM
+ * components and suspend/resume entry points.
  */
 
 #include <sys/types.h>
@@ -51,6 +55,7 @@
 #include <sys/ddi_intr.h>
 #include <sys/time.h>
 #include <sys/stddef.h>
+#include <sys/sunpm.h>
 
 #include <sys/gdi/gdi.h>
 #include <sys/gdi/gdi_provider.h>
@@ -97,6 +102,18 @@
 #define	IGFX_JOB_RESET_FAIL_MAGIC	0x1f2e3d4fU
 #define	IGFX_VM_FAIL_DMA_MAGIC	0x1f2e3d50U
 #define	IGFX_VM_FAIL_PTE_MAGIC	0x1f2e3d51U
+
+/* Power management, DMC, power-well and RC6 constants. */
+#define	IGFX_POWER_WELL_POLL_USECS	10U
+#define	IGFX_POWER_WELL_POLL_COUNT	1000U
+#define	IGFX_DMC_POLL_USECS		10U
+#define	IGFX_DMC_POLL_COUNT		1000U
+#define	IGFX_DMC_FW_NAME		"kbl_dmc_ver1_04.bin"
+#define	IGFX_DMC_FW_MAJOR		1U
+#define	IGFX_DMC_FW_MINOR		4U
+#define	IGFX_POWER_PCI_CAP_PTR		0x34U
+#define	IGFX_POWER_PCI_CAP_PM		0x01U
+#define	IGFX_POWER_PCI_CAP_MAX		48
 
 /* GuC/HuC firmware staging and load constants. */
 #define	IGFX_FW_PAGE_ALIGN(x)	\
@@ -250,6 +267,7 @@ typedef struct igfx_job {
 	uint32_t	ij_engine;
 	uint32_t	ij_flags;
 	boolean_t	ij_canceled;
+	boolean_t	ij_suspend_cancel;
 	igfx_vm_t	*ij_vm;
 	igfx_vm_mapping_t *ij_mapping;
 } igfx_job_t;
@@ -499,6 +517,23 @@ struct igfx_state {
 	boolean_t	is_bringup_audio;
 	boolean_t	is_bringup_fault_inject;
 	boolean_t	is_bringup_firmware;
+	boolean_t	is_bringup_power;
+	boolean_t	is_display_enabled;
+	boolean_t	is_hotplug_enabled;
+	boolean_t	is_power_probe_ok;
+	boolean_t	is_rc6_enabled;
+	boolean_t	is_rc6_armed;
+	boolean_t	is_dmc_loaded;
+	boolean_t	is_display_power_ready;
+	boolean_t	is_display_power_awake;
+	boolean_t	is_display_power_pm;
+	uint32_t	is_display_power_busy;
+	uint32_t	is_display_power_idle_count;
+	uint32_t	is_display_power_wake_count;
+	uint32_t	is_power_bios_wells;
+	boolean_t	is_suspended;
+	igfx_fw_blob_t	is_fw_dmc;
+	igfx_fw_dmc_t	is_fw_dmc_image;
 	boolean_t	is_fw_probe_ok;
 	igfx_fw_blob_t	is_fw_guc;
 	igfx_fw_blob_t	is_fw_huc;
@@ -624,12 +659,28 @@ static void igfx_irq_worker(void *);
 static uint_t igfx_intr_handler(caddr_t, caddr_t);
 static void igfx_irq_teardown(igfx_state_t *);
 static int igfx_firmware_health(igfx_state_t *);
+static int igfx_firmware_hw_load(igfx_state_t *);
+static int igfx_power_probe(igfx_state_t *);
+static int igfx_power_load_firmware(igfx_state_t *);
+static int igfx_power_init_display(igfx_state_t *);
+static void igfx_power_enable_rc6(igfx_state_t *);
+static void igfx_power_shutdown_hw(igfx_state_t *);
+static void igfx_power_fini(igfx_state_t *);
+static void igfx_rc6_disarm_locked(igfx_state_t *);
+static int igfx_rc6_arm_locked(igfx_state_t *);
+static int igfx_display_power_wake_locked(igfx_state_t *);
+static int igfx_display_power_idle_locked(igfx_state_t *);
+static int igfx_display_power_get(igfx_state_t *);
+static void igfx_display_power_put(igfx_state_t *);
+static int igfx_power(dev_info_t *, int, int);
+static int igfx_suspend(dev_info_t *);
+static int igfx_resume(dev_info_t *);
 static int igfx_attach(dev_info_t *, ddi_attach_cmd_t);
 static int igfx_detach(dev_info_t *, ddi_detach_cmd_t);
 
 static struct dev_ops igfx_ops = {
 	DEVO_REV, 0, ddi_no_info, nulldev, nulldev, igfx_attach, igfx_detach,
-	nodev, NULL, NULL, NULL, ddi_quiesce_not_needed
+	nodev, NULL, NULL, igfx_power, ddi_quiesce_not_needed
 };
 
 static struct modldrv modldrv = {
@@ -1313,9 +1364,11 @@ igfx_mark_wedged(igfx_state_t *st, const char *reason)
 	if (!was_wedged) {
 		/*
 		 * Mask GT interrupts while wedged so a stuck engine fault
-		 * source cannot storm the MSI vector during cleanup/recovery.
+		 * source cannot storm the MSI vector during cleanup/recovery,
+		 * and disarm RC6 so a wedged engine is not power-gated.
 		 */
 		igfx_irq_mask_gt(st);
+		igfx_rc6_disarm_locked(st);
 		cmn_err(CE_WARN, "igfx: accelerator wedged: %s", reason);
 	}
 }
@@ -1337,6 +1390,8 @@ igfx_blitter_reset(igfx_state_t *st)
 		cmn_err(CE_WARN, "igfx: injected blitter reset failure");
 		return (-1);
 	}
+	if (st->is_rc6_armed)
+		igfx_rc6_disarm_locked(st);
 	igfx_mmio_write32(st, IGFX_GEN6_GDRST, IGFX_GEN6_GRDOM_BLT);
 	for (i = 0; i < 1000; i++) {
 		val = igfx_mmio_read32(st, IGFX_GEN6_GDRST);
@@ -1347,6 +1402,8 @@ igfx_blitter_reset(igfx_state_t *st)
 			    ~(uint32_t)1);
 			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0,
 			    0xffffffffU);
+			if (st->is_rc6_enabled)
+				(void) igfx_rc6_arm_locked(st);
 			(void) igfx_firmware_health(st);
 			return (0);
 		}
@@ -2700,6 +2757,664 @@ igfx_firmware_health(igfx_state_t *st)
 	return (0);
 }
 
+/*
+ * Power management helpers.
+ *
+ * `bringup_power=1` enables read-only power-state probing, GT RC6 idle power
+ * saving, display power-well/DC5 management with DMC firmware, illumos PM
+ * components and suspend/resume entry points.  All hardware writes in this
+ * path are gated by the property; with the property off the existing bring-up
+ * behavior is unchanged.
+ */
+static uint32_t
+igfx_power_le32(const uint8_t *p)
+{
+	return ((uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	    ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24));
+}
+
+static uint32_t
+igfx_power_managed_mask(void)
+{
+	return (IGFX_HSW_PWR_WELL_REQ(IGFX_SKL_PW_IDX_MISC_IO) |
+	    IGFX_HSW_PWR_WELL_REQ(IGFX_SKL_PW_IDX_DDI_A_E) |
+	    IGFX_HSW_PWR_WELL_REQ(IGFX_SKL_PW_IDX_DDI_B) |
+	    IGFX_HSW_PWR_WELL_REQ(IGFX_SKL_PW_IDX_DDI_C) |
+	    IGFX_HSW_PWR_WELL_REQ(IGFX_SKL_PW_IDX_DDI_D) |
+	    IGFX_HSW_PWR_WELL_REQ(IGFX_SKL_PW_IDX_PW_1) |
+	    IGFX_HSW_PWR_WELL_REQ(IGFX_SKL_PW_IDX_PW_2));
+}
+
+static int
+igfx_power_well_wait(igfx_state_t *st, uint32_t idx, boolean_t enable)
+{
+	uint32_t mask = IGFX_HSW_PWR_WELL_STATE(idx);
+	uint32_t i;
+	uint32_t v;
+
+	for (i = 0; i < IGFX_POWER_WELL_POLL_COUNT; i++) {
+		v = igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL2);
+		if (((v & mask) != 0) == enable)
+			return (0);
+		drv_usecwait(IGFX_POWER_WELL_POLL_USECS);
+	}
+	return (-1);
+}
+
+static int
+igfx_power_well_fuse_wait(igfx_state_t *st, uint32_t pg)
+{
+	uint32_t mask = IGFX_SKL_FUSE_PG_DIST_STATUS(pg);
+	uint32_t i;
+
+	for (i = 0; i < IGFX_POWER_WELL_POLL_COUNT; i++) {
+		if ((igfx_mmio_read32(st, IGFX_SKL_FUSE_STATUS) & mask) !=
+		    0)
+			return (0);
+		drv_usecwait(IGFX_POWER_WELL_POLL_USECS);
+	}
+	return (-1);
+}
+
+static int
+igfx_power_well_set(igfx_state_t *st, uint32_t idx, boolean_t enable)
+{
+	uint32_t req = IGFX_HSW_PWR_WELL_REQ(idx);
+	uint32_t v;
+
+	if (enable && idx == IGFX_SKL_PW_IDX_PW_1) {
+		(void) igfx_power_well_fuse_wait(st, 0);
+	}
+	v = igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL2);
+	if (enable)
+		v |= req;
+	else
+		v &= ~req;
+	igfx_mmio_write32(st, IGFX_HSW_PWR_WELL_CTL2, v);
+	(void) igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL2);
+	if (enable) {
+		if (igfx_power_well_wait(st, idx, B_TRUE) != 0) {
+			cmn_err(CE_WARN,
+			    "igfx: power well %u enable timeout", idx);
+			return (-1);
+		}
+		if (idx == IGFX_SKL_PW_IDX_PW_1 ||
+		    idx == IGFX_SKL_PW_IDX_PW_2) {
+			uint32_t pg = idx - IGFX_SKL_PW_IDX_PW_1 + 1U;
+
+			if (igfx_power_well_fuse_wait(st, pg) != 0)
+				cmn_err(CE_WARN,
+				    "igfx: power well %u fuse wait "
+				    "timeout", idx);
+		}
+	} else {
+		(void) igfx_power_well_wait(st, idx, B_FALSE);
+	}
+	return (0);
+}
+
+static int
+igfx_power_well_takeover(igfx_state_t *st)
+{
+	uint32_t mask = igfx_power_managed_mask();
+	uint32_t ctl1 = igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL1);
+	uint32_t orig2 = igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL2);
+	static const uint32_t idxs[] = {
+		IGFX_SKL_PW_IDX_PW_1, IGFX_SKL_PW_IDX_MISC_IO,
+		IGFX_SKL_PW_IDX_PW_2, IGFX_SKL_PW_IDX_DDI_A_E,
+		IGFX_SKL_PW_IDX_DDI_B, IGFX_SKL_PW_IDX_DDI_C,
+		IGFX_SKL_PW_IDX_DDI_D
+	};
+	uint32_t v;
+	uint32_t i;
+
+	st->is_power_bios_wells = ctl1 & mask;
+	v = igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+	v &= ~IGFX_DC_STATE_EN_MASK;
+	igfx_mmio_write32(st, IGFX_DC_STATE_EN, v);
+	(void) igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+	v = igfx_mmio_read32(st, IGFX_HSW_NDE_RSTWRN_OPT);
+	v |= IGFX_RESET_PCH_HANDSHAKE_ENABLE;
+	igfx_mmio_write32(st, IGFX_HSW_NDE_RSTWRN_OPT, v);
+	(void) igfx_mmio_read32(st, IGFX_HSW_NDE_RSTWRN_OPT);
+	for (i = 0; i < sizeof (idxs) / sizeof (idxs[0]); i++) {
+		if (igfx_power_well_set(st, idxs[i], B_TRUE) != 0) {
+			cmn_err(CE_WARN,
+			    "igfx: power well %u takeover timeout", idxs[i]);
+			igfx_mmio_write32(st, IGFX_HSW_PWR_WELL_CTL2, orig2);
+			igfx_mmio_write32(st, IGFX_HSW_PWR_WELL_CTL1, ctl1);
+			(void) igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL1);
+			return (-1);
+		}
+	}
+	igfx_mmio_write32(st, IGFX_HSW_PWR_WELL_CTL1, ctl1 & ~mask);
+	(void) igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL1);
+	st->is_display_power_ready = B_TRUE;
+	st->is_display_power_awake = B_TRUE;
+	return (0);
+}
+
+static void
+igfx_power_well_restore_bios(igfx_state_t *st)
+{
+	uint32_t mask = igfx_power_managed_mask();
+	uint32_t ctl1;
+	uint32_t ctl2;
+
+	if (!st->is_display_power_ready)
+		return;
+	ctl2 = igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+	ctl2 &= ~IGFX_DC_STATE_EN_MASK;
+	igfx_mmio_write32(st, IGFX_DC_STATE_EN, ctl2);
+	(void) igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+	ctl1 = igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL1);
+	ctl1 |= st->is_power_bios_wells & mask;
+	igfx_mmio_write32(st, IGFX_HSW_PWR_WELL_CTL1, ctl1);
+	ctl2 = igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL2);
+	ctl2 &= ~mask;
+	igfx_mmio_write32(st, IGFX_HSW_PWR_WELL_CTL2, ctl2);
+	(void) igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL1);
+	st->is_display_power_ready = B_FALSE;
+	st->is_display_power_awake = B_FALSE;
+	st->is_dmc_loaded = B_FALSE;
+}
+
+static int
+igfx_dmc_program(igfx_state_t *st)
+{
+	const igfx_fw_dmc_t *dmc = &st->is_fw_dmc_image;
+	const uint8_t *data = st->is_fw_dmc.ifb_data;
+	uint32_t dwords;
+	uint32_t i;
+	uint32_t v;
+	boolean_t ok = B_FALSE;
+
+	if (data == NULL || st->is_fw_dmc.ifb_size == 0)
+		return (-1);
+	dwords = dmc->ifd_payload_size / 4U;
+	if (igfx_fw_hold_all(st) != 0)
+		return (-1);
+	for (i = 0; i < dwords; i++) {
+		v = igfx_power_le32(data + dmc->ifd_payload_offset +
+		    i * 4U);
+		igfx_mmio_write32(st,
+		    IGFX_DMC_PROGRAM(dmc->ifd_start_mmioaddr, i), v);
+	}
+	for (i = 0; i < dmc->ifd_mmio_count; i++)
+		igfx_mmio_write32(st, dmc->ifd_mmioaddr[i],
+		    dmc->ifd_mmiodata[i]);
+	v = igfx_mmio_read32(st, IGFX_DC_STATE_DEBUG);
+	v |= IGFX_DC_STATE_DEBUG_MASK_CORES |
+	    IGFX_DC_STATE_DEBUG_MASK_MEMORY_UP;
+	igfx_mmio_write32(st, IGFX_DC_STATE_DEBUG, v);
+	(void) igfx_mmio_read32(st, IGFX_DC_STATE_DEBUG);
+	for (i = 0; i < IGFX_DMC_POLL_COUNT; i++) {
+		if (igfx_mmio_read32(st,
+		    IGFX_DMC_PROGRAM(dmc->ifd_start_mmioaddr, 0)) != 0 &&
+		    igfx_mmio_read32(st, IGFX_DMC_SSP_BASE) != 0 &&
+		    igfx_mmio_read32(st, IGFX_DMC_HTP_SKL) != 0) {
+			ok = B_TRUE;
+			break;
+		}
+		drv_usecwait(IGFX_DMC_POLL_USECS);
+	}
+	if (!ok) {
+		igfx_mmio_write32(st, IGFX_DC_STATE_EN, 0);
+		(void) igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+	}
+	igfx_fw_release_all(st);
+	if (!ok)
+		return (-1);
+	st->is_dmc_loaded = B_TRUE;
+	return (0);
+}
+
+static int
+igfx_power_probe(igfx_state_t *st)
+{
+	uint32_t ctl1;
+	uint32_t ctl2;
+	uint32_t ctl3;
+	uint32_t ctl4;
+	uint32_t fuse;
+	uint32_t dc_en;
+	uint32_t dc_dbg;
+	uint32_t cdclk;
+	uint32_t dcpr1;
+	uint32_t rc_ctl = 0;
+	uint32_t rc_state = 0;
+	uint32_t pg = 0;
+	uint32_t pwrgt = 0;
+	uint32_t rp_ctl = 0;
+	uint32_t rp_req = 0;
+	uint32_t pmin = 0;
+	uint32_t rc6_res = 0;
+	uint8_t cap;
+	uint8_t id;
+	uint8_t next;
+	uint16_t pmcsr = 0;
+	int found = 0;
+	int i;
+
+	ctl1 = igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL1);
+	ctl2 = igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL2);
+	ctl3 = igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL3);
+	ctl4 = igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL4);
+	fuse = igfx_mmio_read32(st, IGFX_SKL_FUSE_STATUS);
+	dc_en = igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+	dc_dbg = igfx_mmio_read32(st, IGFX_DC_STATE_DEBUG);
+	cdclk = igfx_mmio_read32(st, IGFX_CDCLK_CTL);
+	dcpr1 = igfx_mmio_read32(st, IGFX_GEN8_CHICKEN_DCPR_1);
+	cmn_err(CE_NOTE,
+	    "igfx: power probe display wells=0x%x/0x%x/0x%x/0x%x "
+	    "fuse=0x%x dc_en=0x%x dc_dbg=0x%x cdclk=0x%x dcpr1=0x%x",
+	    ctl1, ctl2, ctl3, ctl4, fuse, dc_en, dc_dbg, cdclk, dcpr1);
+	if (igfx_fw_hold_all(st) == 0) {
+		rc_ctl = igfx_mmio_read32(st, IGFX_GEN6_RC_CONTROL);
+		rc_state = igfx_mmio_read32(st, IGFX_GEN6_RC_STATE);
+		pg = igfx_mmio_read32(st, IGFX_GEN9_PG_ENABLE);
+		pwrgt = igfx_mmio_read32(st, IGFX_PWRGT_DOMAIN_STATUS);
+		rp_ctl = igfx_mmio_read32(st, IGFX_GEN6_RP_CONTROL);
+		rp_req = igfx_mmio_read32(st, IGFX_GEN6_RPNSWREQ);
+		pmin = igfx_mmio_read32(st, IGFX_GEN6_PMINTRMSK);
+		rc6_res = igfx_mmio_read32(st, IGFX_GEN6_GT_GFX_RC6);
+		igfx_fw_release_all(st);
+	}
+	cmn_err(CE_NOTE,
+	    "igfx: power probe gt rc_ctl=0x%x rc_state=0x%x pg=0x%x "
+	    "pwrgt=0x%x rp_ctl=0x%x rp_req=0x%x pmin=0x%x rc6_res=0x%x",
+	    rc_ctl, rc_state, pg, pwrgt, rp_ctl, rp_req, pmin, rc6_res);
+	cap = pci_config_get8(st->is_cfg, IGFX_POWER_PCI_CAP_PTR) & 0xfcU;
+	for (i = 0; i < IGFX_POWER_PCI_CAP_MAX && cap >= 0x40U; i++) {
+		id = pci_config_get8(st->is_cfg, cap);
+		if (id == IGFX_POWER_PCI_CAP_PM) {
+			pmcsr = pci_config_get16(st->is_cfg, cap + 4U);
+			found = 1;
+			break;
+		}
+		next = pci_config_get8(st->is_cfg, cap + 1U) & 0xfcU;
+		if (next == cap || next == 0)
+			break;
+		cap = next;
+	}
+	cmn_err(CE_NOTE, "igfx: power probe pci pm=%s cap=0x%x pmcsr=0x%x",
+	    found ? "present" : "absent", cap, pmcsr);
+	st->is_power_probe_ok = B_TRUE;
+	return (0);
+}
+
+static int
+igfx_power_load_firmware(igfx_state_t *st)
+{
+	int rc;
+
+	if (!st->is_bringup_power)
+		return (0);
+	if (st->is_fw_dmc.ifb_data != NULL)
+		return (0);
+	rc = igfx_fw_dmc_load(IGFX_DMC_FW_NAME, IGFX_DMC_FW_MAJOR,
+	    IGFX_DMC_FW_MINOR, &st->is_fw_dmc, &st->is_fw_dmc_image);
+	if (rc != 0) {
+		cmn_err(CE_WARN,
+		    "igfx: DMC firmware %s load failed rc=%d; "
+		    "display DC states disabled", IGFX_DMC_FW_NAME, rc);
+		return (rc);
+	}
+	cmn_err(CE_NOTE, "igfx: DMC firmware loaded version=%u.%u "
+	    "size=%u", st->is_fw_dmc_image.ifd_major,
+	    st->is_fw_dmc_image.ifd_minor,
+	    st->is_fw_dmc_image.ifd_image_size);
+	return (0);
+}
+
+static int
+igfx_rc6_arm_locked(igfx_state_t *st)
+{
+	uint32_t ctl = IGFX_GEN6_RC_CTL_HW_ENABLE |
+	    IGFX_GEN6_RC_CTL_RC6_ENABLE | IGFX_GEN6_RC_CTL_EI_MODE(1);
+	uint32_t v;
+
+	if (!st->is_rc6_enabled)
+		return (0);
+	if (igfx_fw_hold_all(st) != 0)
+		return (-1);
+	igfx_mmio_write32(st, IGFX_GEN6_RC6_WAKE_RATE_LIMIT, 54U << 16);
+	igfx_mmio_write32(st, IGFX_GEN6_RC_EVALUATION_INTERVAL, 125000U);
+	igfx_mmio_write32(st, IGFX_GEN6_RC_IDLE_HYSTERSIS, 25U);
+	igfx_mmio_write32(st, IGFX_RING_MAX_IDLE(IGFX_BLT_MMIO_BASE), 10U);
+	igfx_mmio_write32(st, IGFX_GEN6_RC_SLEEP, 0);
+	igfx_mmio_write32(st, IGFX_GEN9_MEDIA_PG_IDLE_HYSTERESIS, 250U);
+	igfx_mmio_write32(st, IGFX_GEN9_RENDER_PG_IDLE_HYSTERESIS, 250U);
+	igfx_mmio_write32(st, IGFX_GEN6_RC6_THRESHOLD, 37500U);
+	igfx_mmio_write32(st, IGFX_GEN9_PG_ENABLE,
+	    IGFX_GEN9_RENDER_PG_ENABLE | IGFX_GEN9_MEDIA_PG_ENABLE);
+	igfx_mmio_write32(st, IGFX_GEN6_RC_CONTROL, ctl);
+	v = igfx_mmio_read32(st, IGFX_GEN6_RC_CONTROL);
+	igfx_fw_release_all(st);
+	if ((v & ctl) != ctl) {
+		cmn_err(CE_WARN, "igfx: RC6 arm readback mismatch 0x%x",
+		    v);
+		return (-1);
+	}
+	st->is_rc6_armed = B_TRUE;
+	return (0);
+}
+
+static void
+igfx_rc6_disarm_locked(igfx_state_t *st)
+{
+	if (!st->is_rc6_armed)
+		return;
+	if (igfx_fw_hold_all(st) == 0) {
+		igfx_mmio_write32(st, IGFX_GEN9_PG_ENABLE, 0);
+		igfx_mmio_write32(st, IGFX_GEN6_RC_CONTROL, 0);
+		igfx_mmio_write32(st, IGFX_GEN6_RC_STATE, 0);
+		(void) igfx_mmio_read32(st, IGFX_GEN6_RC_CONTROL);
+		igfx_fw_release_all(st);
+	}
+	st->is_rc6_armed = B_FALSE;
+}
+
+static int
+igfx_power_init_display(igfx_state_t *st)
+{
+	if (!st->is_bringup_power)
+		return (0);
+	if (!st->is_power_probe_ok) {
+		cmn_err(CE_WARN,
+		    "igfx: power probe unavailable; power management "
+		    "disabled");
+		return (0);
+	}
+	if (!st->is_display_enabled || st->is_display_power_ready)
+		return (0);
+	if (igfx_power_well_takeover(st) != 0) {
+		cmn_err(CE_WARN,
+		    "igfx: display power wells unavailable; power "
+		    "management disabled");
+		st->is_display_power_ready = B_FALSE;
+		st->is_dmc_loaded = B_FALSE;
+		return (0);
+	}
+	if (st->is_fw_dmc.ifb_data != NULL) {
+		if (igfx_dmc_program(st) == 0)
+			cmn_err(CE_NOTE,
+			    "igfx: DMC load ok version=%u.%u mmio=%u",
+			    st->is_fw_dmc_image.ifd_major,
+			    st->is_fw_dmc_image.ifd_minor,
+			    st->is_fw_dmc_image.ifd_mmio_count);
+		else
+			cmn_err(CE_WARN,
+			    "igfx: DMC firmware program failed; display DC "
+			    "states disabled");
+	} else {
+		cmn_err(CE_WARN,
+		    "igfx: DMC firmware unavailable; display DC states "
+		    "disabled");
+	}
+	cmn_err(CE_NOTE,
+	    "igfx: display power ready wells=0x%x bios=0x%x dmc=%s",
+	    igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL1),
+	    igfx_mmio_read32(st, IGFX_HSW_PWR_WELL_CTL2),
+	    st->is_dmc_loaded ? "loaded" : "none");
+	return (0);
+}
+
+static void
+igfx_power_enable_rc6(igfx_state_t *st)
+{
+	if (!st->is_bringup_power || !st->is_power_probe_ok)
+		return;
+	st->is_rc6_enabled = B_TRUE;
+	if (igfx_rc6_arm_locked(st) != 0) {
+		st->is_rc6_enabled = B_FALSE;
+		cmn_err(CE_WARN, "igfx: RC6 enable failed control=0x%x",
+		    igfx_mmio_read32(st, IGFX_GEN6_RC_CONTROL));
+	} else {
+		cmn_err(CE_NOTE, "igfx: RC6 enabled control=0x%x",
+		    igfx_mmio_read32(st, IGFX_GEN6_RC_CONTROL));
+	}
+}
+
+static void
+igfx_power_shutdown_hw(igfx_state_t *st)
+{
+	uint32_t rc6_res = 0;
+
+	if (st->is_display_power_ready)
+		igfx_power_well_restore_bios(st);
+	st->is_dmc_loaded = B_FALSE;
+	if (st->is_rc6_enabled || st->is_rc6_armed) {
+		if (igfx_fw_hold_all(st) == 0) {
+			rc6_res = igfx_mmio_read32(st, IGFX_GEN6_GT_GFX_RC6);
+			igfx_fw_release_all(st);
+		}
+		igfx_rc6_disarm_locked(st);
+		st->is_rc6_enabled = B_FALSE;
+		cmn_err(CE_NOTE, "igfx: RC6 disabled residency=0x%x",
+		    rc6_res);
+	}
+}
+
+static void
+igfx_power_fini(igfx_state_t *st)
+{
+	if (!st->is_bringup_power)
+		return;
+	igfx_power_shutdown_hw(st);
+	if (st->is_display_power_pm) {
+		(void) ddi_prop_remove(DDI_DEV_T_NONE, st->is_dip,
+		    "pm-components");
+		st->is_display_power_pm = B_FALSE;
+	}
+	igfx_fw_unload(&st->is_fw_dmc);
+}
+
+static int
+igfx_display_power_wake_locked(igfx_state_t *st)
+{
+	uint32_t v;
+	static const uint32_t idxs[] = {
+		IGFX_SKL_PW_IDX_DDI_A_E, IGFX_SKL_PW_IDX_DDI_B,
+		IGFX_SKL_PW_IDX_DDI_C, IGFX_SKL_PW_IDX_DDI_D,
+		IGFX_SKL_PW_IDX_PW_2
+	};
+	uint32_t i;
+
+	if (!st->is_bringup_power || !st->is_display_power_ready)
+		return (0);
+	if (st->is_display_power_awake)
+		return (0);
+	v = igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+	if ((v & IGFX_DC_STATE_EN_MASK) != 0) {
+		v &= ~IGFX_DC_STATE_EN_MASK;
+		igfx_mmio_write32(st, IGFX_DC_STATE_EN, v);
+		(void) igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+	}
+	for (i = 0; i < sizeof (idxs) / sizeof (idxs[0]); i++) {
+		if (igfx_power_well_set(st, idxs[i], B_TRUE) != 0) {
+			cmn_err(CE_WARN,
+			    "igfx: display power wake failed well=%u",
+			    idxs[i]);
+			return (-1);
+		}
+	}
+	st->is_display_power_awake = B_TRUE;
+	st->is_display_power_wake_count++;
+	cmn_err(CE_NOTE, "igfx: display power awake count=%u dc=0x%x",
+	    st->is_display_power_wake_count,
+	    igfx_mmio_read32(st, IGFX_DC_STATE_EN));
+	return (0);
+}
+
+static int
+igfx_display_power_idle_locked(igfx_state_t *st)
+{
+	uint32_t v;
+	static const uint32_t idxs[] = {
+		IGFX_SKL_PW_IDX_DDI_A_E, IGFX_SKL_PW_IDX_DDI_B,
+		IGFX_SKL_PW_IDX_DDI_C, IGFX_SKL_PW_IDX_DDI_D,
+		IGFX_SKL_PW_IDX_PW_2
+	};
+	uint32_t i;
+
+	if (!st->is_bringup_power || !st->is_display_power_ready ||
+	    !st->is_dmc_loaded)
+		return (0);
+	if (st->is_suspended || st->is_scanout_active ||
+	    st->is_audio_enabled || st->is_display_pending != NULL ||
+	    st->is_display_power_busy != 0)
+		return (0);
+	if (!st->is_display_power_awake)
+		return (0);
+	if ((igfx_mmio_read32(st, igfx_pipe_pipeconf(0)) &
+	    IGFX_PIPECONF_ENABLE) != 0)
+		return (0);
+	v = igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+	if ((v & IGFX_DC_STATE_EN_MASK) != 0) {
+		v &= ~IGFX_DC_STATE_EN_MASK;
+		igfx_mmio_write32(st, IGFX_DC_STATE_EN, v);
+		(void) igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+	}
+	for (i = 0; i < sizeof (idxs) / sizeof (idxs[0]); i++)
+		(void) igfx_power_well_set(st, idxs[i], B_FALSE);
+	v = igfx_mmio_read32(st, IGFX_GEN8_CHICKEN_DCPR_1);
+	v |= IGFX_SKL_SELECT_ALTERNATE_DC_EXIT;
+	igfx_mmio_write32(st, IGFX_GEN8_CHICKEN_DCPR_1, v);
+	v = igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+	v &= ~IGFX_DC_STATE_EN_MASK;
+	v |= IGFX_DC_STATE_EN_UPTO_DC5;
+	igfx_mmio_write32(st, IGFX_DC_STATE_EN, v);
+	(void) igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+	if ((igfx_mmio_read32(st, IGFX_DC_STATE_EN) &
+	    IGFX_DC_STATE_EN_MASK) != IGFX_DC_STATE_EN_UPTO_DC5) {
+		cmn_err(CE_WARN,
+		    "igfx: display DC5 enable readback mismatch dc=0x%x",
+		    igfx_mmio_read32(st, IGFX_DC_STATE_EN));
+		v = igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+		v &= ~IGFX_DC_STATE_EN_MASK;
+		igfx_mmio_write32(st, IGFX_DC_STATE_EN, v);
+		(void) igfx_mmio_read32(st, IGFX_DC_STATE_EN);
+		for (i = 0; i < sizeof (idxs) / sizeof (idxs[0]); i++)
+			(void) igfx_power_well_set(st, idxs[i], B_TRUE);
+		return (-1);
+	}
+	st->is_display_power_awake = B_FALSE;
+	st->is_display_power_idle_count++;
+	cmn_err(CE_NOTE, "igfx: display power idle count=%u dc=0x%x",
+	    st->is_display_power_idle_count,
+	    igfx_mmio_read32(st, IGFX_DC_STATE_EN));
+	return (0);
+}
+
+static int
+igfx_display_power_get_locked(igfx_state_t *st)
+{
+	if (st->is_suspended)
+		return (-1);
+	if (igfx_display_power_wake_locked(st) != 0)
+		return (-1);
+	st->is_display_power_busy++;
+	return (0);
+}
+
+static void
+igfx_display_power_put_locked(igfx_state_t *st)
+{
+	if (st->is_display_power_busy > 0)
+		st->is_display_power_busy--;
+	if (st->is_display_power_busy == 0)
+		(void) igfx_display_power_idle_locked(st);
+}
+
+static int
+igfx_display_power_get(igfx_state_t *st)
+{
+	int rc;
+
+	mutex_enter(&st->is_display_lock);
+	rc = igfx_display_power_get_locked(st);
+	mutex_exit(&st->is_display_lock);
+	return (rc);
+}
+
+static void
+igfx_display_power_put(igfx_state_t *st)
+{
+	mutex_enter(&st->is_display_lock);
+	igfx_display_power_put_locked(st);
+	mutex_exit(&st->is_display_lock);
+}
+
+static int
+igfx_power(dev_info_t *dip, int component, int level)
+{
+	igfx_state_t *st;
+	int instance = ddi_get_instance(dip);
+	int rc;
+
+	st = ddi_get_soft_state(igfx_state, instance);
+	if (st == NULL || !st->is_bringup_power)
+		return (DDI_FAILURE);
+	if ((component != 0 && component != 1) ||
+	    (level != 0 && level != 1))
+		return (DDI_FAILURE);
+	if (component == 1 && !st->is_display_enabled)
+		return (DDI_FAILURE);
+	if (st->is_suspended)
+		return (DDI_FAILURE);
+	if (component == 0) {
+		if (level == 0) {
+			mutex_enter(&st->is_job_lock);
+			if (list_head(&st->is_jobs) != NULL) {
+				mutex_exit(&st->is_job_lock);
+				return (DDI_FAILURE);
+			}
+			mutex_exit(&st->is_job_lock);
+		}
+		mutex_enter(&st->is_engine_lock);
+		if (st->is_rc6_enabled && !st->is_rc6_armed) {
+			if (igfx_rc6_arm_locked(st) != 0) {
+				mutex_exit(&st->is_engine_lock);
+				return (DDI_FAILURE);
+			}
+		}
+		mutex_exit(&st->is_engine_lock);
+		cmn_err(CE_NOTE, "igfx: power accelerator %s",
+		    level != 0 ? "on" : "off");
+		return (DDI_SUCCESS);
+	}
+	mutex_enter(&st->is_display_lock);
+	if (level == 0) {
+		if (!st->is_display_power_ready || !st->is_dmc_loaded ||
+		    st->is_scanout_active ||
+		    st->is_display_pending != NULL ||
+		    st->is_audio_enabled ||
+		    st->is_display_power_busy != 0) {
+			mutex_exit(&st->is_display_lock);
+			return (DDI_FAILURE);
+		}
+		rc = igfx_display_power_idle_locked(st);
+		if (rc != 0 || st->is_display_power_awake) {
+			mutex_exit(&st->is_display_lock);
+			return (DDI_FAILURE);
+		}
+		cmn_err(CE_NOTE, "igfx: power display off dc=0x%x",
+		    st->is_display_power_ready ?
+		    igfx_mmio_read32(st, IGFX_DC_STATE_EN) : 0);
+	} else {
+		if (igfx_display_power_wake_locked(st) != 0) {
+			mutex_exit(&st->is_display_lock);
+			return (DDI_FAILURE);
+		}
+		cmn_err(CE_NOTE, "igfx: power display on dc=0x%x",
+		    st->is_display_power_ready ?
+		    igfx_mmio_read32(st, IGFX_DC_STATE_EN) : 0);
+	}
+	mutex_exit(&st->is_display_lock);
+	return (DDI_SUCCESS);
+}
+
 typedef struct igfx_pt_page {
 	igfx_dma_buf_t	ipp_dma;
 	uint64_t	ipp_dma_addr;
@@ -3765,7 +4480,7 @@ igfx_job_worker(void *arg)
 		job->ij_mapping = NULL;
 		mutex_exit(&st->is_vm_lock);
 	}
-	if (!canceled && rc != -2) {
+	if ((!canceled || job->ij_suspend_cancel) && rc != -2) {
 		(void) gdi_accel_job_complete(&st->is_accel_provider,
 		    job->ij_job_id, rc == 0 ? GDI_ACCEL_COMPLETE_OK :
 		    GDI_ACCEL_COMPLETE_ERROR);
@@ -3844,6 +4559,12 @@ igfx_accel_submit_job(void *arg, const gdi_accel_job_desc_t *desc)
 	if (st->is_taskq == NULL)
 		return (ENXIO);
 	mutex_enter(&st->is_job_lock);
+	if (st->is_suspended) {
+		mutex_exit(&st->is_job_lock);
+		cmn_err(CE_WARN,
+		    "igfx: job submit rejected: device suspended");
+		return (EIO);
+	}
 	if (st->is_wedged) {
 		mutex_exit(&st->is_job_lock);
 		cmn_err(CE_WARN,
@@ -3971,7 +4692,25 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_bringup_audio = B_FALSE;
 	st->is_bringup_fault_inject = B_FALSE;
 	st->is_bringup_firmware = B_FALSE;
+	st->is_bringup_power = B_FALSE;
+	st->is_display_enabled = B_FALSE;
+	st->is_hotplug_enabled = B_FALSE;
+	st->is_power_probe_ok = B_FALSE;
+	st->is_rc6_enabled = B_FALSE;
+	st->is_rc6_armed = B_FALSE;
+	st->is_dmc_loaded = B_FALSE;
+	st->is_display_power_ready = B_FALSE;
+	st->is_display_power_awake = B_FALSE;
+	st->is_display_power_pm = B_FALSE;
+	st->is_display_power_busy = 0;
+	st->is_display_power_idle_count = 0;
+	st->is_display_power_wake_count = 0;
+	st->is_power_bios_wells = 0;
+	st->is_suspended = B_FALSE;
 	st->is_fw_probe_ok = B_FALSE;
+	(void) memset(&st->is_fw_dmc, 0, sizeof (st->is_fw_dmc));
+	(void) memset(&st->is_fw_dmc_image, 0,
+	    sizeof (st->is_fw_dmc_image));
 	(void) memset(&st->is_fw_guc, 0, sizeof (st->is_fw_guc));
 	(void) memset(&st->is_fw_huc, 0, sizeof (st->is_fw_huc));
 	(void) memset(&st->is_fw_wopcm, 0, sizeof (st->is_fw_wopcm));
@@ -4523,9 +5262,17 @@ igfx_display_audio_enable(void *priv, uint32_t connector_id,
 	if (st == NULL || config == NULL)
 		return (EINVAL);
 	mutex_enter(&st->is_display_lock);
+	if (st->is_suspended) {
+		mutex_exit(&st->is_display_lock);
+		return (EIO);
+	}
 	if (!st->is_bringup_audio) {
 		mutex_exit(&st->is_display_lock);
 		return (ENOTSUP);
+	}
+	if (igfx_display_power_wake_locked(st) != 0) {
+		mutex_exit(&st->is_display_lock);
+		return (EIO);
 	}
 	if (st->is_active_connector < 0 ||
 	    connector_id != (uint32_t)st->is_active_connector) {
@@ -4547,9 +5294,17 @@ igfx_display_audio_disable(void *priv, uint32_t connector_id, uint32_t flags)
 	if (st == NULL)
 		return (EINVAL);
 	mutex_enter(&st->is_display_lock);
+	if (st->is_suspended) {
+		mutex_exit(&st->is_display_lock);
+		return (EIO);
+	}
 	if (!st->is_bringup_audio) {
 		mutex_exit(&st->is_display_lock);
 		return (ENOTSUP);
+	}
+	if (igfx_display_power_wake_locked(st) != 0) {
+		mutex_exit(&st->is_display_lock);
+		return (EIO);
 	}
 	if (st->is_active_connector < 0 ||
 	    connector_id != (uint32_t)st->is_active_connector) {
@@ -5922,6 +6677,7 @@ igfx_display_commit_worker(void *arg)
 	uint32_t base_page;
 	boolean_t canceled;
 	boolean_t active = B_FALSE;
+	boolean_t power_held = B_FALSE;
 	int rc = -1;
 	igfx_dma_map_t dma_map;
 
@@ -5981,6 +6737,11 @@ igfx_display_commit_worker(void *arg)
 		mutex_exit(&st->is_display_lock);
 		goto out;
 	}
+	if (st->is_suspended || igfx_display_power_get_locked(st) != 0) {
+		mutex_exit(&st->is_display_lock);
+		goto out;
+	}
+	power_held = B_TRUE;
 	(void) memcpy(new_heads, st->is_active_heads, sizeof (*new_heads) *
 	    GDI_DISPLAY_MAX_HEADS);
 	(void) memcpy(new_planes, st->is_active_planes, sizeof (*new_planes) *
@@ -6455,6 +7216,10 @@ out:
 	mutex_enter(&st->is_display_lock);
 	if (st->is_display_pending == work)
 		st->is_display_pending = NULL;
+	if (power_held) {
+		igfx_display_power_put_locked(st);
+		power_held = B_FALSE;
+	}
 	canceled = work->idw_canceled;
 	mutex_exit(&st->is_display_lock);
 	if (!canceled) {
@@ -6475,11 +7240,15 @@ igfx_display_get_modes(void *priv, uint32_t connector_id,
 
 	if (st == NULL || countp == NULL)
 		return (EINVAL);
-	if (connector_id >= st->is_connector_count)
+	mutex_enter(&st->is_display_lock);
+	if (connector_id >= st->is_connector_count) {
+		mutex_exit(&st->is_display_lock);
 		return (ENOENT);
+	}
 	total = st->is_connector_mode_counts[connector_id];
 	if (modes == NULL || max_modes == 0) {
 		*countp = total;
+		mutex_exit(&st->is_display_lock);
 		return (0);
 	}
 	n = total;
@@ -6490,6 +7259,7 @@ igfx_display_get_modes(void *priv, uint32_t connector_id,
 		    n * sizeof (*modes));
 	}
 	*countp = n;
+	mutex_exit(&st->is_display_lock);
 	return (0);
 }
 
@@ -6560,6 +7330,8 @@ igfx_display_validate(void *priv, const gdi_display_state_t *state)
 	    state->gds_plane_count == 0 ||
 	    state->gds_plane_count > GDI_DISPLAY_MAX_PLANES)
 		return (EINVAL);
+	if (st->is_suspended)
+		return (EIO);
 	for (i = 0; i < state->gds_head_count; i++) {
 		hs = &state->gds_heads[i];
 		connector = hs->gdhs_connector_id;
@@ -6810,6 +7582,8 @@ igfx_display_commit(void *priv, uint64_t commit_id,
 	(void) delay_ns;
 	if (st == NULL || state == NULL)
 		return (EINVAL);
+	if (st->is_suspended)
+		return (EIO);
 	if ((flags & GDI_DISPLAY_COMMIT_FLAG_TEST_MASK) != 0 &&
 	    (flags & GDI_DISPLAY_COMMIT_FLAG_TEST_MASK) !=
 	    GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL)
@@ -6852,8 +7626,10 @@ igfx_display_cancel(void *priv, uint64_t commit_id)
 	if (st->is_display_pending != NULL &&
 	    st->is_display_pending->idw_commit_id == commit_id)
 		st->is_display_pending->idw_canceled = B_TRUE;
-	if (st->is_scanout_active && st->is_scanout_commit == commit_id)
-		(void) igfx_display_disable_locked(st);
+	if (st->is_scanout_active && st->is_scanout_commit == commit_id) {
+		if (igfx_display_disable_locked(st) == 0)
+			(void) igfx_display_power_idle_locked(st);
+	}
 	mutex_exit(&st->is_display_lock);
 }
 
@@ -6867,6 +7643,8 @@ igfx_display_disable_scanout(void *priv)
 		return (EINVAL);
 	mutex_enter(&st->is_display_lock);
 	rc = igfx_display_disable_locked(st);
+	if (rc == 0)
+		(void) igfx_display_power_idle_locked(st);
 	mutex_exit(&st->is_display_lock);
 	return (rc);
 }
@@ -6879,11 +7657,19 @@ igfx_display_set_power(void *priv, uint32_t on)
 
 	if (st == NULL)
 		return (EINVAL);
-	if (!on) {
-		mutex_enter(&st->is_display_lock);
-		rc = igfx_display_disable_locked(st);
+	mutex_enter(&st->is_display_lock);
+	if (st->is_suspended) {
 		mutex_exit(&st->is_display_lock);
+		return (EIO);
 	}
+	if (!on) {
+		rc = igfx_display_disable_locked(st);
+		if (rc == 0)
+			(void) igfx_display_power_idle_locked(st);
+	} else {
+		rc = igfx_display_power_wake_locked(st);
+	}
+	mutex_exit(&st->is_display_lock);
 	return (rc);
 }
 
@@ -6896,7 +7682,13 @@ igfx_display_reset(void *priv)
 	if (st == NULL)
 		return (EINVAL);
 	mutex_enter(&st->is_display_lock);
+	if (st->is_suspended) {
+		mutex_exit(&st->is_display_lock);
+		return (EIO);
+	}
 	rc = igfx_display_disable_locked(st);
+	if (rc == 0)
+		(void) igfx_display_power_idle_locked(st);
 	mutex_exit(&st->is_display_lock);
 	return (rc);
 }
@@ -7607,18 +8399,20 @@ igfx_display_hotplug_poll(igfx_state_t *st)
 	boolean_t changed;
 
 	mutex_enter(&st->is_display_lock);
-	if (!st->is_display_registered) {
+	if (!st->is_display_registered || st->is_suspended) {
 		mutex_exit(&st->is_display_lock);
 		return;
 	}
 	count = st->is_connector_count;
 	mutex_exit(&st->is_display_lock);
+	if (igfx_display_power_get(st) != 0)
+		return;
 	for (connector = 0; connector < count; connector++) {
 		mutex_enter(&st->is_display_lock);
 		if (!st->is_display_registered ||
 		    connector >= st->is_connector_count) {
 			mutex_exit(&st->is_display_lock);
-			return;
+			goto out;
 		}
 		ddc = st->is_connector_ddc[connector];
 		mutex_exit(&st->is_display_lock);
@@ -7634,7 +8428,7 @@ igfx_display_hotplug_poll(igfx_state_t *st)
 		if (!st->is_display_registered ||
 		    connector >= st->is_connector_count) {
 			mutex_exit(&st->is_display_lock);
-			return;
+			goto out;
 		}
 		old_status = st->is_connectors[connector].gdcd_status;
 		changed = old_status != new_status;
@@ -7692,6 +8486,8 @@ igfx_display_hotplug_poll(igfx_state_t *st)
 		}
 		mutex_exit(&st->is_display_lock);
 	}
+out:
+	igfx_display_power_put(st);
 }
 
 static void
@@ -7711,6 +8507,10 @@ igfx_display_hotplug_worker(void *arg)
 		if (st->is_hotplug_stop) {
 			mutex_exit(&st->is_display_lock);
 			break;
+		}
+		if (st->is_suspended) {
+			mutex_exit(&st->is_display_lock);
+			continue;
 		}
 		mutex_exit(&st->is_display_lock);
 		igfx_display_hotplug_poll(st);
@@ -7880,6 +8680,7 @@ igfx_cleanup_registration(igfx_state_t *st)
 		    &st->is_display_memory_domain);
 		st->is_display_memory_registered = B_FALSE;
 	}
+	igfx_power_fini(st);
 	igfx_firmware_hw_cleanup(st);
 }
 
@@ -8076,6 +8877,7 @@ igfx_release(igfx_state_t *st)
 
 	igfx_fw_unload(&st->is_fw_guc);
 	igfx_fw_unload(&st->is_fw_huc);
+	igfx_fw_unload(&st->is_fw_dmc);
 	igfx_fw_release_all(st);
 	mutex_destroy(&st->is_fw_lock);
 
@@ -8095,6 +8897,283 @@ igfx_release(igfx_state_t *st)
 	}
 }
 
+static void
+igfx_pm_register(igfx_state_t *st)
+{
+	static char *comps_display[] = {
+		"NAME=Accelerator", "0=Off", "1=On",
+		"NAME=Display", "0=Off", "1=On"
+	};
+	static char *comps_no_display[] = {
+		"NAME=Accelerator", "0=Off", "1=On"
+	};
+	int rc;
+
+	if (!st->is_bringup_power || !st->is_power_probe_ok)
+		return;
+	if (st->is_display_enabled)
+		rc = ddi_prop_update_string_array(DDI_DEV_T_NONE,
+		    st->is_dip, "pm-components", comps_display, 6);
+	else
+		rc = ddi_prop_update_string_array(DDI_DEV_T_NONE,
+		    st->is_dip, "pm-components", comps_no_display, 3);
+	if (rc != DDI_PROP_SUCCESS) {
+		cmn_err(CE_WARN,
+		    "igfx: pm-components property failed rc=%d", rc);
+		return;
+	}
+	st->is_display_power_pm = B_TRUE;
+	if (pm_raise_power(st->is_dip, 0, 1) != DDI_SUCCESS)
+		cmn_err(CE_WARN, "igfx: pm_raise_power accelerator failed");
+	if (st->is_display_enabled &&
+	    pm_raise_power(st->is_dip, 1, 1) != DDI_SUCCESS)
+		cmn_err(CE_WARN, "igfx: pm_raise_power display failed");
+	cmn_err(CE_NOTE,
+	    "igfx: power management components registered");
+}
+
+static int
+igfx_hotplug_taskq_start(igfx_state_t *st)
+{
+	char htqname[32];
+
+	if (!st->is_hotplug_enabled || !st->is_display_registered)
+		return (0);
+	if (st->is_hotplug_taskq != NULL)
+		return (0);
+	(void) snprintf(htqname, sizeof (htqname), "igfx%u_hotplug",
+	    ddi_get_instance(st->is_dip));
+	mutex_enter(&st->is_display_lock);
+	st->is_hotplug_stop = B_FALSE;
+	st->is_hotplug_retry = B_FALSE;
+	mutex_exit(&st->is_display_lock);
+	st->is_hotplug_taskq = ddi_taskq_create(st->is_dip, htqname, 1,
+	    TASKQ_DEFAULTPRI, 0);
+	if (st->is_hotplug_taskq == NULL) {
+		cmn_err(CE_WARN, "igfx: cannot create hotplug taskq");
+		return (-1);
+	}
+	if (ddi_taskq_dispatch(st->is_hotplug_taskq,
+	    igfx_display_hotplug_worker, st, DDI_NOSLEEP) != DDI_SUCCESS) {
+		cmn_err(CE_WARN, "igfx: cannot start hotplug worker");
+		ddi_taskq_destroy(st->is_hotplug_taskq);
+		st->is_hotplug_taskq = NULL;
+		return (-1);
+	}
+	return (0);
+}
+
+static void
+igfx_hotplug_taskq_stop(igfx_state_t *st)
+{
+	if (st->is_hotplug_taskq == NULL)
+		return;
+	mutex_enter(&st->is_display_lock);
+	st->is_hotplug_stop = B_TRUE;
+	cv_signal(&st->is_hotplug_cv);
+	mutex_exit(&st->is_display_lock);
+	ddi_taskq_wait(st->is_hotplug_taskq);
+	ddi_taskq_destroy(st->is_hotplug_taskq);
+	st->is_hotplug_taskq = NULL;
+}
+
+static int
+igfx_suspend(dev_info_t *dip)
+{
+	igfx_state_t *st;
+	igfx_job_t *job;
+	int instance = ddi_get_instance(dip);
+	int i;
+	uint32_t count;
+	int rc = 0;
+
+	st = ddi_get_soft_state(igfx_state, instance);
+	if (st == NULL)
+		return (DDI_FAILURE);
+	if (st->is_suspended)
+		return (DDI_SUCCESS);
+
+	mutex_enter(&st->is_job_lock);
+	st->is_suspended = B_TRUE;
+	for (job = list_head(&st->is_jobs); job != NULL;
+	    job = list_next(&st->is_jobs, job)) {
+		job->ij_canceled = B_TRUE;
+		job->ij_suspend_cancel = B_TRUE;
+	}
+	cv_broadcast(&st->is_job_cv);
+	mutex_exit(&st->is_job_lock);
+
+	igfx_hotplug_taskq_stop(st);
+	if (st->is_display_taskq != NULL)
+		ddi_taskq_wait(st->is_display_taskq);
+	if (st->is_taskq != NULL)
+		ddi_taskq_wait(st->is_taskq);
+
+	if (st->is_provider_registered) {
+		for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
+			if (igfx_fw_get(st, i) != 0) {
+				igfx_fw_release_all(st);
+				goto fail;
+			}
+		}
+		rc = igfx_engine_stop(st);
+		for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++)
+			igfx_fw_put(st, i);
+		if (rc != 0) {
+			cmn_err(CE_WARN,
+			    "igfx: suspend engine stop failed");
+			goto fail;
+		}
+	}
+
+	mutex_enter(&st->is_display_lock);
+	rc = igfx_display_disable_locked(st);
+	if (rc == 0 && st->is_display_orig_ptes != NULL) {
+		kmem_free(st->is_display_orig_ptes,
+		    (size_t)st->is_display_surf_pages *
+		    sizeof (uint64_t));
+		st->is_display_orig_ptes = NULL;
+		st->is_display_surf_pages = 0;
+	}
+	if (rc == 0)
+		st->is_display_path_ready = B_FALSE;
+	mutex_exit(&st->is_display_lock);
+	if (rc != 0) {
+		cmn_err(CE_WARN, "igfx: suspend display restore failed");
+		goto fail;
+	}
+
+	if (st->is_display_registered) {
+		mutex_enter(&st->is_display_lock);
+		count = st->is_connector_count;
+		mutex_exit(&st->is_display_lock);
+		for (i = 0; i < (int)count &&
+		    i < GDI_DISPLAY_MAX_CONNECTORS; i++) {
+			mutex_enter(&st->is_display_lock);
+			if (i < (int)st->is_connector_count) {
+				st->is_connectors[i].gdcd_status =
+				    GDI_DISPLAY_CONNECTOR_UNKNOWN;
+				st->is_connector_mode_counts[i] = 0;
+				(void) memset(&st->is_connector_audio[i], 0,
+				    sizeof (st->is_connector_audio[i]));
+			}
+			mutex_exit(&st->is_display_lock);
+			(void) gdi_display_provider_connector_changed(
+			    &st->is_display_provider, (uint32_t)i,
+			    GDI_DISPLAY_CONNECTOR_DISCONNECTED);
+		}
+	}
+
+	if (st->is_provider_registered)
+		igfx_irq_teardown(st);
+	igfx_power_shutdown_hw(st);
+	if (st->is_fw_hw_started || st->is_fw_hw_loaded)
+		igfx_firmware_hw_cleanup(st);
+	cmn_err(CE_NOTE, "igfx: suspend complete");
+	return (DDI_SUCCESS);
+
+fail:
+	(void) igfx_hotplug_taskq_start(st);
+	mutex_enter(&st->is_job_lock);
+	st->is_suspended = B_FALSE;
+	mutex_exit(&st->is_job_lock);
+	return (DDI_FAILURE);
+}
+
+static int
+igfx_resume(dev_info_t *dip)
+{
+	igfx_state_t *st;
+	igfx_vbt_info_t vbt;
+	int instance = ddi_get_instance(dip);
+	int i;
+	int vbt_rc;
+	uint32_t count;
+
+	st = ddi_get_soft_state(igfx_state, instance);
+	if (st == NULL)
+		return (DDI_FAILURE);
+	if (!st->is_suspended)
+		return (DDI_SUCCESS);
+	if (igfx_mmio_read32(st, IGFX_FW_SET_GT) == 0xffffffffU) {
+		cmn_err(CE_WARN, "igfx: MMIO access returned all ones");
+		return (DDI_FAILURE);
+	}
+	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
+		if (igfx_fw_get(st, i) != 0) {
+			igfx_fw_release_all(st);
+			cmn_err(CE_WARN, "igfx: resume forcewake failed");
+			return (DDI_FAILURE);
+		}
+	}
+	igfx_fw_release_all(st);
+
+	if (st->is_bringup_firmware && st->is_fw_probe_ok) {
+		if (igfx_firmware_hw_load(st) != 0) {
+			cmn_err(CE_WARN,
+			    "igfx: firmware hardware reload failed");
+			st->is_fw_hw_loaded = B_FALSE;
+		}
+	}
+
+	if (st->is_bringup_power) {
+		(void) igfx_power_load_firmware(st);
+		(void) igfx_power_init_display(st);
+	}
+
+	if (st->is_display_enabled && st->is_display_registered) {
+		mutex_enter(&st->is_display_lock);
+		vbt_rc = igfx_vbt_probe(dip, st->is_cfg, &vbt);
+		if (vbt_rc == 0) {
+			(void) igfx_display_setup(st, &vbt);
+		} else {
+			cmn_err(CE_WARN,
+			    "igfx: display topology unavailable after resume");
+			st->is_display_path_ready = B_FALSE;
+		}
+		count = st->is_connector_count;
+		mutex_exit(&st->is_display_lock);
+		for (i = 0; i < (int)count &&
+		    i < GDI_DISPLAY_MAX_CONNECTORS; i++) {
+			uint32_t status;
+
+			mutex_enter(&st->is_display_lock);
+			if (i < (int)st->is_connector_count)
+				status = st->is_connectors[i].gdcd_status;
+			else
+				status = GDI_DISPLAY_CONNECTOR_DISCONNECTED;
+			mutex_exit(&st->is_display_lock);
+			if (status != GDI_DISPLAY_CONNECTOR_CONNECTED)
+				status = GDI_DISPLAY_CONNECTOR_DISCONNECTED;
+			(void) gdi_display_provider_connector_changed(
+			    &st->is_display_provider, (uint32_t)i, status);
+		}
+		(void) igfx_hotplug_taskq_start(st);
+	}
+
+	if (st->is_bringup_power)
+		igfx_power_enable_rc6(st);
+
+	if (st->is_provider_registered) {
+		if (igfx_irq_setup(st) != 0) {
+			cmn_err(CE_WARN,
+			    "igfx: interrupt setup failed after resume");
+			return (DDI_FAILURE);
+		}
+	}
+
+	mutex_enter(&st->is_job_lock);
+	st->is_suspended = B_FALSE;
+	mutex_exit(&st->is_job_lock);
+	if (st->is_display_power_pm) {
+		(void) pm_raise_power(dip, 0, 1);
+		if (st->is_display_enabled)
+			(void) pm_raise_power(dip, 1, 1);
+	}
+	cmn_err(CE_NOTE, "igfx: resume complete");
+	return (DDI_SUCCESS);
+}
+
 static int
 igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 {
@@ -8112,6 +9191,8 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	int nregs;
 	int i;
 
+	if (cmd == DDI_RESUME || cmd == DDI_PM_RESUME)
+		return (igfx_resume(dip));
 	if (cmd != DDI_ATTACH)
 		return (DDI_FAILURE);
 
@@ -8133,7 +9214,9 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_audio_selftest", 0) != 0 ||
 	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
-	    "bringup_firmware", 0) != 0)) {
+	    "bringup_firmware", 0) != 0 ||
+	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "bringup_power", 0) != 0)) {
 		cmn_err(CE_WARN,
 		    "igfx: refusing bring-up attach during early boot");
 		return (DDI_FAILURE);
@@ -8156,6 +9239,13 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	    DDI_PROP_DONTPASS, "bringup_fault_inject", 0) != 0;
 	st->is_bringup_firmware = ddi_prop_get_int(DDI_DEV_T_ANY, dip,
 	    DDI_PROP_DONTPASS, "bringup_firmware", 0) != 0;
+	st->is_bringup_power = ddi_prop_get_int(DDI_DEV_T_ANY, dip,
+	    DDI_PROP_DONTPASS, "bringup_power", 0) != 0;
+	st->is_display_enabled = ddi_prop_get_int(DDI_DEV_T_ANY, dip,
+	    DDI_PROP_DONTPASS, "bringup_display", 0) != 0;
+	st->is_hotplug_enabled = st->is_display_enabled &&
+	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "bringup_hotplug", 0) != 0;
 	st->is_audio_selftest = st->is_bringup_audio &&
 	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_audio_selftest", 0) != 0;
@@ -8265,8 +9355,16 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	}
 	igfx_fw_release_all(st);
 
+	if (st->is_bringup_power)
+		(void) igfx_power_probe(st);
+
 	if (st->is_bringup_firmware && igfx_firmware_probe(st) != 0)
 		goto fail;
+
+	if (st->is_bringup_power) {
+		(void) igfx_power_load_firmware(st);
+		(void) igfx_power_init_display(st);
+	}
 
 	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_display", 0) != 0) {
@@ -8330,6 +9428,9 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		}
 	}
 
+	if (st->is_bringup_power)
+		igfx_power_enable_rc6(st);
+
 	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_selftest", 0) != 0) {
 		if (igfx_selftest(st) != 0)
@@ -8371,6 +9472,9 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		    "core BO job execution enabled");
 	}
 
+	if (st->is_bringup_power)
+		igfx_pm_register(st);
+
 	return (DDI_SUCCESS);
 
 fail:
@@ -8387,6 +9491,8 @@ igfx_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 	igfx_state_t *st;
 	int instance;
 
+	if (cmd == DDI_SUSPEND || cmd == DDI_PM_SUSPEND)
+		return (igfx_suspend(dip));
 	if (cmd != DDI_DETACH)
 		return (DDI_FAILURE);
 

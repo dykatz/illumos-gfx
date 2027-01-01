@@ -358,9 +358,11 @@ acceptance and Gate I ABI stabilization remain open.
   validated and hardware runtime-validated.
 - Accelerator conformance remains bounded to the fixed kernel-built blitter
   engine (`igfx-bcs0`, software-scheduled, no userspace command stream).
-  A second engine/render engine and independent accelerator suspend/resume/
-  power management remain deferred per `docs/gfx/accelerator-hardening.md`;
-  power-management integration is being investigated in
+  A second engine/render engine remain deferred per
+  `docs/gfx/accelerator-hardening.md`.  Opt-in power management
+  (`bringup_power=1`) is implemented: read-only power-state probe, GT RC6,
+  DMC/DC5/power-well management, illumos `pm-components`/`devo_power` and
+  `DDI_SUSPEND`/`DDI_RESUME` entry points; details and open decisions are in
   `docs/gfx/igfx-power-management-investigation.md`.
   The GuC/HuC firmware path (image validation, WOPCM layout/programming,
   GGTT/DMA upload, GuC startup, CT buffer registration and HuC authentication

@@ -50,7 +50,7 @@ with `GFX_ZONE_TEMPLATE`, `GFX_ZONE_PARENT`, or `GFX_ZONE_STATE=ready`). The
 temporary zone is halted, uninstalled, deleted, and its zonepath removed on
 exit.
 
-`--igfx-firmware` temporarily installs the vendored GuC/HuC images under
+`--igfx-firmware` temporarily installs the vendored GuC/HuC/DMC images under
 `/kernel/firmware/igfx` and runs negative-image attach cases (missing GuC/HuC,
 truncated header/payload, wrong CSS version, oversized image, malformed CSS
 header) verifying fail-closed attach with no device bound, then attaches
@@ -59,6 +59,10 @@ header) verifying fail-closed attach with no device bound, then attaches
 `IGFX_BRINGUP_FIRMWARE=1` adds `bringup_firmware=1` to the full/display-only
 `--igfx` cycles and verifies firmware load, no firmware failures, and that
 accelerator engine resets keep GuC/HuC health verified.
+`--igfx-power` (or `IGFX_BRINGUP_POWER=1`) runs the full `--igfx` suite with
+`bringup_power=1` and installs the DMC image, verifying the power probe, DMC
+load, RC6 enable and absence of power failures across full, repeated-full and
+display-only cycles.
 
 `--igfx-hotplug-wait [seconds]` attaches `igfx` display-only and runs the
 operator physical disconnect/reconnect test. `--igfx-visual` attaches `igfx`
@@ -348,8 +352,10 @@ as part of the synthetic suite.
 WOPCM layout helper directly and exercises synthetic GuC/HuC CSS headers:
 header/component size validation, uCode/RSA/upload-size calculation, version
 and submission-version extraction, malformed/truncated/oversized rejection,
-and Gen9 WOPCM partition/limit checks. It requires no kernel modules,
-firmware files or hardware and runs as part of the synthetic suite.
+and Gen9 WOPCM partition/limit checks. It also covers synthetic DMC CSS,
+package and header v1 parsing, MMIO range checks, truncation and version
+matching. It requires no kernel modules, firmware files or hardware and runs
+as part of the synthetic suite.
 The opt-in `bringup_firmware=1` property makes `igfx_attach()` load and
 validate the pinned vendored images, compute/program the Gen9 WOPCM layout,
 upload HuC/GuC, start GuC and authenticate HuC; it is not enabled by

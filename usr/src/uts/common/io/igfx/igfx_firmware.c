@@ -184,6 +184,152 @@ igfx_fw_version_match(const igfx_fw_image_t *image, uint8_t major,
 }
 
 int
+igfx_fw_dmc_parse(const void *data, size_t size, igfx_fw_dmc_t *out)
+{
+	const uint8_t *p = data;
+	uint32_t css_header_len;
+	uint32_t css_size_dw;
+	uint32_t sw_version;
+	uint8_t pkg_len;
+	uint8_t pkg_ver;
+	uint32_t max_entries;
+	uint32_t pkg_size;
+	uint32_t num_entries;
+	uint32_t i;
+	uint32_t entry_base;
+	uint32_t dmc_offset_dw;
+	uint64_t header_offset;
+	uint32_t dmc_header_len;
+	uint8_t dmc_header_ver;
+	uint32_t fw_size_dw;
+	uint32_t mmio_count;
+	uint64_t payload_size;
+	uint64_t required;
+	int found = 0;
+
+	if (data == NULL || out == NULL)
+		return (EINVAL);
+	if (size < IGFX_FW_DMC_CSS_HEADER_SIZE)
+		return (ENODATA);
+	if (size > IGFX_FW_MAX_IMAGE_SIZE)
+		return (E2BIG);
+
+	css_header_len = igfx_fw_rd32(p + IGFX_FW_DMC_OFF_HEADER_LEN);
+	css_size_dw = igfx_fw_rd32(p + IGFX_FW_DMC_OFF_SIZE);
+	if (css_header_len != IGFX_FW_DMC_CSS_HEADER_SIZE / 4U)
+		return (EPROTO);
+	if (css_size_dw == 0 || (uint64_t)css_size_dw * 4U > size)
+		return (ENOEXEC);
+	if ((uint64_t)IGFX_FW_DMC_CSS_HEADER_SIZE +
+	    IGFX_FW_DMC_PACKAGE_HEADER_SIZE > size)
+		return (ENOEXEC);
+
+	pkg_len = p[IGFX_FW_DMC_CSS_HEADER_SIZE];
+	pkg_ver = p[IGFX_FW_DMC_CSS_HEADER_SIZE + 1U];
+	if (pkg_ver == 1)
+		max_entries = IGFX_FW_DMC_MAX_ENTRIES_V1;
+	else if (pkg_ver == 2)
+		max_entries = IGFX_FW_DMC_MAX_ENTRIES_V2;
+	else
+		return (EPROTO);
+	pkg_size = IGFX_FW_DMC_PACKAGE_HEADER_SIZE +
+	    max_entries * IGFX_FW_DMC_FW_INFO_SIZE;
+	if ((uint32_t)pkg_len * 4U != pkg_size)
+		return (EPROTO);
+	if ((uint64_t)IGFX_FW_DMC_CSS_HEADER_SIZE + pkg_size > size)
+		return (ENOEXEC);
+	num_entries = igfx_fw_rd32(p + IGFX_FW_DMC_CSS_HEADER_SIZE +
+	    12U);
+	if (num_entries > max_entries)
+		return (ENOEXEC);
+
+	for (i = 0; i < num_entries; i++) {
+		uint8_t dmc_id;
+		uint8_t stepping;
+		uint8_t substepping;
+
+		entry_base = IGFX_FW_DMC_CSS_HEADER_SIZE +
+		    IGFX_FW_DMC_PACKAGE_HEADER_SIZE +
+		    i * IGFX_FW_DMC_FW_INFO_SIZE;
+		dmc_id = p[entry_base + 1U];
+		stepping = p[entry_base + 2U];
+		substepping = p[entry_base + 3U];
+		if (pkg_ver == 1 && dmc_id != 0)
+			continue;
+		if (pkg_ver == 2 && dmc_id != 0)
+			continue;
+		if (stepping != '*' || substepping != '*')
+			continue;
+		dmc_offset_dw = igfx_fw_rd32(p + entry_base + 4U);
+		found = 1;
+		break;
+	}
+	if (!found)
+		return (ENOEXEC);
+
+	header_offset = (uint64_t)IGFX_FW_DMC_CSS_HEADER_SIZE +
+	    pkg_size + (uint64_t)dmc_offset_dw * 4U;
+	if (header_offset > size ||
+	    size - header_offset < IGFX_FW_DMC_HEADER_V1_SIZE)
+		return (ENOEXEC);
+	if (igfx_fw_rd32(p + header_offset) != IGFX_FW_DMC_SIGNATURE)
+		return (EPROTO);
+	dmc_header_len = p[header_offset + 4U];
+	dmc_header_ver = p[header_offset + 5U];
+	if (dmc_header_ver != 1U ||
+	    dmc_header_len != IGFX_FW_DMC_HEADER_V1_SIZE)
+		return (EPROTO);
+	fw_size_dw = igfx_fw_rd32(p + header_offset + 12U);
+	mmio_count = igfx_fw_rd32(p + header_offset + 20U);
+	if (fw_size_dw == 0 || mmio_count > IGFX_FW_DMC_MAX_MMIO)
+		return (EPROTO);
+	payload_size = (uint64_t)fw_size_dw * 4U;
+	if (payload_size > IGFX_FW_DMC_MAX_PAYLOAD_SIZE)
+		return (E2BIG);
+	required = header_offset + IGFX_FW_DMC_HEADER_V1_SIZE +
+	    payload_size;
+	if (required > size)
+		return (ENOEXEC);
+	for (i = 0; i < mmio_count; i++) {
+		uint32_t addr = igfx_fw_rd32(p + header_offset + 24U +
+		    i * 4U);
+
+		if (addr < IGFX_FW_DMC_MMIO_START ||
+		    addr > IGFX_FW_DMC_MMIO_END)
+			return (EPROTO);
+	}
+
+	sw_version = igfx_fw_rd32(p + IGFX_FW_DMC_OFF_VERSION);
+	(void) memset(out, 0, sizeof (*out));
+	out->ifd_image_size = (uint32_t)size;
+	out->ifd_sw_version = sw_version;
+	out->ifd_major = (uint8_t)((sw_version >> 16) & 0xffU);
+	out->ifd_minor = (uint8_t)(sw_version & 0xffffU);
+	out->ifd_payload_offset = (uint32_t)(header_offset +
+	    IGFX_FW_DMC_HEADER_V1_SIZE);
+	out->ifd_payload_size = (uint32_t)payload_size;
+	out->ifd_start_mmioaddr = IGFX_FW_DMC_START_MMIOADDR;
+	out->ifd_mmio_count = mmio_count;
+	for (i = 0; i < mmio_count; i++) {
+		out->ifd_mmioaddr[i] = igfx_fw_rd32(p + header_offset +
+		    24U + i * 4U);
+		out->ifd_mmiodata[i] = igfx_fw_rd32(p + header_offset +
+		    56U + i * 4U);
+	}
+	return (0);
+}
+
+int
+igfx_fw_dmc_version_match(const igfx_fw_dmc_t *dmc, uint8_t major,
+    uint8_t minor)
+{
+	if (dmc == NULL)
+		return (0);
+	return (dmc->ifd_major == major &&
+	    (dmc->ifd_sw_version & 0xffffU) == (uint32_t)minor);
+}
+
+int
 igfx_fw_wopcm_layout(uint32_t guc_upload, uint32_t huc_upload,
     igfx_fw_wopcm_t *out)
 {
@@ -287,5 +433,50 @@ igfx_fw_unload(igfx_fw_blob_t *blob)
 	if (blob->ifb_data != NULL && blob->ifb_size != 0)
 		kmem_free(blob->ifb_data, blob->ifb_size);
 	(void) memset(blob, 0, sizeof (*blob));
+}
+
+int
+igfx_fw_dmc_load(const char *image, uint8_t major, uint8_t minor,
+    igfx_fw_blob_t *blob, igfx_fw_dmc_t *dmc)
+{
+	firmware_handle_t fh = NULL;
+	off_t size;
+	uint8_t *data;
+	int rc;
+
+	if (image == NULL || blob == NULL || dmc == NULL)
+		return (EINVAL);
+	(void) memset(blob, 0, sizeof (*blob));
+	(void) memset(dmc, 0, sizeof (*dmc));
+	rc = firmware_open("igfx", image, &fh);
+	if (rc != 0)
+		return (rc > 0 ? rc : ENOENT);
+	size = firmware_get_size(fh);
+	if (size <= 0 || (uint64_t)size > IGFX_FW_MAX_IMAGE_SIZE) {
+		(void) firmware_close(fh);
+		return (E2BIG);
+	}
+	data = kmem_alloc((size_t)size, KM_SLEEP);
+	if (data == NULL) {
+		(void) firmware_close(fh);
+		return (ENOMEM);
+	}
+	if (firmware_read(fh, 0, data, (size_t)size) != 0) {
+		kmem_free(data, (size_t)size);
+		(void) firmware_close(fh);
+		return (EIO);
+	}
+	(void) firmware_close(fh);
+	rc = igfx_fw_dmc_parse(data, (size_t)size, dmc);
+	if (rc == 0 && !igfx_fw_dmc_version_match(dmc, major, minor))
+		rc = ENOEXEC;
+	if (rc != 0) {
+		kmem_free(data, (size_t)size);
+		(void) memset(dmc, 0, sizeof (*dmc));
+		return (rc);
+	}
+	blob->ifb_data = data;
+	blob->ifb_size = (size_t)size;
+	return (0);
 }
 #endif /* _KERNEL */

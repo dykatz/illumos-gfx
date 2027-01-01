@@ -18,6 +18,7 @@ file path=kernel/drv/gfx.conf
 file path=kernel/drv/igfx.conf
 file path=kernel/firmware/igfx/kbl_guc_70.1.1.bin
 file path=kernel/firmware/igfx/kbl_huc_4.0.0.bin
+file path=kernel/firmware/igfx/kbl_dmc_ver1_04.bin
 # Synthetic test providers are built by the development test harness;
 # they are intentionally not installed or packaged.
 file path=kernel/misc/$(ARCH64)/gdi

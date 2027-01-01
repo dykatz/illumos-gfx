@@ -8,7 +8,7 @@ unavailable hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
-| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host below | TARGET SELECTED. Accelerator role: fixed kernel-built blitter jobs, dynamic GGTT, persistent PPGTT, MSI completion, reset/wedged handling, cancel/timeout, isolation gating and fault/reset stress hardware-validated. Display role: canonical topology/modes, DPLL/DDI/pipe modesetting, hotplug including physical disconnect/reconnect, scanout restore, lifecycle stress/observability and combined lifecycle hardware-validated. Display audio query/ELD, consumer binding and opt-in GPU audio register programming hardware-validated. Remaining: visual acceptance (1366x768 artifact), expanded display breadth hardware validation, HDMI playback via `audiohd`, and broader accelerator follow-on work. The extended accelerator limits/fault/lifecycle pass and the follow-on hostile-client/conformance/soak pass are hardware runtime-validated. Second-engine/render-engine and suspend/resume are deferred; GuC/HuC firmware loading/startup/HuC authentication, negative-image attach failures and post-reset GuC/HuC health are hardware-validated (`docs/gfx/igfx-firmware.md`, `docs/gfx/accelerator-hardening.md`). Power-management integration is under investigation (`docs/gfx/igfx-power-management-investigation.md`). |
+| `igfx` | Intel HD Graphics 630, Kaby Lake / Gen9.5, PCI `8086:5912` (subsystem `1028:07a2`, revision `04`) on the host below | TARGET SELECTED. Accelerator role: fixed kernel-built blitter jobs, dynamic GGTT, persistent PPGTT, MSI completion, reset/wedged handling, cancel/timeout, isolation gating and fault/reset stress hardware-validated. Display role: canonical topology/modes, DPLL/DDI/pipe modesetting, hotplug including physical disconnect/reconnect, scanout restore, lifecycle stress/observability and combined lifecycle hardware-validated. Display audio query/ELD, consumer binding and opt-in GPU audio register programming hardware-validated. Remaining: visual acceptance (1366x768 artifact), expanded display breadth hardware validation, HDMI playback via `audiohd`, and broader accelerator follow-on work. The extended accelerator limits/fault/lifecycle pass and the follow-on hostile-client/conformance/soak pass are hardware runtime-validated. Second-engine/render-engine and suspend/resume are deferred; GuC/HuC firmware loading/startup/HuC authentication, negative-image attach failures and post-reset GuC/HuC health are hardware-validated (`docs/gfx/igfx-firmware.md`, `docs/gfx/accelerator-hardening.md`). Opt-in power management (`bringup_power=1`: read-only probe, DMC/DC5/power-well management, GT RC6, PM components and suspend/resume entry points) is implemented and statically validated; hardware validation is pending (`docs/gfx/igfx-power-management-investigation.md`). |
 | `nvturinggfx` | Exact GTX 16-series board and PCI IDs not selected | BLOCKED (no hardware) |
 | `vboxgfx` | Controller and VirtualBox release not selected | BLOCKED (no selected VM configuration) |
 | `maligfx` + `rkgfx` | Board, SoC, Mali and output path not selected | BLOCKED (no hardware) |
@@ -40,14 +40,15 @@ Observed on the host with read-only commands on 2026-12-31:
   `display@2:text-0`. Preserve a console recovery path before hardware
   modesetting. `igfx` is packaged without a driver alias and does not
   auto-bind.
-- **Firmware:** unmodified Kaby Lake GuC/HuC binaries are vendored under
+- **Firmware:** unmodified Kaby Lake GuC/HuC binaries and the display DMC
+  binary (`kbl_dmc_ver1_04.bin`) are vendored under
   `usr/src/uts/common/io/igfx/firmware` and installed under
   `kernel/firmware/igfx`, covered by `THIRDPARTYLICENSE.i915`. The fixed
   blitter path does not require GuC/HuC; opt-in `bringup_firmware=1` uploads
   and starts them, authenticates HuC and is hardware-validated for the
   positive load path, negative-image attach failures and post-reset GuC/HuC
-  health (GuC scheduling/logging remain disabled). VBT is platform data read
-  and parsed at runtime.
+  health (GuC scheduling/logging remain disabled). DMC is used only by
+  opt-in `bringup_power=1`; VBT is platform data read and parsed at runtime.
 
 ### GPU identity and PCI resources
 

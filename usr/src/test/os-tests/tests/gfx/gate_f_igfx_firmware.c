@@ -226,11 +226,131 @@ test_wopcm(void)
 	return (0);
 }
 
+static void
+build_dmc(uint8_t *buf, size_t len, uint32_t version, uint32_t payload_dw,
+    uint32_t mmio_count, uint32_t mmio0, uint32_t data0)
+{
+	uint32_t size_dw = (uint32_t)(len / 4U);
+
+	(void) memset(buf, 0, len);
+	put32(buf + 0, 0x09U);
+	put32(buf + 4, 32U);
+	put32(buf + 8, 0x00010000U);
+	put32(buf + 24, size_dw);
+	put32(buf + 88, version);
+	/* Package header v1: 64 dwords = 256 bytes, one wildcard entry. */
+	buf[128] = 0x40U;
+	buf[129] = 0x01U;
+	put32(buf + 140, 1U);
+	buf[146] = '*';
+	buf[147] = '*';
+	put32(buf + 148, 0U);
+	/* DMC header v1 at offset 384. */
+	put32(buf + 384, IGFX_FW_DMC_SIGNATURE);
+	buf[388] = (uint8_t)IGFX_FW_DMC_HEADER_V1_SIZE;
+	buf[389] = 0x01U;
+	put32(buf + 392, 0x900U);
+	put32(buf + 396, payload_dw);
+	put32(buf + 400, 4U);
+	put32(buf + 404, mmio_count);
+	if (mmio_count > 0) {
+		put32(buf + 408, mmio0);
+		put32(buf + 440, data0);
+	}
+	if (mmio_count > 1) {
+		put32(buf + 412, 0x8f004U);
+		put32(buf + 444, 0xb40068U);
+	}
+}
+
+static int
+test_dmc(void)
+{
+	uint8_t buf[1024];
+	igfx_fw_dmc_t dmc;
+
+	build_dmc(buf, sizeof (buf), 0x00010004U, 16U, 2U, 0x8f074U,
+	    0x2fc0U);
+	if (expect_int(igfx_fw_dmc_parse(buf, sizeof (buf), &dmc), 0,
+	    "dmc parse") != 0)
+		return (-1);
+	if (dmc.ifd_image_size != sizeof (buf) ||
+	    dmc.ifd_sw_version != 0x00010004U ||
+	    dmc.ifd_major != 1U || dmc.ifd_minor != 4U ||
+	    dmc.ifd_payload_offset != 512U ||
+	    dmc.ifd_payload_size != 64U ||
+	    dmc.ifd_start_mmioaddr != IGFX_FW_DMC_START_MMIOADDR ||
+	    dmc.ifd_mmio_count != 2U ||
+	    dmc.ifd_mmioaddr[0] != 0x8f074U ||
+	    dmc.ifd_mmiodata[0] != 0x2fc0U ||
+	    dmc.ifd_mmioaddr[1] != 0x8f004U ||
+	    dmc.ifd_mmiodata[1] != 0xb40068U ||
+	    !igfx_fw_dmc_version_match(&dmc, 1, 4) ||
+	    igfx_fw_dmc_version_match(&dmc, 1, 3)) {
+		(void) fprintf(stderr, "dmc parse fields mismatch\n");
+		return (-1);
+	}
+
+	if (expect_int(igfx_fw_dmc_parse(NULL, sizeof (buf), &dmc),
+	    EINVAL, "dmc null data") != 0 ||
+	    expect_int(igfx_fw_dmc_parse(buf, sizeof (buf), NULL),
+	    EINVAL, "dmc null out") != 0 ||
+	    expect_int(igfx_fw_dmc_parse(buf, 127U, &dmc),
+	    ENODATA, "dmc short") != 0 ||
+	    expect_int(igfx_fw_dmc_parse(buf,
+	    (size_t)IGFX_FW_MAX_IMAGE_SIZE + 1U, &dmc),
+	    E2BIG, "dmc oversize") != 0)
+		return (-1);
+
+	build_dmc(buf, sizeof (buf), 0x00010004U, 16U, 2U, 0x8f074U,
+	    0x2fc0U);
+	put32(buf + 4, 31U);
+	if (expect_int(igfx_fw_dmc_parse(buf, sizeof (buf), &dmc),
+	    EPROTO, "dmc css len") != 0)
+		return (-1);
+
+	build_dmc(buf, sizeof (buf), 0x00010004U, 16U, 2U, 0x8f074U,
+	    0x2fc0U);
+	buf[129] = 3U;
+	if (expect_int(igfx_fw_dmc_parse(buf, sizeof (buf), &dmc),
+	    EPROTO, "dmc pkg ver") != 0)
+		return (-1);
+
+	build_dmc(buf, sizeof (buf), 0x00010004U, 16U, 2U, 0x8f074U,
+	    0x2fc0U);
+	put32(buf + 384, 0x12345678U);
+	if (expect_int(igfx_fw_dmc_parse(buf, sizeof (buf), &dmc),
+	    EPROTO, "dmc signature") != 0)
+		return (-1);
+
+	build_dmc(buf, sizeof (buf), 0x00010004U, 16U, 2U, 0x8f074U,
+	    0x2fc0U);
+	put32(buf + 408, 0x70000U);
+	if (expect_int(igfx_fw_dmc_parse(buf, sizeof (buf), &dmc),
+	    EPROTO, "dmc mmio range") != 0)
+		return (-1);
+
+	build_dmc(buf, sizeof (buf), 0x00010004U, 256U, 2U, 0x8f074U,
+	    0x2fc0U);
+	if (expect_int(igfx_fw_dmc_parse(buf, sizeof (buf), &dmc),
+	    ENOEXEC, "dmc truncated payload") != 0)
+		return (-1);
+
+	build_dmc(buf, sizeof (buf), 0x00010004U, 16U, 2U, 0x8f074U,
+	    0x2fc0U);
+	buf[146] = 'A';
+	buf[147] = '0';
+	if (expect_int(igfx_fw_dmc_parse(buf, sizeof (buf), &dmc),
+	    ENOEXEC, "dmc no wildcard") != 0)
+		return (-1);
+	return (0);
+}
+
 int
 main(void)
 {
-	if (test_parse() != 0 || test_wopcm() != 0)
+	if (test_parse() != 0 || test_wopcm() != 0 || test_dmc() != 0)
 		return (EXIT_FAILURE);
-	(void) printf("gate-f-igfx-firmware: ok parse wopcm\n");
+	(void) printf("gate-f-igfx-firmware: ok parse wopcm dmc\n");
 	return (EXIT_SUCCESS);
 }

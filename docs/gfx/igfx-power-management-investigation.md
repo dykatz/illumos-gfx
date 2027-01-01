@@ -328,19 +328,54 @@ approval and a tested recovery path (console/SSH, ability to power-cycle).
 - DMC firmware adds a new binary/license dependency; missing or invalid
   firmware must keep display working with DC states disabled.
 
+## Implemented scope (static validation complete; hardware validation pending)
+
+The following are implemented in `igfx` behind `bringup_power=1` (default 0;
+no behavior change when off):
+
+- **Phase 0 probe:** `igfx_power_probe()` logs power-well CTL1..4, fuse
+  status, DC state/debug, CDCLK, DCPR1, GT RC6/PG/RPS/PM registers and the
+  PCI PM capability/PMCSR at attach.  Read-only.
+- **Phase 1 GT RC6:** `igfx_rc6_arm_locked()` / `igfx_rc6_disarm_locked()`
+  program Gen9 RC6 thresholds, `GEN9_PG_ENABLE`, and `GEN6_RC_CONTROL`;
+  RC6 is disarmed before blitter resets and re-armed after successful resets,
+  disarmed when wedged, and residency is logged at shutdown.
+- **Phase 2 PM/suspend:** `igfx_pm_register()` publishes `pm-components`
+  (`Accelerator` and `Display` components, levels 0/1) and calls
+  `pm_raise_power`; `devo_power` (`igfx_power()`) handles safe transitions;
+  `detach(DDI_SUSPEND)`/`attach(DDI_RESUME)` quiesce/cancel jobs, stop
+  scanout and report connector loss, tear down interrupts, power/firmware
+  hardware, and reinitialize on resume with connector re-reporting.
+- **Phase 3 display power:** `kbl_dmc_ver1_04.bin` is vendored and parsed by
+  `igfx_firmware.c`; `igfx_power_init_display()` takes over managed display
+  power wells (PW1, MISC_IO, PW2, DDI IO), programs DMC, and
+  `igfx_display_power_wake_locked()` / `igfx_display_power_idle_locked()`
+  exit/enter DC5 around display hardware activity.  Display commits,
+  scanout disable/reset/power-off, audio callbacks and hotplug polling take
+  power references; DC5/wells are idled only when no scanout/audio/commit is
+  active and pipe A is disabled.  DMC or power-well failures disable the
+  affected feature fail-safe and keep the existing display path working.
+- **Harness:** `--igfx-power` / `IGFX_BRINGUP_POWER=1` installs the DMC image
+  with the other firmware, enables `bringup_power=1` in full and display-only
+  cycles, and checks probe, DMC load, RC6 enable and absence of power
+  failures.  `gate_f_igfx_firmware` additionally covers synthetic DMC parser
+  vectors.
+- **Deferred:** optional Phase 4 RPS/GuC power features and DC6 (needs a
+  validated util-pin/PWM check), and Phase 5 actual system suspend/resume
+  hardware validation (requires explicit approval and recovery access).
+
 ## Validation plan
 
 - Static: `cstyle`, `smatch`, kernel `make install`, test builds,
-  `ksh93 -n run-tests.sh`, `git diff --check`.
-- Synthetic: any DMC header parser and power-state validation helpers in
-  `gate_f_igfx_firmware` or a new synthetic test.
-- Hardware (explicit approval required, full `--igfx` regression after each
-  phase): read-only probe baseline; RC6 residency while idle plus job/reset/
-  fault/display/audio survival; controlled PM component transitions (test
-  hook or idle thresholds) and suspend/resume restore checks; clean host
-  teardown (module, alias, firmware files, `/etc/power.conf` untouched).
-- Suspend/resume tests require operator recovery access and must be run
-  separately from the normal `--igfx` suite.
+  `ksh93 -n run-tests.sh`, `git diff --check` (completed for the implemented
+  scope).
+- Synthetic: DMC header parser vectors in `gate_f_igfx_firmware` (passing).
+- Hardware (explicit approval required): `./run-tests.sh --igfx-power`
+  (full suite with power enabled) and targeted `--igfx` regression; verify
+  probe baseline, DMC load, RC6 enable/residency, display power idle/awake
+  transitions, job/reset/fault/display/audio survival and clean host
+  teardown.  Suspend/resume tests require operator recovery access and must
+  be run separately from the normal `--igfx` suite.
 
 ## References
 

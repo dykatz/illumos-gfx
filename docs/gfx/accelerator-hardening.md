@@ -162,14 +162,16 @@ The following are intentionally deferred rather than implemented here:
   with firmware loaded passed 41 accelerator resets with all 59 post-reset
   health checks verified (`guc_status=0x8002f076 huc_status=0x6080`) and zero
   degraded events.
-- **Accelerator suspend/resume and power management:** `igfx` remains
-  `ddi_quiesce_not_needed` with no `devo_power` implementation.  Independent
-  accelerator suspend/resume, display/audio interaction and power-domain
-  sequencing remain Gate H work and require a hardware-validated design rather
-  than a partial suspend hook.  The current state, illumos PM model, Gen9.5
-  RC6/power-well/DMC options, phased plan, risks and open decisions are
-  recorded in `docs/gfx/igfx-power-management-investigation.md`; no
-  power-management code is implemented yet.
+- **Accelerator suspend/resume and power management:** opt-in
+  `bringup_power=1` now implements the power-state probe, GT RC6, DMC/DC5 and
+  display power-well management, illumos PM components (`pm-components` with
+  Accelerator and Display components and `devo_power`) and
+  `DDI_SUSPEND`/`DDI_RESUME` entry points.  The implementation is statically
+  validated; hardware validation (including real suspend/resume) is pending.
+  The state, illumos PM model, Gen9.5 options, phased plan, risks and open
+  decisions are recorded in
+  `docs/gfx/igfx-power-management-investigation.md`; optional RPS/GuC power
+  features remain deferred.
 - **Cross-zone FD transfer test:** the core compares exporting and importing
   open zone ids (`EACCES` on mismatch). `gate_e_zone` and
   `run-tests.sh --zones` / `--igfx --zones` now create a temporary non-global

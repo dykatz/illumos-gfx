@@ -503,14 +503,16 @@ Remaining work:
    negative-image cases failed attach closed, two positive cycles loaded
    firmware, and the full hardware suite with firmware loaded passed 41
    accelerator resets with 59 verified post-reset health checks and zero
-   degraded events.  Power-management integration is being investigated
-   (`docs/gfx/igfx-power-management-investigation.md`): current state is no
-   `devo_power`/`pm-components`, no RC6/DC/power-well management, and a bound
-   `igfx` returns failure for `DDI_SUSPEND`/`DDI_RESUME`; the investigation
-   proposes phased opt-in RC6, PM components/suspend-resume, then DMC/DC5/DC6
-   and power-well management.  Remaining: deciding whether GuC scheduling/
-   logging or HuC media use the firmware, optional second fixed engine/
-   render-engine work, and power/suspend-resume implementation.
+   degraded events.  Opt-in power management (`bringup_power=1`) is
+   implemented and statically validated: read-only power-state probe, GT RC6,
+   DMC firmware parsing/loading with DC5 and display power-well takeover,
+   illumos `pm-components`/`devo_power`, and `DDI_SUSPEND`/`DDI_RESUME`
+   entry points (`docs/gfx/igfx-power-management-investigation.md`).  Hardware
+   validation of the power path (including real suspend/resume) is pending
+   explicit approval.  Remaining: deciding whether GuC scheduling/logging or
+   HuC media use the firmware, optional second fixed engine/render-engine
+   work, optional RPS/GuC power features, and power/suspend-resume hardware
+   validation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.
 5. **Gate G:** pin external userspace integration repositories and validate a
