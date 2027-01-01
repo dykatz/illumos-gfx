@@ -123,7 +123,7 @@ child_lifecycle(const char *path)
 			goto out;
 		vm = vmc.gvc_handle;
 		if (expect_ok(gdi_vm_bind(fd, vm, bo.gbc_handle,
-		    0x00200000ULL, (uint64_t)page_size * 2,
+		    (uint64_t)page_size * 4, (uint64_t)page_size * 2,
 		    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
 		    "child bind") != 0 ||
 		    submit_stuck(fd, vm, bo.gbc_handle,
@@ -204,7 +204,7 @@ main(int argc, char *argv[])
 	    expect_ok(gdi_vm_create(render, (uint64_t)page_size * 64,
 	    &vmc), "VM create") != 0 ||
 	    expect_ok(gdi_vm_bind(render, vmc.gvc_handle, bo.gbc_handle,
-	    0x00200000ULL, (uint64_t)page_size * 2,
+	    (uint64_t)page_size * 4, (uint64_t)page_size * 2,
 	    GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
 	    "VM bind") != 0 ||
 	    expect_ok(gdi_queue_create(render, 0, 0, 4, &qc),
