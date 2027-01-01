@@ -446,7 +446,7 @@ load_modules()
 
 	unload_module()
 	{
-		id=$(modinfo | awk -v n="$1" '$0 ~ (" " n " ") {print $1; exit}')
+		id=$(modinfo | awk -v n="$1" '$6 == n {print $1; exit}')
 		if [ -n "$id" ]; then
 			$PRIV /usr/sbin/modunload -i "$id" || {
 				print -u2 "Could not unload old $1 module."
@@ -1335,7 +1335,7 @@ igfx_firmware_ok_count()
 igfx_firmware_fail_count()
 {
 	dmesg 2>/dev/null | grep -Ec \
-	    'igfx: (firmware (hardware load failed|.* load failed|WOPCM layout failed|log staging failed|ADS staging failed|HuC .* staging failed|GuC .* staging failed|DMA timeout)|GUC_WOPCM_SIZE verify failed|DMA_GUC_WOPCM_OFFSET verify failed|WOPCM already locked|GuC reset timeout|GuC load error|GuC load failed|GuC load attempt|HuC authentication (request failed|timeout))' \
+	    'igfx: (firmware (hardware load failed|.* load failed|.* staging failed|WOPCM layout failed|DMA timeout)|GUC_WOPCM_SIZE verify failed|DMA_GUC_WOPCM_OFFSET verify failed|WOPCM already locked|GuC reset timeout|GuC load error|GuC load failed|GuC load attempt|GuC self_cfg .* (failed|rejected|bad reply)|GuC CTB (setup|enable) failed|GuC CT (response timeout|fence mismatch|bad response)|HuC authentication (request failed|timeout))' \
 	    || true
 }
 

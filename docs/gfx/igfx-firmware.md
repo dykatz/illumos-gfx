@@ -55,21 +55,28 @@ When `bringup_firmware=1` (and attach is not in the early-boot guard window),
 
 1. Loads and validates both pinned images and computes the WOPCM layout.
 2. Allocates and maps GuC log/ADS buffers plus the firmware images and HuC RSA
-   signature in GGTT.
+   signature in GGTT.  The ADS blob includes the full GuC private-data area
+   declared by the GuC CSS header (`PAGE_ALIGN(private_data_size)`), 4K-aligned
+   after the control region, because the GuC writes its private data with no
+   size handshake.
 3. Programs/verifies the WOPCM base/size registers, resets the GuC domain,
    uploads HuC and GuC through the WOPCM DMA engine, writes GuC parameters and
    RSA scratch registers, and polls `GUC_STATUS` for readiness with bounded
    retries and BootROM/uKernel error decoding.
-4. Sends the HuC authentication action through GuC MMIO H2G messaging and
-   verifies `HUC_STATUS2.HUC_FW_VERIFIED`.
+4. Registers the H2G/G2H CT buffers with the GuC (`HOST2GUC_SELF_CFG` KLVs
+   plus `HOST2GUC_CONTROL_CTB` enable), then sends the HuC authentication
+   action over the CT and polls `HUC_STATUS2.HUC_FW_VERIFIED`, retrying the
+   authentication request a bounded number of times (the first attempt after
+   WOPCM programming can time out without a response).
 5. On failure or detach, resets the GuC domain and releases staged mappings;
    WOPCM lock state is checked on subsequent attach.
 
 Missing, malformed, wrong-version, layout-incompatible or load-failing images
 fail attach.  This path does not enable GuC scheduling; the existing fixed
-blitter path is unchanged when the property is off.  The path has been
-statically validated but **not yet hardware-validated**; `--igfx` does not
-enable `bringup_firmware`.
+blitter path is unchanged when the property is off.  The firmware staging uses
+the untracked GGTT region above the dense firmware-mapped prefix (see the
+dynamic GGTT allocator), which is capped at the first 1 GiB of the GGTT where
+the PTE table is decodable on this platform.
 
 The harness mode `./run-tests.sh --igfx-firmware` temporarily installs the
 vendored images under `/kernel/firmware/igfx`, attaches `igfx` with only
@@ -82,16 +89,49 @@ directly and covers valid GuC/HuC headers, submission-version extraction,
 malformed/truncated/oversized inputs and WOPCM layout limits without hardware,
 modules or firmware files.
 
+## Hardware validation status
+
+Hardware runtime validation of the positive load path passed on the Kaby Lake
+target (`8086:5912`, HD Graphics 630) using `./run-tests.sh --igfx-firmware`
+(two attach/detach cycles per run, both `igfx firmware cycle N ok`, rc=0):
+
+- Parse/layout log: `guc=kbl_guc_70.1.1.bin version=70.1.1 upload=0x32780
+  rsa=0x100 huc=kbl_huc_4.0.0.bin version=4.0.0 upload=0x37200
+  wopcm_base=0x3c000 wopcm_size=0xc4000`.
+- Success log in every cycle: `igfx: firmware load ok
+  guc_status=0x8002f0ec huc_status=0x6080` — GuC BootROM jump passed, uKernel
+  ready, auth good; HuC `HUC_FW_VERIFIED` set.
+- WOPCM lock state is checked on the second attach; repeated attach/detach
+  succeeds.  Staged GGTT mappings and firmware files are released on detach and
+  the harness removes all host artifacts.
+- The full `./run-tests.sh --igfx` regression was re-run after the GGTT
+  allocator change (dense-prefix detection and 1 GiB cap) and passed with zero
+  display-restore failures.
+
+Observed during bring-up: the first HuC authentication request after WOPCM
+programming timed out without a GuC response (`HUC_STATUS2=0x6000`); the
+bounded resend in `igfx_huc_auth()` covers that case, and later runs
+authenticated on the first attempt.  The GGTT staging path originally failed
+because the firmware leaves scattered/unreliable PTE values above the dense
+stolen-memory map (the console framebuffer surface is inside that map); the
+allocator now reserves only the dense firmware prefix and caps the managed
+GGTT at 1 GiB, where the PTE table is decodable on this platform.
+
+Evidence boundary: this is register/status and attach-lifecycle evidence for
+firmware load, GuC startup and HuC authentication only.  GuC submission,
+GuC logging and HuC media use remain disabled and unvalidated, and no playback
+or scheduling claim is made.
+
 ## Remaining work
 
-1. **Hardware validation:** require explicitly approved runtime testing with
-   the vendored pinned firmware, verify fail-closed behavior for missing,
-   truncated, wrong-version and oversized images, and record register/status
-   evidence separately from playback or scheduling claims.
+1. **Hardware negative cases:** verify fail-closed behavior on hardware for
+   missing, truncated, wrong-version and oversized images (the synthetic parser
+   tests cover these vectors, but the attach-time failure paths have not been
+   exercised on hardware).
 2. **Recovery and integration:** validate GuC reset/retry behavior across
-   repeated attach/detach and accelerator reset, define recovery when GuC is
-   wedged, and decide whether/when GuC scheduling or HuC media features use
-   the loaded firmware.
+   accelerator reset and fault injection, define recovery when GuC is wedged,
+   and decide whether/when GuC scheduling or HuC media features use the loaded
+   firmware.
 3. **Firmware updates:** if newer Kaby Lake images are published, update the
    vendored blobs, hashes, expected names/versions and license notices
    together; do not modify the upstream binaries.

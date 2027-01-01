@@ -148,10 +148,12 @@ The following are intentionally deferred rather than implemented here:
   `kernel/firmware/igfx`, covered by `THIRDPARTYLICENSE.i915`).  The opt-in
   `bringup_firmware=1` path validates the CSS headers, computes/programs the
   Gen9 WOPCM layout, uploads HuC/GuC through WOPCM DMA, starts GuC with a
-  minimal log/ADS parameter block, polls `GUC_STATUS` and authenticates HuC
-  through GuC.  It is statically validated but not yet hardware-validated;
-  GuC scheduling and media use remain disabled, and recovery integration/
-  hardware validation remain pending; see `docs/gfx/igfx-firmware.md`.
+  minimal log/ADS parameter block, polls `GUC_STATUS`, registers the CT
+  buffers and authenticates HuC through GuC.  It is statically validated and
+  hardware runtime-validated for load/startup/HuC authentication via
+  `--igfx-firmware` (see `docs/gfx/igfx-firmware.md`); GuC scheduling and media
+  use remain disabled, and hardware negative-image cases and recovery
+  integration remain pending.
 - **Accelerator suspend/resume and power management:** `igfx` remains
   `ddi_quiesce_not_needed` with no `devo_power` implementation.  Independent
   accelerator suspend/resume, display/audio interaction and power-domain

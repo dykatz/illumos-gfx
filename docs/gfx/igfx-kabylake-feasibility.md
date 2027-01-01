@@ -130,9 +130,11 @@ and accelerator operation must not depend on a display role being active.
   handling, `/dev/sound` HDMI enumeration and real playback; optional
   test-only GDI consumer on `igfx`.
 - **Accelerator follow-on:** optional second fixed engine/render-engine work;
-  GuC/HuC firmware loading path implemented (parser, WOPCM, DMA upload, GuC
-  startup, HuC authentication) but pending hardware validation and recovery
-  integration; power and suspend/resume implementation remains deferred
+  GuC/HuC firmware loading path implemented, statically validated and
+  hardware-validated for load/startup/HuC authentication via the targeted
+  `--igfx-firmware` mode; hardware negative-image cases, recovery integration
+  and GuC scheduling/logging use remain open; power and suspend/resume
+  implementation remains deferred
   (`docs/gfx/igfx-firmware.md`, `docs/gfx/accelerator-hardening.md`).
 - **Operational/Gate H:** zone delegation/accounting, independent suspend/
   resume, FMA/wedged reporting, console recovery, mdb diagnostics, DTrace,
@@ -140,6 +142,12 @@ and accelerator operation must not depend on a display role being active.
 
 ## Blockers and risks
 
+- **Platform GGTT observation:** after firmware handoff the GGTT PTE table is
+  only decodable for the first 1 GiB; the dense firmware-mapped prefix (the
+  stolen-memory map containing the console framebuffer surface at GGTT page 0)
+  is reserved and the rest of the managed table is treated as untracked space.
+  GuC/HuC firmware staging uses that untracked region, including an ADS blob
+  sized to the full GuC CSS private-data area.
 - **Hardware runtime approval:** loading kernel modules or running hardware
   tests requires explicit approval. `igfx` has no installed driver alias and
   must not auto-bind.

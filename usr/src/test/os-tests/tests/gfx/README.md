@@ -349,9 +349,12 @@ firmware files or hardware and runs as part of the synthetic suite.
 The opt-in `bringup_firmware=1` property makes `igfx_attach()` load and
 validate the pinned vendored images, compute/program the Gen9 WOPCM layout,
 upload HuC/GuC, start GuC and authenticate HuC; it is not enabled by
-`--igfx`, has not yet been hardware-validated, and is documented in
-`docs/gfx/igfx-firmware.md`. The firmware is installed under
-`kernel/firmware/igfx` and covered by `THIRDPARTYLICENSE.i915`.
+`--igfx`, and is documented in `docs/gfx/igfx-firmware.md`. The firmware is
+installed under `kernel/firmware/igfx` and covered by
+`THIRDPARTYLICENSE.i915`. Hardware runtime validation via `--igfx-firmware`
+passed: both attach cycles log `igfx: firmware load ok
+guc_status=0x8002f0ec huc_status=0x6080` (GuC ready, HuC verified); hardware
+negative-image cases remain open.
 
 ### Gate F igfx display-audio capability query
 
