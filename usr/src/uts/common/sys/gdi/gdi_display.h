@@ -774,6 +774,7 @@ typedef struct gdi_display_plane_v2_state {
 	uint32_t gdps2_colorimetry;
 	uint32_t gdps2_transfer;
 	uint32_t gdps2_bpc;
+	uint32_t gdps2_reserved_align;
 	uint64_t gdps2_stride;
 	uint64_t gdps2_offset;
 	uint64_t gdps2_modifier;
@@ -794,6 +795,7 @@ typedef struct gdi_ioc_display_commit_v2 {
 	uint32_t gdc2_completion_fence_id;
 	uint32_t gdc2_release_fence_handle;
 	uint32_t gdc2_release_fence_id;
+	uint32_t gdc2_reserved_align;
 	uint64_t gdc2_delay_ns;
 	uint64_t gdc2_timeout_ns;
 	uint64_t gdc2_dep_points[GDI_DISPLAY_MAX_DEPS];

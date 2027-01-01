@@ -73,6 +73,7 @@ typedef struct gdi_display_state_plane_v2 {
 	uint32_t gdsp2_colorimetry;
 	uint32_t gdsp2_transfer;
 	uint32_t gdsp2_bpc;
+	uint32_t gdsp2_reserved_align;
 	uint64_t gdsp2_stride;
 	uint64_t gdsp2_offset;
 	uint64_t gdsp2_modifier;

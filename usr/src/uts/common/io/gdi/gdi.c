@@ -8302,6 +8302,7 @@ gdi_ioc_display_commit_v2(dev_t dev, intptr_t arg, int mode)
 	    ent->gdc2_head_count == 0 ||
 	    ent->gdc2_head_count > GDI_DISPLAY_V2_MAX_HEADS ||
 	    ent->gdc2_dep_count > GDI_DISPLAY_MAX_DEPS ||
+	    ent->gdc2_reserved_align != 0 ||
 	    ent->gdc2_reserved0 != 0 || ent->gdc2_reserved2 != 0 ||
 	    ent->gdc2_reserved1[0] != 0 || ent->gdc2_reserved1[1] != 0 ||
 	    ent->gdc2_reserved1[2] != 0 || ent->gdc2_reserved1[3] != 0) {

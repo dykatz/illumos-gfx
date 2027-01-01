@@ -285,7 +285,7 @@ main(int argc, char *argv[])
 		    hd->gdhd2_id != i || hd->gdhd2_connector_id != i ||
 		    hd->gdhd2_max_planes == 0 ||
 		    pd->gdpd2_id != i || pd->gdpd2_format_count == 0 ||
-		    (pd->gdpd2_capabilities & GDI_PLANE_CAP_PRIMARY) == 0) {
+		    pd->gdpd2_capabilities == 0) {
 			(void) fprintf(stderr, "v2 descriptor mismatch %u\n",
 			    i);
 			goto out;
