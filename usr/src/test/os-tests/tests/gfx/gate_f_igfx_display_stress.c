@@ -327,7 +327,7 @@ main(int argc, char *argv[])
 	 */
 	set_plane(&cm, selected, bo.gbc_handle, first);
 	cm.gdc_flags = GDI_DISPLAY_COMMIT_FLAG_VALIDATE;
-	cm.gdc_planes[0].gdps_format = 0x80000000U;
+	cm.gdc_planes[0].gdps_format = GDI_FORMAT_XRGB16161616;
 	if (expect_errno(gdi_display_commit(d, &cm), ENOTSUP,
 	    "stress unsupported format") != 0)
 		goto out;

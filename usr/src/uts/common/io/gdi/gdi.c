@@ -7629,6 +7629,10 @@ gdi_ioc_display_commit(dev_t dev, intptr_t arg, int mode)
 			goto fail;
 		}
 		cd = &p->gpi_connectors[ci];
+		if (cd->gdcd_status != GDI_DISPLAY_CONNECTOR_CONNECTED) {
+			error = ENXIO;
+			goto fail;
+		}
 		total_modes = 0;
 		error = p->gpi_display_ops.gdo_get_modes(
 		    p->gpi_display_priv, hs->gdhs_connector_id, NULL,
