@@ -35,10 +35,12 @@ and accelerator operation must not depend on a display role being active.
   is packaged without a driver alias so it cannot auto-bind on boot; hardware
   runs bind it temporarily with a console recovery path and clean up host
   artifacts afterwards.
-- **Firmware:** no GPU firmware is vendored, packaged or uploaded by this
-  repository. The fixed blitter path avoids GuC/HuC dependencies. An opt-in
-  `bringup_firmware` probe pins Kaby Lake `kbl_guc_70.1.1.bin` and
-  `kbl_huc_4.0.0.bin`, validates CSS headers and computes the Gen9 WOPCM
+- **Firmware:** the unmodified Kaby Lake GuC/HuC binaries
+  (`kbl_guc_70.1.1.bin`, `kbl_huc_4.0.0.bin`) are vendored under
+  `usr/src/uts/common/io/igfx/firmware`, installed under
+  `kernel/firmware/igfx` and covered by `THIRDPARTYLICENSE.i915`. The fixed
+  blitter path still avoids GuC/HuC dependencies. An opt-in
+  `bringup_firmware` probe validates CSS headers and computes the Gen9 WOPCM
   layout without hardware writes; actual DMA/WOPCM upload, GuC startup/HuC
   authentication and recovery remain pending (`docs/gfx/igfx-firmware.md`).
   VBT/OpRegion is platform firmware data parsed at runtime.
@@ -153,10 +155,11 @@ and accelerator operation must not depend on a display role being active.
   `docs/gfx/igfx-visual-handoff.md`.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED.
-- **Firmware and register documentation:** GuC/HuC images are operator-supplied
-  and require pinned provenance/redistribution review. Gen9.5 register
-  definitions must be cross-checked against public PRM and hardware rather
-  than copied from Linux DRM.
+- **Firmware and register documentation:** GuC/HuC images are vendored from
+  upstream `linux-firmware` with `THIRDPARTYLICENSE.i915`; any update must
+  preserve provenance and license notices. Gen9.5 register definitions must
+  be cross-checked against public PRM and hardware rather than copied from
+  Linux DRM.
 - **Reset and isolation:** failed reset must retain/quarantine storage and
   report a wedged role; unprivileged submission remains bounded to the fixed
   kernel-built blitter path.

@@ -341,9 +341,10 @@ and submission-version extraction, malformed/truncated/oversized rejection,
 and Gen9 WOPCM partition/limit checks. It requires no kernel modules,
 firmware files or hardware and runs as part of the synthetic suite.
 The opt-in `bringup_firmware=1` property makes `igfx_attach()` load and
-validate the pinned operator-supplied images and compute the WOPCM layout
-without hardware writes; it is not enabled by `--igfx` and is documented in
-`docs/gfx/igfx-firmware.md`.
+validate the pinned vendored images and compute the WOPCM layout without
+hardware writes; it is not enabled by `--igfx` and is documented in
+`docs/gfx/igfx-firmware.md`. The firmware is installed under
+`kernel/firmware/igfx` and covered by `THIRDPARTYLICENSE.i915`.
 
 ### Gate F igfx display-audio capability query
 

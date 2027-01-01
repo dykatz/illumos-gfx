@@ -235,6 +235,14 @@ $(USR_BRAND_DIR)/%:	$(OBJS_DIR)/% $(USR_BRAND_DIR) FRC
 $(ROOT_KICONV_DIR)/%:	$(OBJS_DIR)/% $(ROOT_KICONV_DIR) FRC
 	$(INS.file)
 
+$(ROOT_FIRMWARE_DIR)/$(MODULE):
+	$(INS.dir)
+
+$(ROOT_FIRMWARE_DIR)/$(MODULE)/%:= FILEMODE = $(CFILEMODE)
+
+$(ROOT_FIRMWARE_DIR)/$(MODULE)/%: $(ROOT_FIRMWARE_DIR)/$(MODULE) $(FWDIR)/%
+	$(INS.file)
+
 #include $(SRC)/Makefile.psm.targ XXX
 
 #

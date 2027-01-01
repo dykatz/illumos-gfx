@@ -460,9 +460,9 @@ static const igfx_fw_domain_t igfx_fw_domains[] = {
 	(sizeof (igfx_fw_domains) / sizeof (igfx_fw_domains[0]))
 
 /*
- * Pinned Kaby Lake GuC/HuC firmware names and CSS versions.  The files are
- * operator-supplied under firmware/igfx in the kernel module path; they are
- * not vendored by this repository.
+ * Pinned Kaby Lake GuC/HuC firmware names and CSS versions.  The unmodified
+ * binaries are vendored under usr/src/uts/common/io/igfx/firmware, installed
+ * under kernel/firmware/igfx and covered by THIRDPARTYLICENSE.i915.
  */
 typedef struct igfx_fw_expected {
 	igfx_fw_kind_t	ife_kind;

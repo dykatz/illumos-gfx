@@ -492,7 +492,9 @@ Remaining work:
    pinned Kaby Lake image names/versions, CSS-header parsing, bounded
    `firmware_open(9F)` loading, Gen9 WOPCM layout and the opt-in
    `bringup_firmware=1` load/validate probe (no hardware writes; see
-   `docs/gfx/igfx-firmware.md`). Remaining: optional second fixed
+   `docs/gfx/igfx-firmware.md`). The unmodified Kaby Lake images are vendored
+   under `usr/src/uts/common/io/igfx/firmware` with
+   `THIRDPARTYLICENSE.i915`. Remaining: optional second fixed
    engine/render-engine work; firmware DMA/WOPCM upload, GuC startup/HuC
    authentication and recovery; and power/suspend-resume implementation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and

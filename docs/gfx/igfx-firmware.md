@@ -4,20 +4,32 @@ This document records the first implementation phase of the Gate F `igfx`
 GuC/HuC firmware path and the remaining work before any firmware upload or
 GuC/HuC execution can be claimed.
 
-## Scope and provenance
+## Vendored firmware and license
 
-No GPU firmware is vendored, packaged, or redistributed by this repository.
-The driver expects operator-supplied firmware files under the illumos
-`firmware/igfx` module-path directory, loaded through `firmware_open(9F)`:
+The unmodified Kaby Lake GuC/HuC firmware binaries are vendored under
+`usr/src/uts/common/io/igfx/firmware/` and installed under
+`kernel/firmware/igfx/`, where `firmware_open("igfx", ...)` finds them:
 
 - `kbl_guc_70.1.1.bin` — Kaby Lake GuC CSS version 70.1.1
+  - 206,976 bytes
+  - SHA-256 `497bb8b2b90086aa681f90c917e89d7c6299fc096b1d89369d49d24d467a1112`
 - `kbl_huc_4.0.0.bin` — Kaby Lake HuC CSS version 4.0.0
+  - 226,048 bytes
+  - SHA-256 `8bc643aa06a173c2969ac5946e9183544521048985d53e7148b85a898e85d10f`
 
-These names and versions match the Kaby Lake entries in the Linux v6.6
-`i915` firmware selection table, used only as a semantic reference.  The
-operator must record the firmware source revision and confirm redistribution
-terms before any packaging or installation claim; this repository does not
-grant or assume redistribution rights for the binaries.
+The images were taken unmodified from upstream `linux-firmware` (recorded
+source commit `9a2a3333228a853a6e1f0fbb4ce0176335c337df`) and match the
+Kaby Lake entries in the Linux v6.6 `i915` firmware selection table, used
+only as a semantic reference.
+
+They are covered by the Intel GPU firmware license in
+`usr/src/uts/common/io/igfx/firmware/THIRDPARTYLICENSE.i915`, with the
+description `THIRDPARTYLICENSE.i915.descrip` (`INTEL GPU FIRMWARE LICENSE`).
+That license permits redistribution in binary form without modification and
+requires the copyright notice/disclaimer to be reproduced, prohibits
+endorsement and reverse engineering/decompilation/disassembly, and is not
+CDDL. Any firmware update must preserve the unmodified binaries, provenance
+and license notices.
 
 ## Implemented first phase
 
@@ -68,9 +80,9 @@ modules or firmware files.
    GuC action path, verify the HuC status register, and define behavior when
    GuC/HuC is absent, fails to load, or is reset.
 4. **Hardware validation:** require explicitly approved runtime testing with
-   operator-supplied pinned firmware, verify fail-closed behavior for missing,
+   the vendored pinned firmware, verify fail-closed behavior for missing,
    truncated, wrong-version and oversized images, and record register/status
    evidence separately from playback or scheduling claims.
-5. **Provenance/packaging decision:** decide whether any firmware may be
-   redistributed or installed by a package after legal/redistribution review;
-   until then keep it operator-supplied and unpinned by this repository.
+5. **Firmware updates:** if newer Kaby Lake images are published, update the
+   vendored blobs, hashes, expected names/versions and license notices
+   together; do not modify the upstream binaries.

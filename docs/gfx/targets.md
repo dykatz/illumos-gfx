@@ -40,10 +40,11 @@ Observed on the host with read-only commands on 2026-12-31:
   `display@2:text-0`. Preserve a console recovery path before hardware
   modesetting. `igfx` is packaged without a driver alias and does not
   auto-bind.
-- **Firmware:** no GPU firmware is vendored or loaded by this repository. The
-  current path avoids GuC/HuC dependencies; any later firmware requirement
-  must pin version, provenance and redistribution terms. VBT is platform data
-  read and parsed at runtime.
+- **Firmware:** unmodified Kaby Lake GuC/HuC binaries are vendored under
+  `usr/src/uts/common/io/igfx/firmware` and installed under
+  `kernel/firmware/igfx`, covered by `THIRDPARTYLICENSE.i915`. The current
+  fixed blitter path does not upload/use GuC/HuC; VBT is platform data read
+  and parsed at runtime.
 
 ### GPU identity and PCI resources
 

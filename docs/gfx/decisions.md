@@ -377,9 +377,11 @@ acceptance and Gate I ABI stabilization remain open.
   require GuC/HuC firmware for the fixed blitter path. The opt-in
   `bringup_firmware=1` probe pins Kaby Lake `kbl_guc_70.1.1.bin` and
   `kbl_huc_4.0.0.bin`, validates CSS headers and computes the Gen9 WOPCM
-  layout without hardware writes. Firmware is operator-supplied, not vendored
-  or redistributed; DMA upload, GuC/HuC startup/authentication and recovery
-  remain pending (`docs/gfx/igfx-firmware.md`).
+  layout without hardware writes. The unmodified images are vendored under
+  `usr/src/uts/common/io/igfx/firmware`, installed under
+  `kernel/firmware/igfx` and covered by `THIRDPARTYLICENSE.i915`; DMA upload,
+  GuC/HuC startup/authentication and recovery remain pending
+  (`docs/gfx/igfx-firmware.md`).
 - Unprivileged render submission is gated by
   `GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` (provider descriptor version
   5) and otherwise requires `drv_priv(9F)` credentials. `igfx` opts in only

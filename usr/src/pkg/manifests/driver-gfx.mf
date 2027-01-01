@@ -5,6 +5,8 @@ set name=pkg.send.convert.sunw-to-userland value=true
 set name=pkg.summary value="experimental illumos gfx framework"
 set name=org.opensolaris.consolidation value=skel
 set name=variant.arch value=i386
+dir path=kernel/firmware group=sys
+dir path=kernel/firmware/igfx group=sys
 dir path=usr/include
 dir path=usr/include/sys
 dir path=usr/include/sys/gdi
@@ -14,6 +16,8 @@ file path=kernel/drv/$(ARCH64)/gfx
 file path=kernel/drv/$(ARCH64)/igfx
 file path=kernel/drv/gfx.conf
 file path=kernel/drv/igfx.conf
+file path=kernel/firmware/igfx/kbl_guc_70.1.1.bin
+file path=kernel/firmware/igfx/kbl_huc_4.0.0.bin
 # Synthetic test providers are built by the development test harness;
 # they are intentionally not installed or packaged.
 file path=kernel/misc/$(ARCH64)/gdi
@@ -36,5 +40,7 @@ file path=usr/share/man/man1/gfxinfo.1
 # igfx is compile-only until hardware bring-up approval; do not install an
 # automatic driver alias that could displace vgatext on boot.
 license usr/src/pkg/license_files/lic_CDDL license=CDDL
+license usr/src/uts/common/io/igfx/firmware/THIRDPARTYLICENSE.i915 \
+    license=usr/src/uts/common/io/igfx/firmware/THIRDPARTYLICENSE.i915
 link path=usr/lib/$(ARCH64)/libgfx.so target=libgfx.so.1
 link path=usr/lib/libgfx.so target=libgfx.so.1

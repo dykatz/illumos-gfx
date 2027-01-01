@@ -9,9 +9,10 @@
 
 /*
  * Intel Gen9 GuC/HuC firmware image parsing and WOPCM layout helpers.
- * Firmware images are operator-supplied and are not vendored by this
- * repository.  The CSS header format is the public Intel uCode header
- * layout; no Linux implementation code is copied.
+ * Firmware images are vendored under usr/src/uts/common/io/igfx/firmware
+ * and installed under kernel/firmware/igfx; see THIRDPARTYLICENSE.i915.
+ * The CSS header format is the public Intel uCode header layout; no Linux
+ * implementation code is copied.
  */
 
 #ifndef _IGFX_FIRMWARE_H
