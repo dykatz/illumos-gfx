@@ -190,6 +190,7 @@ main(int argc, char *argv[])
 	gdi_ioc_display_commit_t c;
 	gdi_ioc_display_commit_query_t cq;
 	gdi_ioc_display_event_read_t er;
+	gdi_ioc_display_stats_t st;
 	gdi_ioc_sync_query_t sq;
 	gdi_ioc_job_submit_t js;
 	gdi_ioc_bo_create_t bo_core, bo_disp, bo_accel, bo_r, bo_two;
@@ -211,6 +212,7 @@ main(int argc, char *argv[])
 	int rc = EXIT_FAILURE;
 
 	(void) memset(&js, 0, sizeof (js));
+	(void) memset(&st, 0, sizeof (st));
 	page_size = sysconf(_SC_PAGESIZE);
 	if (page_size <= 0)
 		return (EXIT_FAILURE);
@@ -229,7 +231,9 @@ main(int argc, char *argv[])
 	    expect_errno(gdi_display_owner_query(r, &owner), ENOTTY,
 	    "render owner query") != 0 ||
 	    expect_errno(gdi_display_event_read(r, &er), ENOTTY,
-	    "render event read") != 0)
+	    "render event read") != 0 ||
+	    expect_errno(gdi_display_stats(r, &st), ENOTTY,
+	    "render stats") != 0)
 		goto out;
 	set_plane(&c, 0);
 	if (expect_errno(gdi_display_commit(r, &c), ENOTTY,
@@ -978,6 +982,32 @@ main(int argc, char *argv[])
 	}
 	if (gdi_display_event_read(d, &er) != 0 || er.ger_count != 0) {
 		(void) fprintf(stderr, "drained queue not empty\n");
+		goto out;
+	}
+	if (expect_ok(gdi_display_stats(d, &st), "display stats") != 0 ||
+	    st.gdst_size != sizeof (st) ||
+	    st.gdst_version != GDI_DISPLAY_STATS_VERSION ||
+	    st.gdst_topology_generation == 0 ||
+	    st.gdst_active_scanouts != 0 ||
+	    st.gdst_commits_pending != 0 || st.gdst_commits_active != 0 ||
+	    st.gdst_commits_created == 0 ||
+	    st.gdst_commits_completed == 0 ||
+	    st.gdst_commits_failed == 0 ||
+	    st.gdst_power_off_count == 0 ||
+	    st.gdst_events_dropped == 0 ||
+	    st.gdst_event_queue_peak != GDI_DISPLAY_EVENT_QUEUE_MAX) {
+		(void) fprintf(stderr,
+		    "display stats mismatch owner=%u powered=%u active=%u "
+		    "created=%llu completed=%llu failed=%llu "
+		    "poweroff=%llu dropped=%llu peak=%u\n",
+		    st.gdst_owner_present, st.gdst_powered,
+		    st.gdst_active_scanouts,
+		    (unsigned long long)st.gdst_commits_created,
+		    (unsigned long long)st.gdst_commits_completed,
+		    (unsigned long long)st.gdst_commits_failed,
+		    (unsigned long long)st.gdst_power_off_count,
+		    (unsigned long long)st.gdst_events_dropped,
+		    st.gdst_event_queue_peak);
 		goto out;
 	}
 

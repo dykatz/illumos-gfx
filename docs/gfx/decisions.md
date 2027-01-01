@@ -250,6 +250,19 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `POLLIN` for queued events and `POLLERR` after provider withdrawal. Provider
   withdrawal terminalizes commits, releases scanout, clears ownership and
   posts `OWNER_CHANGED`/`DISPLAY_LOST` events.
+- Display role counters are exposed through `GDI_IOC_DISPLAY_STATS` (version
+  1, `gdi_ioc_display_stats_t`, `libgfx` `gdi_display_stats()`): topology
+  generation, owner/power/scanout state, reset count, pending/active commits,
+  commits created/completed/failed, power-off count, revoked leases, dropped
+  events and event-queue high-water mark. No kernel pointers or client
+  identities are exposed.
+- Restricted `igfx` display scope is explicit: only the selected
+  HDMIB/DDI B/transcoder A, 8-bpc progressive HDMI path and EDID modes that
+  fit the firmware GGTT surface range are supported. Unsupported formats,
+  scaling/timing mismatches, non-selected connectors and multi-plane commits
+  fail closed (`ENOTSUP`/`ENOSPC`). Scaling, scrambling, DP/other connectors,
+  additional timings/formats, HDR/VRR and complex topologies remain
+  unsupported rather than placeholder successes.
 
 ## Split-provider topology (Gate E)
 

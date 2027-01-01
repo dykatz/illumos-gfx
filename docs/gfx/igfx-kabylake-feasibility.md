@@ -50,9 +50,15 @@ display restores, zero restore failures/mismatches, zero pipe-off timeouts
 and zero audio readback/selftest failures. Validation exposed a stale/default
 `DSPSTRIDE_A=0x200` while the firmware plane was disabled; display setup now
 derives the minimum aligned stride from `PIPESRC` and logs `display plane
-disabled; using minimum stride=0x1e00` (2025 pages). Full general GPUVM
-isolation/security and full fault-containment matrices remain to be
-validated.
+disabled; using minimum stride=0x1e00` (2025 pages). Display lifecycle
+hardening and observability are implemented pending hardware validation:
+`GDI_IOC_DISPLAY_STATS`/`gdi_display_stats()` expose per-provider counters,
+`gate_e_display` checks stats and event overflow/owner/power/commit behavior,
+and `gate_f_igfx_display_stress` covers repeated modeset/disable/power/reset
+cycles, lease handoff and revocation with active scanout, owner close with
+active scanout, event overflow/recovery and restricted-scope fail-closed
+checks. Full general GPUVM isolation/security and full fault-containment
+matrices remain to be validated.
 Restricted real HDMI modesetting is implemented and hardware-validated;
 visual console/panel recovery remains a manual open item.
 Restricted display-provider registration is implemented and

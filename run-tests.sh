@@ -178,6 +178,9 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_display" \
 		    "$TESTDIR/gate_f_igfx_display.o" \
 		    "$TESTDIR/gate_f_igfx_display.d" \
+		    "$TESTDIR/gate_f_igfx_display_stress" \
+		    "$TESTDIR/gate_f_igfx_display_stress.o" \
+		    "$TESTDIR/gate_f_igfx_display_stress.d" \
 		    "$TESTDIR/gate_f_igfx_scanout" \
 		    "$TESTDIR/gate_f_igfx_scanout.o" \
 		    "$TESTDIR/gate_f_igfx_scanout.d" \

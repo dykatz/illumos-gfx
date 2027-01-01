@@ -153,6 +153,36 @@ typedef struct gdi_ioc_display_audio {
 	uint8_t gda_eld[GDI_DISPLAY_AUDIO_ELD_MAX];
 } gdi_ioc_display_audio_t;
 
+/*
+ * Display role counters for operational observability.  Counters are
+ * per-provider-instance and monotonic except for instantaneous fields
+ * (pending/active commits and active scanouts).  No kernel pointers or
+ * client-identifying data are exposed.
+ */
+#define	GDI_DISPLAY_STATS_VERSION	1
+
+typedef struct gdi_ioc_display_stats {
+	uint32_t gdst_size;
+	uint32_t gdst_version;
+	uint32_t gdst_reserved0;
+	uint32_t gdst_reserved1;
+	uint32_t gdst_topology_generation;
+	uint32_t gdst_owner_present;
+	uint32_t gdst_powered;
+	uint32_t gdst_active_scanouts;
+	uint32_t gdst_reset_count;
+	uint32_t gdst_commits_pending;
+	uint32_t gdst_commits_active;
+	uint32_t gdst_event_queue_peak;
+	uint64_t gdst_commits_created;
+	uint64_t gdst_commits_completed;
+	uint64_t gdst_commits_failed;
+	uint64_t gdst_power_off_count;
+	uint64_t gdst_leases_revoked;
+	uint64_t gdst_events_dropped;
+	uint64_t gdst_reserved64[2];
+} gdi_ioc_display_stats_t;
+
 typedef struct gdi_display_connector_desc {
 	uint32_t gdcd_id;
 	uint32_t gdcd_type;
@@ -455,5 +485,7 @@ typedef struct gdi_ioc_display_event_read {
 	    gdi_ioc_display_modes_t)
 #define	GDI_IOC_DISPLAY_AUDIO		_IOWR('G', 0x60, \
 	    gdi_ioc_display_audio_t)
+#define	GDI_IOC_DISPLAY_STATS		_IOWR('G', 0x64, \
+	    gdi_ioc_display_stats_t)
 
 #endif /* _SYS_GDI_GDI_DISPLAY_H */

@@ -115,7 +115,14 @@ typedef struct gdi_provider_inst {
 	uint64_t gpi_display_owner_gen;
 	boolean_t gpi_display_powered;
 	uint32_t gpi_display_reset_count;
+	uint32_t gpi_display_event_peak;
 	uint32_t gpi_scanout_count;
+	uint64_t gpi_display_commits_created;
+	uint64_t gpi_display_commits_completed;
+	uint64_t gpi_display_commits_failed;
+	uint64_t gpi_display_power_off_count;
+	uint64_t gpi_display_leases_revoked;
+	uint64_t gpi_display_events_dropped;
 	struct gdi_scanout gpi_scanouts[GDI_DISPLAY_MAX_PLANES];
 	struct gdi_display_lease *gpi_display_owner_lease;
 	uint32_t gpi_refcount;
@@ -553,6 +560,7 @@ static int gdi_display_scanout_release_locked(gdi_provider_inst_t *,
 static int gdi_ioc_display_topology(dev_t, intptr_t, int);
 static int gdi_ioc_display_modes(dev_t, intptr_t, int);
 static int gdi_ioc_display_audio(dev_t, intptr_t, int);
+static int gdi_ioc_display_stats(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_acquire(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_release(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_query(dev_t, intptr_t, int);
@@ -5399,6 +5407,8 @@ gdi_display_lease_revoke_locked(gdi_display_lease_t *lease)
 	gdi_display_lease_hold_locked(lease);
 	lease->gdl_state = GDI_DISPLAY_LEASE_STATE_REVOKED;
 	lease->gdl_generation++;
+	if (p != NULL)
+		p->gpi_display_leases_revoked++;
 	if (p != NULL && p->gpi_display_owner_lease == lease) {
 		/*
 		 * Revoking the lease that granted ownership is an ownership
@@ -5522,6 +5532,7 @@ gdi_display_event_post_locked(gdi_provider_inst_t *provider, uint32_t type,
 		seq = ++op->go_event_seq;
 		if (op->go_event_count >= GDI_DISPLAY_EVENT_QUEUE_MAX) {
 			op->go_event_dropped++;
+			provider->gpi_display_events_dropped++;
 			continue;
 		}
 		ev = &op->go_display_events[op->go_event_tail];
@@ -5537,6 +5548,9 @@ gdi_display_event_post_locked(gdi_provider_inst_t *provider, uint32_t type,
 		op->go_event_tail = (op->go_event_tail + 1) %
 		    GDI_DISPLAY_EVENT_QUEUE_MAX;
 		op->go_event_count++;
+		if (op->go_event_count > provider->gpi_display_event_peak)
+			provider->gpi_display_event_peak =
+			    op->go_event_count;
 		pollwakeup(&op->go_event_pollhead, POLLIN);
 	}
 }
@@ -5664,6 +5678,7 @@ gdi_display_commit_terminalize_locked(gdi_display_commit_t *commit,
 	commit->gdc_state = error ? GDI_DISPLAY_STATE_ERROR :
 	    GDI_DISPLAY_STATE_COMPLETED;
 	if (error) {
+		commit->gdc_provider->gpi_display_commits_failed++;
 		gdi_sync_error_locked(commit->gdc_completion_fence);
 		gdi_sync_error_locked(commit->gdc_release_fence);
 		gdi_display_event_post_locked(commit->gdc_provider,
@@ -5697,6 +5712,7 @@ gdi_display_commit_complete_locked(gdi_display_commit_t *commit,
 		return;
 	}
 	commit->gdc_state = GDI_DISPLAY_STATE_COMPLETED;
+	provider->gpi_display_commits_completed++;
 	for (i = 0; i < commit->gdc_plane_count; i++) {
 		plane_id = commit->gdc_state_snapshot.gds_planes[i].
 		    gdsp_plane_id;
@@ -6757,6 +6773,64 @@ gdi_ioc_display_audio(dev_t dev, intptr_t arg, int mode)
 }
 
 static int
+gdi_ioc_display_stats(dev_t dev, intptr_t arg, int mode)
+{
+	gdi_ioc_display_stats_t ent;
+	gdi_display_commit_t *commit;
+	gdi_open_t *op;
+	gdi_provider_inst_t *p;
+	int error;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gdst_size != sizeof (ent) ||
+	    ent.gdst_version != GDI_DISPLAY_STATS_VERSION ||
+	    ent.gdst_reserved0 != 0 || ent.gdst_reserved1 != 0 ||
+	    ent.gdst_reserved64[0] != 0 || ent.gdst_reserved64[1] != 0)
+		return (EINVAL);
+
+	mutex_enter(&gdi_lock);
+	op = gdi_open_find_locked(getminor(dev));
+	error = gdi_open_display_role_locked(op);
+	if (error == 0 && op->go_provider->gpi_withdrawn)
+		error = ENXIO;
+	if (error != 0) {
+		mutex_exit(&gdi_lock);
+		return (error);
+	}
+	p = op->go_provider;
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdst_size = sizeof (ent);
+	ent.gdst_version = GDI_DISPLAY_STATS_VERSION;
+	ent.gdst_topology_generation = gdi_display_topology_gen;
+	ent.gdst_owner_present = p->gpi_display_owner != NULL ? 1U : 0U;
+	ent.gdst_powered = p->gpi_display_powered ? 1U : 0U;
+	ent.gdst_active_scanouts = p->gpi_scanout_count;
+	ent.gdst_reset_count = p->gpi_display_reset_count;
+	ent.gdst_event_queue_peak = p->gpi_display_event_peak;
+	ent.gdst_commits_created = p->gpi_display_commits_created;
+	ent.gdst_commits_completed = p->gpi_display_commits_completed;
+	ent.gdst_commits_failed = p->gpi_display_commits_failed;
+	ent.gdst_power_off_count = p->gpi_display_power_off_count;
+	ent.gdst_leases_revoked = p->gpi_display_leases_revoked;
+	ent.gdst_events_dropped = p->gpi_display_events_dropped;
+	for (commit = list_head(&gdi_display_commits); commit != NULL;
+	    commit = list_next(&gdi_display_commits, commit)) {
+		if (commit->gdc_provider != p)
+			continue;
+		if (commit->gdc_state == GDI_DISPLAY_STATE_PENDING)
+			ent.gdst_commits_pending++;
+		else if (commit->gdc_state == GDI_DISPLAY_STATE_ACTIVE)
+			ent.gdst_commits_active++;
+	}
+	mutex_exit(&gdi_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+static int
 gdi_ioc_display_owner_acquire(dev_t dev, intptr_t arg, int mode)
 {
 	gdi_ioc_display_owner_t ent;
@@ -7556,6 +7630,7 @@ gdi_ioc_display_commit(dev_t dev, intptr_t arg, int mode)
 	ASSERT(handle != 0);
 	list_insert_tail(&gdi_display_commits, commit);
 	gdi_display_commit_count++;
+	p->gpi_display_commits_created++;
 	gdh->gdh_commit = commit;
 	gdh->gdh_open = op;
 	gdh->gdh_handle = handle;
@@ -7752,6 +7827,7 @@ gdi_ioc_display_set_power(dev_t dev, intptr_t arg, int mode)
 	}
 	gdi_display_commits_terminalize_provider_locked(p);
 	p->gpi_display_powered = B_FALSE;
+	p->gpi_display_power_off_count++;
 	gdi_display_event_post_locked(p, GDI_DISPLAY_EVENT_POWER,
 	    p->gpi_display_owner_gen, 0, 0);
 	gdi_job_progress_locked();
@@ -9015,6 +9091,8 @@ gdi_core_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gdi_ioc_display_modes(dev, arg, mode));
 	if (cmd == GDI_IOC_DISPLAY_AUDIO)
 		return (gdi_ioc_display_audio(dev, arg, mode));
+	if (cmd == GDI_IOC_DISPLAY_STATS)
+		return (gdi_ioc_display_stats(dev, arg, mode));
 	if (cmd == GDI_IOC_ACCEL_DELEGATE_CREATE)
 		return (gdi_ioc_accel_delegation_create(dev, arg, mode));
 	if (cmd == GDI_IOC_ACCEL_DELEGATE_QUERY)

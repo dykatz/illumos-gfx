@@ -42,6 +42,7 @@ SYMBOL_VERSION GDI_1.0 {
         gdi_display_topology;
         gdi_display_modes;
         gdi_display_audio;
+        gdi_display_stats;
         gdi_display_owner_acquire;
         gdi_display_owner_release;
         gdi_display_owner_query;

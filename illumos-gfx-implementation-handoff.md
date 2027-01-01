@@ -404,7 +404,14 @@ audio readback/selftest failures. Validation exposed a stale/default
 `DSPSTRIDE_A=0x200` while the firmware plane was disabled; display setup now
 derives the minimum aligned stride from `PIPESRC` (`display plane disabled;
 using minimum stride=0x1e00`, 2025 pages). Host cleanup left only product
-`gfx`/`gdi` loaded. Read-only
+`gfx`/`gdi` loaded. Display lifecycle hardening and observability are
+implemented pending hardware validation: `GDI_IOC_DISPLAY_STATS` exposes
+per-provider display counters via `libgfx` `gdi_display_stats()`,
+`gate_e_display` checks stats plus event overflow/owner/power/commit
+behavior, and `gate_f_igfx_display_stress` covers repeated modeset/disable/
+power/reset cycles, lease handoff/revocation with active scanout, owner close
+with active scanout, event overflow/recovery and restricted-scope fail-closed
+checks. Read-only
 VBT/OpRegion discovery was then implemented and runtime-validated: the probe
 maps the ACPI OpRegion at the raw ASLS offset, parses VBT version 100 / BDB
 version 209 and enumerates the child-device table (DPA, HDMIB, DPC, DPD and

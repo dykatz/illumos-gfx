@@ -729,6 +729,24 @@ gdi_display_audio(int fd, uint32_t connector_id,
 }
 
 int
+gdi_display_stats(int fd, gdi_ioc_display_stats_t *out)
+{
+	gdi_ioc_display_stats_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gdst_size = sizeof (ent);
+	ent.gdst_version = GDI_DISPLAY_STATS_VERSION;
+	if (ioctl(fd, GDI_IOC_DISPLAY_STATS, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
 gdi_display_owner_acquire(int fd, uint32_t flags,
     gdi_ioc_display_owner_t *out)
 {

@@ -2,11 +2,12 @@
 
 Status: **PARTIAL** — the Intel integrated target is selected for preliminary
 Gate F work and has restricted accelerator runtime validation plus read-only
-VBT/OpRegion topology enumeration on hardware. A restricted display-provider
-registration/topology path is also hardware-validated; no display modesetting
-or scanout validation has been performed. NVIDIA,
-VirtualBox and ARM targets remain BLOCKED on unavailable
-hardware/configuration selection.
+VBT/OpRegion topology enumeration on hardware. Restricted display-provider
+registration/topology, EDID mode discovery, HDMIB/DDI B/transcoder A scanout,
+modesetting, hotplug, recovery and combined display/accelerator lifecycle are
+hardware-validated on the restricted path. Visual verification of the
+alternate 1366x768 mode remains open; NVIDIA, VirtualBox and ARM targets remain
+BLOCKED on unavailable hardware/configuration selection.
 
 | Provider | Selection | Status |
 | --- | --- | --- |
@@ -251,7 +252,12 @@ display restores, zero restore failures/mismatches, zero pipe-off timeouts and
 zero audio readback/selftest failures. Validation exposed a stale/default
 `DSPSTRIDE_A=0x200` while the firmware plane was disabled; display setup now
 derives the minimum aligned stride from `PIPESRC` (`display plane disabled;
-using minimum stride=0x1e00`, 2025 pages). The host
+using minimum stride=0x1e00`, 2025 pages). Display lifecycle hardening and
+observability are implemented pending hardware validation:
+`GDI_IOC_DISPLAY_STATS`/`gdi_display_stats()` expose counters, and
+`gate_f_igfx_display_stress` covers repeated modeset/disable/power/reset
+cycles, lease handoff/revocation with active scanout, owner close with active
+scanout, event overflow/recovery and restricted-scope fail-closed checks. The host
 was left unbound with `igfx` unloaded and no alias; the script removes its
 temporary artifacts and Gate F test binaries on exit. `./run-tests.sh` remains
 synthetic evidence only unless run with `--igfx` under explicit approval.

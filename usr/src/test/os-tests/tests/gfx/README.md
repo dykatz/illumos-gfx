@@ -23,7 +23,8 @@ temporarily binds the Intel `igfx` driver with `bringup_selftest=1`,
 `bringup_provider=1` and `bringup_display=1` (VBT/OpRegion discovery,
 restricted display-provider topology and restricted HDMIB scanout commit
 path), runs `gate_f_igfx_provider`, `gate_f_igfx_job`,
-`gate_f_igfx_isolation`, `gate_f_igfx_display`, `gate_f_igfx_modes`,
+`gate_f_igfx_isolation`, `gate_f_igfx_display`,
+`gate_f_igfx_display_stress`, `gate_f_igfx_modes`,
 `gate_f_igfx_modeset`,
 `gate_f_igfx_hotplug`, `gate_f_igfx_scanout`, `gate_f_igfx_recovery` and
 `gate_f_igfx_combined` on the
@@ -86,6 +87,7 @@ make
 
 `gate_f_igfx_provider`, `gate_f_igfx_job` and `gate_f_igfx_isolation` require
 an attached igfx device with `bringup_provider=1`; `gate_f_igfx_display`,
+`gate_f_igfx_display_stress`,
 `gate_f_igfx_modes`, `gate_f_igfx_audio`, `gate_f_igfx_modeset`,
 `gate_f_igfx_hotplug`, `gate_f_igfx_scanout`, `gate_f_igfx_recovery` and
 `gate_f_igfx_combined` require `bringup_display=1` (combined also requires
@@ -100,6 +102,7 @@ individually by passing their render or display node explicitly:
 ./gate_f_igfx_job /dev/gfx/render0
 ./gate_f_igfx_isolation /dev/gfx/render0
 ./gate_f_igfx_display /dev/gfx/display0
+./gate_f_igfx_display_stress /dev/gfx/display0
 ./gate_f_igfx_modes /dev/gfx/display0
 ./gate_f_igfx_audio /dev/gfx/display0
 ./gate_f_igfx_modeset /dev/gfx/display0
@@ -389,6 +392,16 @@ is restricted: a read-only GMBUS EDID probe may mark connectors `CONNECTED`,
 otherwise status is `UNKNOWN`; commit requests fail closed with `ENOTSUP`,
 and no scanout/modesetting is claimed. It requires hardware and
 `bringup_display=1`; it is not `I02`/`C10` evidence.
+
+### Gate F igfx display lifecycle stress and observability
+
+`gate_f_igfx_display_stress` exercises repeated modeset/disable, power-off/on
+and reset cycles, lease-mediated ownership handoff with active scanout followed
+by creator revocation, owner close with active scanout, event queue overflow
+and recovery, restricted-scope fail-closed checks, and the
+`GDI_IOC_DISPLAY_STATS` counters through `gdi_display_stats()`. It requires
+hardware and `bringup_display=1`; runtime validation is pending explicit
+approval.
 
 ### Gate F igfx restricted BO job execution
 
