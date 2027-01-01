@@ -399,4 +399,221 @@
 #define	IGFX_AUD_FREQ_CNTRL		0x65900U
 #define	IGFX_AUDIO_TRANS_A		0U
 
+/*
+ * Gen9.5 universal plane, cursor, scaler, color, HDMI/HDR and link
+ * definitions.  These follow the public Gen9.5 PRM layout and the Linux i915
+ * register naming only as a semantic cross-check; all programming is native
+ * illumos DDI/DKI.
+ */
+#define	IGFX_PLANE_CTL(pipe, plane)	\
+	(0x70180U + ((uint32_t)(pipe) * 0x1000U) + ((uint32_t)(plane) * 0x100U))
+#define	IGFX_PLANE_STRIDE(pipe, plane)	\
+	(0x70188U + ((uint32_t)(pipe) * 0x1000U) + ((uint32_t)(plane) * 0x100U))
+#define	IGFX_PLANE_POS(pipe, plane)	\
+	(0x7018cU + ((uint32_t)(pipe) * 0x1000U) + ((uint32_t)(plane) * 0x100U))
+#define	IGFX_PLANE_SIZE(pipe, plane)	\
+	(0x70190U + ((uint32_t)(pipe) * 0x1000U) + ((uint32_t)(plane) * 0x100U))
+#define	IGFX_PLANE_SURF(pipe, plane)	\
+	(0x7019cU + ((uint32_t)(pipe) * 0x1000U) + ((uint32_t)(plane) * 0x100U))
+#define	IGFX_PLANE_OFFSET(pipe, plane)	\
+	(0x701a4U + ((uint32_t)(pipe) * 0x1000U) + ((uint32_t)(plane) * 0x100U))
+#define	IGFX_PLANE_KEYVAL(pipe, plane)	\
+	(0x70194U + ((uint32_t)(pipe) * 0x1000U) + ((uint32_t)(plane) * 0x100U))
+#define	IGFX_PLANE_KEYMSK(pipe, plane)	\
+	(0x70198U + ((uint32_t)(pipe) * 0x1000U) + ((uint32_t)(plane) * 0x100U))
+#define	IGFX_PLANE_KEYMAX(pipe, plane)	\
+	(0x701a0U + ((uint32_t)(pipe) * 0x1000U) + ((uint32_t)(plane) * 0x100U))
+#define	IGFX_PLANE_SURFLIVE(pipe, plane)	\
+	(0x701acU + ((uint32_t)(pipe) * 0x1000U) + ((uint32_t)(plane) * 0x100U))
+
+#define	IGFX_PLANE_CTL_ENABLE		(1U << 31)
+#define	IGFX_PLANE_CTL_PIPE_GAMMA_ENABLE	(1U << 30)
+#define	IGFX_PLANE_CTL_PIPE_CSC_ENABLE	(1U << 23)
+#define	IGFX_PLANE_CTL_FORMAT_MASK	(0xfU << 24)
+#define	IGFX_PLANE_CTL_FORMAT_YUV422	(0U << 24)
+#define	IGFX_PLANE_CTL_FORMAT_XRGB2101010	(2U << 24)
+#define	IGFX_PLANE_CTL_FORMAT_XRGB8888	(4U << 24)
+#define	IGFX_PLANE_CTL_FORMAT_XRGB16161616F	(6U << 24)
+#define	IGFX_PLANE_CTL_FORMAT_XYUV	(8U << 24)
+#define	IGFX_PLANE_CTL_ORDER_RGBX	(1U << 20)
+#define	IGFX_PLANE_CTL_YUV_TO_RGB_CSC_FORMAT_BT709	(1U << 18)
+#define	IGFX_PLANE_CTL_YUV_RANGE_CORRECTION_DISABLE	(1U << 28)
+#define	IGFX_PLANE_CTL_TILED_MASK	(7U << 10)
+#define	IGFX_PLANE_CTL_TILED_LINEAR	(0U << 10)
+#define	IGFX_PLANE_CTL_TILED_X		(1U << 10)
+#define	IGFX_PLANE_CTL_TILED_Y		(4U << 10)
+#define	IGFX_PLANE_CTL_TILED_YF		(5U << 10)
+#define	IGFX_PLANE_CTL_ALPHA_MASK	(3U << 4)
+#define	IGFX_PLANE_CTL_ALPHA_DISABLE	(0U << 4)
+#define	IGFX_PLANE_CTL_ALPHA_SW_PREMULTIPLY	(2U << 4)
+#define	IGFX_PLANE_CTL_ALPHA_HW_PREMULTIPLY	(3U << 4)
+#define	IGFX_PLANE_CTL_ROTATE_MASK	3U
+#define	IGFX_PLANE_CTL_ROTATE_0		0U
+#define	IGFX_PLANE_CTL_ROTATE_90	1U
+#define	IGFX_PLANE_CTL_ROTATE_180	2U
+#define	IGFX_PLANE_CTL_ROTATE_270	3U
+#define	IGFX_PLANE_CTL_FLIP_HORIZONTAL	(1U << 8)
+#define	IGFX_PLANE_STRIDE_SHIFT		6U
+#define	IGFX_PLANE_STRIDE_MASK		0xfffU
+#define	IGFX_PLANE_POS_Y_SHIFT		16U
+#define	IGFX_PLANE_POS_X_MASK		0xffffU
+#define	IGFX_PLANE_SIZE_Y_SHIFT		16U
+#define	IGFX_PLANE_SIZE_X_MASK		0xffffU
+#define	IGFX_PLANE_OFFSET_Y_SHIFT	16U
+#define	IGFX_PLANE_OFFSET_X_MASK	0xffffU
+#define	IGFX_PLANE_KEYMSK_ALPHA_ENABLE	(1U << 31)
+#define	IGFX_PLANE_KEYMAX_ALPHA_SHIFT	24U
+#define	IGFX_PLANE_KEYMAX_ALPHA_MASK	(0xffU << 24)
+
+#define	IGFX_CUR_CNTR(pipe)		\
+	(0x70080U + ((uint32_t)(pipe) * 0x1000U))
+#define	IGFX_CUR_BASE(pipe)		\
+	(0x70084U + ((uint32_t)(pipe) * 0x1000U))
+#define	IGFX_CUR_POS(pipe)		\
+	(0x70088U + ((uint32_t)(pipe) * 0x1000U))
+#define	IGFX_CUR_SURFLIVE(pipe)		\
+	(0x700acU + ((uint32_t)(pipe) * 0x1000U))
+
+#define	IGFX_CURSOR_ENABLE		(1U << 31)
+#define	IGFX_CURSOR_FORMAT_MASK		(7U << 24)
+#define	IGFX_CURSOR_FORMAT_2C		(0U << 24)
+#define	IGFX_CURSOR_FORMAT_ARGB	(4U << 24)
+#define	IGFX_CURSOR_FORMAT_XRGB	(5U << 24)
+#define	IGFX_CURSOR_STRIDE_MASK		(3U << 28)
+#define	IGFX_CURSOR_STRIDE_256		(0U << 28)
+#define	IGFX_CURSOR_STRIDE_512		(1U << 28)
+#define	IGFX_CURSOR_STRIDE_1024		(2U << 28)
+#define	IGFX_CURSOR_STRIDE_2048		(3U << 28)
+#define	IGFX_CURSOR_MODE_MASK		0x27U
+#define	IGFX_CURSOR_MODE_64_ARGB	(0x20U | 0x07U)
+#define	IGFX_CURSOR_MODE_128_ARGB	(0x20U | 0x02U)
+#define	IGFX_CURSOR_MODE_256_ARGB	(0x20U | 0x03U)
+#define	IGFX_CURSOR_ROTATE_180		(1U << 15)
+#define	IGFX_CURSOR_POS_Y_SHIFT		16U
+#define	IGFX_CURSOR_POS_Y_MASK		0x7fffU
+#define	IGFX_CURSOR_POS_X_MASK		0x7fffU
+#define	IGFX_CURSOR_POS_Y_SIGN		(1U << 31)
+#define	IGFX_CURSOR_POS_X_SIGN		(1U << 15)
+
+/*
+ * Gen9 pipe scalers.  Scaler 1 is normally bound to the primary plane and
+ * scaler 2 to the sprite/overlay plane.
+ */
+#define	IGFX_PS_CTRL(pipe, id)		\
+	(0x68180U + ((uint32_t)(pipe) * 0x800U) + ((uint32_t)(id) * 0x100U))
+#define	IGFX_PS_WIN_POS(pipe, id)	\
+	(0x68170U + ((uint32_t)(pipe) * 0x800U) + ((uint32_t)(id) * 0x100U))
+#define	IGFX_PS_WIN_SZ(pipe, id)	\
+	(0x68174U + ((uint32_t)(pipe) * 0x800U) + ((uint32_t)(id) * 0x100U))
+#define	IGFX_PS_VSCALE(pipe, id)	\
+	(0x68184U + ((uint32_t)(pipe) * 0x800U) + ((uint32_t)(id) * 0x100U))
+#define	IGFX_PS_HSCALE(pipe, id)	\
+	(0x68190U + ((uint32_t)(pipe) * 0x800U) + ((uint32_t)(id) * 0x100U))
+#define	IGFX_PS_VPHASE(pipe, id)	\
+	(0x68188U + ((uint32_t)(pipe) * 0x800U) + ((uint32_t)(id) * 0x100U))
+#define	IGFX_PS_HPHASE(pipe, id)	\
+	(0x68194U + ((uint32_t)(pipe) * 0x800U) + ((uint32_t)(id) * 0x100U))
+#define	IGFX_PS_CTRL_ENABLE		(1U << 31)
+#define	IGFX_PS_CTRL_MODE_MASK		(3U << 28)
+#define	IGFX_PS_CTRL_MODE_DYN		(0U << 28)
+#define	IGFX_PS_CTRL_MODE_HQ		(1U << 28)
+#define	IGFX_PS_CTRL_FILTER_MASK	(3U << 23)
+#define	IGFX_PS_CTRL_FILTER_MEDIUM	(0U << 23)
+#define	IGFX_PS_CTRL_FILTER_PROGRAMMED	(1U << 23)
+#define	IGFX_PS_CTRL_FILTER_BILINEAR	(3U << 23)
+#define	IGFX_PS_CTRL_PIPE_GAMMA_DISABLE	(1U << 13)
+#define	IGFX_PS_WIN_POS_X_SHIFT		16U
+#define	IGFX_PS_WIN_POS_Y_MASK		0xffffU
+#define	IGFX_PS_WIN_SZ_X_SHIFT		16U
+#define	IGFX_PS_WIN_SZ_Y_MASK		0xffffU
+#define	IGFX_PS_SCALE_FRAC_BITS		16U
+#define	IGFX_PS_SCALE_FRAC_MASK		0xffffU
+#define	IGFX_PS_PHASE_SHIFT		16U
+#define	IGFX_PS_PHASE_MASK		0x7fffU
+
+/*
+ * HDMI DIP / HDR static metadata and AVI InfoFrame helpers.
+ */
+#define	IGFX_HSW_VIDEO_DIP_VS_DATA(trans)	\
+	(0x60260U + ((uint32_t)(trans) * 0x1000U))
+#define	IGFX_HSW_VIDEO_DIP_GMP_DATA(trans)	\
+	(0x602e0U + ((uint32_t)(trans) * 0x1000U))
+#define	IGFX_HSW_VIDEO_DIP_VSC_DATA(trans)	\
+	(0x60320U + ((uint32_t)(trans) * 0x1000U))
+#define	IGFX_VIDEO_DIP_ENABLE_VS		(1U << 11)
+#define	IGFX_VIDEO_DIP_ENABLE_GMP		(1U << 19)
+#define	IGFX_VIDEO_DIP_ENABLE_VSC		(1U << 21)
+
+#define	IGFX_TRANS_DDI_BPC_10		(1U << 20)
+#define	IGFX_TRANS_DDI_BPC_12		(3U << 20)
+#define	IGFX_TRANS_DDI_MODE_SELECT_DP_SST	(2U << 24)
+#define	IGFX_TRANS_DDI_MODE_SELECT_DP_MST	(3U << 24)
+#define	IGFX_TRANS_DDI_HDMI_SCRAMBLING	(1U << 0)
+#define	IGFX_TRANS_DDI_HDMI_SCRAMBLER_CTS_ENABLE	(1U << 7)
+#define	IGFX_TRANS_DDI_HDMI_SCRAMBLER_RESET_FREQ	(1U << 6)
+#define	IGFX_TRANS_DDI_HIGH_TMDS_CHAR_RATE	(1U << 4)
+#define	IGFX_TRANS_DDI_PORT_WIDTH_MASK		(7U << 1)
+#define	IGFX_TRANS_DDI_PORT_WIDTH(width)	(((uint32_t)(width) - 1U) << 1)
+#define	IGFX_TRANS_DDI_DP_VC_PAYLOAD_ALLOC	(1U << 8)
+#define	IGFX_TRANS_DDI_MST_TRANSPORT_SELECT_MASK	(3U << 10)
+#define	IGFX_TRANS_DDI_MST_TRANSPORT_SELECT(x)	(((uint32_t)(x) & 3U) << 10)
+
+#define	IGFX_DP_TP_CTL_MODE_MST		(1U << 1)
+#define	IGFX_DP_TP_CTL_MODE_SST		(0U << 1)
+#define	IGFX_DP_TP_CTL_LINK_TRAIN_MASK	(3U << 28)
+#define	IGFX_DP_TP_CTL_LINK_TRAIN_NORMAL	(0U << 28)
+#define	IGFX_DP_TP_CTL_LINK_TRAIN_PATTERN_1	(1U << 28)
+#define	IGFX_DP_TP_CTL_LINK_TRAIN_PATTERN_2	(2U << 28)
+#define	IGFX_DP_TP_CTL_LINK_TRAIN_IDLE	(3U << 28)
+
+/* DPCD/AUX window and link-training state used by the DP/eDP path. */
+#define	IGFX_DP_AUX_CH_CTL(port)	(0x64010U + ((uint32_t)(port) * 0x100U))
+#define	IGFX_DP_AUX_CH_DATA(port, i)	\
+	(0x64014U + ((uint32_t)(port) * 0x100U) + ((uint32_t)(i) * 4U))
+#define	IGFX_DP_AUX_CH_CTL_SEND_BUSY	(1U << 31)
+#define	IGFX_DP_AUX_CH_CTL_DONE		(1U << 30)
+#define	IGFX_DP_AUX_CH_CTL_INTERRUPT_STATUS	(1U << 29)
+#define	IGFX_DP_AUX_CH_CTL_REPLY_BYTES_SHIFT	20U
+#define	IGFX_DP_AUX_CH_CTL_REPLY_BYTES_MASK	(0x1fU << 20U)
+#define	IGFX_DP_AUX_CH_CTL_MSG_LEN_SHIFT	12U
+#define	IGFX_DP_AUX_CH_CTL_MSG_LEN_MASK	(0x1fU << 12U)
+#define	IGFX_DP_AUX_CH_CTL_AUX_IO	(1U << 11)
+#define	IGFX_DP_AUX_CH_CTL_CMD_SHIFT	8U
+#define	IGFX_DP_AUX_CH_CTL_CMD_MASK	(0x7U << 8U)
+#define	IGFX_DP_AUX_CH_CTL_ADDR_ONLY	(1U << 7)
+#define	IGFX_DP_AUX_CH_CTL_ADDR_SHIFT	0U
+#define	IGFX_DP_AUX_CH_CTL_ADDR_MASK	0xfffffU
+#define	IGFX_DP_AUX_CH_CTL_CMD_I2C	0U
+#define	IGFX_DP_AUX_CH_CTL_CMD_NATIVE	4U
+#define	IGFX_DP_AUX_CH_CTL_CMD_NATIVE_WRITE	5U
+#define	IGFX_DPCD_LINK_BW_SET		0x00100U
+#define	IGFX_DPCD_LANE_COUNT_SET	0x00101U
+#define	IGFX_DPCD_TRAINING_PATTERN_SET	0x00102U
+#define	IGFX_DPCD_TRAINING_LANE0_SET	0x00103U
+#define	IGFX_DPCD_LANE0_1_STATUS	0x00202U
+#define	IGFX_DPCD_LANE2_3_STATUS	0x00203U
+#define	IGFX_DPCD_LANE_ALIGN_STATUS	0x00204U
+#define	IGFX_DPCD_SINK_COUNT		0x00200U
+#define	IGFX_DPCD_DPCD_REV		0x00000U
+#define	IGFX_DPCD_MAX_LINK_RATE		0x00001U
+#define	IGFX_DPCD_MAX_LANE_COUNT	0x00002U
+#define	IGFX_DPCD_MSTM_CAP		0x00021U
+#define	IGFX_DPCD_MSTM_CTRL		0x00111U
+#define	IGFX_DPCD_PAYLOAD_ALLOCATE_SET	0x001c0U
+#define	IGFX_DPCD_DSC_SUPPORT		0x00060U
+#define	IGFX_DPCD_DSC_ENABLE		0x00160U
+#define	IGFX_DPCD_DSC_PPS(x)		(0x00161U + ((x) * 4U))
+
+/* VRR / SCDC registers. */
+#define	IGFX_TRANS_VRR_CTL(trans)	\
+	(0x60500U + ((uint32_t)(trans) * 0x1000U))
+#define	IGFX_TRANS_VRR_CTL_ENABLE	(1U << 0)
+#define	IGFX_TRANS_VRR_CTL_VBLANK	(1U << 1)
+#define	IGFX_SCDC_CTL			0x00000U
+#define	IGFX_SCDC_TMDS_CONFIG		0x00020U
+#define	IGFX_SCDC_SCRAMBLING_ENABLE	(1U << 0)
+#define	IGFX_SCDC_TMDS_BIT_CLOCK_RATIO_BY_40	(1U << 1)
+#define	IGFX_SCDC_CTL_ENABLE		(1U << 0)
+
+
 #endif /* _IGFX_REG_H */

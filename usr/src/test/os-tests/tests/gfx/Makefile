@@ -12,6 +12,7 @@ PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault gate_c_baseline \
 	gate_f_igfx_display \
 	gate_f_igfx_display_full \
 	gate_f_igfx_display_stress \
+	gate_f_igfx_display_features \
 	gate_f_igfx_scanout \
 	gate_f_igfx_recovery \
 	gate_f_igfx_modes \
@@ -30,6 +31,7 @@ OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o \
 	gate_f_igfx_job.o gate_f_igfx_isolation.o \
 	gate_f_igfx_display.o gate_f_igfx_display_full.o \
 	gate_f_igfx_display_stress.o \
+	gate_f_igfx_display_features.o \
 	gate_f_igfx_scanout.o \
 	gate_f_igfx_recovery.o gate_f_igfx_modes.o gate_f_igfx_edid.o \
 	gate_f_igfx_audio.o gate_f_igfx_modeset.o \
@@ -115,6 +117,9 @@ gate_f_igfx_display_full: gate_f_igfx_display_full.o
 
 gate_f_igfx_display_stress: gate_f_igfx_display_stress.o
 	$(LINK.c) -o $@ gate_f_igfx_display_stress.o $(LDLIBS)
+
+gate_f_igfx_display_features: gate_f_igfx_display_features.o
+	$(LINK.c) -o $@ gate_f_igfx_display_features.o $(LDLIBS)
 
 gate_f_igfx_scanout: gate_f_igfx_scanout.o
 	$(LINK.c) -o $@ gate_f_igfx_scanout.o $(LDLIBS)

@@ -49,5 +49,6 @@ pics/
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_isolation
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_display_stress
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_display_full
+/usr/src/test/os-tests/tests/gfx/gate_f_igfx_display_features
 /usr/src/test/os-tests/tests/gfx/*.d
 /usr/src/test/os-tests/tests/gfx/.deps.mk

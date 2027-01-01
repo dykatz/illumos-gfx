@@ -184,6 +184,9 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_display_stress" \
 		    "$TESTDIR/gate_f_igfx_display_stress.o" \
 		    "$TESTDIR/gate_f_igfx_display_stress.d" \
+		    "$TESTDIR/gate_f_igfx_display_features" \
+		    "$TESTDIR/gate_f_igfx_display_features.o" \
+		    "$TESTDIR/gate_f_igfx_display_features.d" \
 		    "$TESTDIR/gate_f_igfx_scanout" \
 		    "$TESTDIR/gate_f_igfx_scanout.o" \
 		    "$TESTDIR/gate_f_igfx_scanout.d" \
@@ -948,6 +951,7 @@ run_igfx_tests()
 	fi
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_display_full" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_display_features" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_display_stress" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_audio" "$IGFX_DISPLAY_NODE"
@@ -983,6 +987,7 @@ run_igfx_tests()
 	audio_fail_before=$(dmesg 2>/dev/null | grep -Ec 'igfx: audio (selftest (enable|disable) failed|enable readback failed|disable readback failed)' || true)
 	igfx_setup display-only
 	"$TESTDIR/gate_f_igfx_display" "$IGFX_DISPLAY_NODE"
+	"$TESTDIR/gate_f_igfx_display_features" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_audio" "$IGFX_DISPLAY_NODE"
 	"$TESTDIR/gate_f_igfx_modeset" "$IGFX_DISPLAY_NODE"

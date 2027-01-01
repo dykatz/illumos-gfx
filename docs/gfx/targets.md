@@ -265,3 +265,17 @@ zero pipe-off timeouts and zero audio readback/selftest failures. The host
 was left unbound with `igfx` unloaded and no alias; the script removes its
 temporary artifacts and Gate F test binaries on exit. `./run-tests.sh` remains
 synthetic evidence only unless run with `--igfx` under explicit approval.
+
+
+## Expanded display breadth implementation checkpoint
+
+The `igfx` display path now includes per-head/per-plane backend state, three
+planes per head (primary/sprite/cursor), multi-head resource assignment,
+universal-plane/cursor/scaler/rotation/alpha/z-order programming, extended
+RGB/YCbCr format encodings, expanded EDID/CEA/DisplayID capability discovery,
+generalized AVI/GCP/HDR DIP generation, VRR gating and DP/eDP/MST/DSC
+capability-gated helpers. `gate_f_igfx_display_features` exercises the new
+topology and multi-plane commit path. Static validation passed; hardware
+runtime validation of the expanded display breadth is pending and is not yet
+`I02`/`C10` evidence. The T24C550 1366x768 visual artifact and HDMI
+audio/audiohd playback remain open.

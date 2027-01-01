@@ -1013,3 +1013,16 @@ record: commit, target profile, provider role scope, firmware state, test
 command, seed (if any), expected output, observed result, logs, and
 PASS/FAIL/BLOCKED/UNSUPPORTED status. Synthetic `vgfx` results do not count as
 Gate F evidence.
+
+
+## Expanded display breadth implementation checkpoint
+
+Implemented but not yet hardware-validated: per-head/per-plane display backend
+state, three planes per head, multi-head pipe/transcoder/DPLL assignment,
+Gen9.5 universal-plane and cursor programming, scaler/rotation/alpha/z-order,
+extended RGB/YCbCr formats, generalized HDMI AVI/GCP/HDR DIP generation,
+expanded EDID/CEA/DisplayID capability parsing, VRR capability gating and
+DP/eDP/MST/DSC programming helpers. `gate_f_igfx_display_features` was added
+for runtime validation of the new topology and multi-plane path. Static
+validation passed (`cstyle`, `smatch`, kernel install and test builds); hardware
+runtime validation is pending.

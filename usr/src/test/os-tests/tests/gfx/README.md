@@ -24,8 +24,8 @@ temporarily binds the Intel `igfx` driver with `bringup_selftest=1`,
 restricted display-provider topology and restricted HDMIB scanout commit
 path), runs `gate_f_igfx_provider`, `gate_f_igfx_job`,
 `gate_f_igfx_isolation`, `gate_f_igfx_display`,
-`gate_f_igfx_display_stress`, `gate_f_igfx_modes`,
-`gate_f_igfx_modeset`,
+`gate_f_igfx_display_stress`, `gate_f_igfx_display_features`,
+`gate_f_igfx_modes`, `gate_f_igfx_modeset`,
 `gate_f_igfx_hotplug`, `gate_f_igfx_scanout`, `gate_f_igfx_recovery` and
 `gate_f_igfx_combined` on the
 newly attached render/display nodes, removes
@@ -88,7 +88,7 @@ make
 `gate_f_igfx_provider`, `gate_f_igfx_job` and `gate_f_igfx_isolation` require
 an attached igfx device with `bringup_provider=1`; `gate_f_igfx_display`,
 `gate_f_igfx_display_stress`,
-`gate_f_igfx_modes`, `gate_f_igfx_audio`, `gate_f_igfx_modeset`,
+`gate_f_igfx_display_features`, `gate_f_igfx_modes`, `gate_f_igfx_audio`, `gate_f_igfx_modeset`,
 `gate_f_igfx_hotplug`, `gate_f_igfx_scanout`, `gate_f_igfx_recovery` and
 `gate_f_igfx_combined` require `bringup_display=1` (combined also requires
 `bringup_provider=1`), and
@@ -103,6 +103,7 @@ individually by passing their render or display node explicitly:
 ./gate_f_igfx_isolation /dev/gfx/render0
 ./gate_f_igfx_display /dev/gfx/display0
 ./gate_f_igfx_display_stress /dev/gfx/display0
+./gate_f_igfx_display_features /dev/gfx/display0
 ./gate_f_igfx_modes /dev/gfx/display0
 ./gate_f_igfx_audio /dev/gfx/display0
 ./gate_f_igfx_modeset /dev/gfx/display0
@@ -320,8 +321,9 @@ full, repeated-full and display-only cycles.
 fields and flags, requires at least one connected connector to expose a
 preferred EDID detailed timing, and checks invalid-connector, malformed-header
 and wrong-node rejection. The igfx provider parses EDID base-block detailed
-timings (progressive digital-separate-sync descriptors) into a bounded mode
-list; standard/inferred timings and extension blocks are not synthesized.
+timings, CEA-861/CTA VICs, standard-timing table entries, DisplayID type I
+detailed timings and HDMI/CEA capability blocks (deep color, YCbCr, HDR
+static metadata, SCDC/HDMI 2.0 and VRR) into a bounded mode/capability list.
 Mode discovery is the first P0.2 step; PLL/HDMI modesetting is still pending.
 
 ### Gate F igfx scanout recovery
@@ -401,20 +403,22 @@ hardware-execution evidence and does not test the internal blitter self-test.
 
 `gate_f_igfx_display` checks display-node identity and wrong-node rejection,
 queries the VBT-derived connector/head/plane topology, and exercises owner
-acquire/release plus power-off/on, disable and reset callbacks. The provider
-is restricted: a read-only GMBUS EDID probe may mark connectors `CONNECTED`,
-otherwise status is `UNKNOWN`; commit requests fail closed with `ENOTSUP`,
-and no scanout/modesetting is claimed. It requires hardware and
-`bringup_display=1`; it is not `I02`/`C10` evidence.
+acquire/release plus power-off/on, disable and reset callbacks. The provider exposes VBT-derived connectors, encoders, heads and
+primary/sprite/cursor planes, with capability-gated validation; unsupported
+combinations fail closed. It requires hardware and `bringup_display=1`; it is
+not full `I02`/`C10` evidence.
 
 ### Gate F igfx full display contract
 
 `gate_f_igfx_display_full` queries `GDI_IOC_DISPLAY_TOPOLOGY` and
 `GDI_IOC_DISPLAY_MODES`, validates the VBT-derived connector/encoder/head/plane
-graph and mode list, rejects an invalid mode id, unsupported format and
-scaling/mode mismatch, then performs a primary-plane commit on a dynamically
-selected HDMI connector/DDI and verifies completion, active scanout,
-release-fence signaling and disable. It requires hardware and
+graph (three planes per head) and mode list, rejects an invalid mode id,
+unsupported format and scaling/mode mismatch, then performs a primary-plane
+commit on a dynamically selected HDMI connector/DDI and verifies completion,
+active scanout, release-fence signaling and disable. `gate_f_igfx_display_features`
+exercises overlay/cursor multi-plane commits, scaling, alpha/z-order, 10-bit
+format validation, and VRR/HDR capability gating. Runtime validation of the
+expanded display breadth is pending. It requires hardware and
 `bringup_display=1`; an approved `./run-tests.sh --igfx` run passed with
 `gate-f-igfx-display-full: ok connectors=5 modes=2 commit=1920x1080`.
 

@@ -769,3 +769,20 @@ display contract rather than retained as a compatibility layer:
   successful display restores and zero restore failures/mismatches, pipe-off
   timeouts or audio readback/selftest failures; host cleanup left only product
   `gfx`/`gdi` loaded.
+
+
+## Expanded display hardware breadth implementation checkpoint
+
+The `igfx` display backend now implements the planned full display breadth
+behind capability-gated validation: three planes per head (primary, overlay,
+cursor), multi-head resource assignment, universal-plane/cursor/scaler/rotation
+programming, alpha/z-order, extended RGB/YCbCr format encodings, generalized
+AVI/GCP/HDR DIP generation, expanded EDID/CEA/DisplayID discovery, VRR
+capability gating and DP/eDP/MST/DSC programming helpers. `igfx` derives
+connector/head/plane capabilities from parsed EDID and DPCD and fails closed
+for unsupported combinations. `gate_f_igfx_display_features` was added to the
+hardware suite and the existing topology expectations were updated for the
+three-planes-per-head model. This checkpoint is statically validated
+(`cstyle`, `smatch`, kernel install and test builds) but runtime validation has
+not been run yet; hardware breadth beyond the previously validated primary
+HDMI path is unvalidated and must not be claimed as `I02`/`C10` evidence.

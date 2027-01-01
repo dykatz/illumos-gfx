@@ -148,7 +148,7 @@ main(int argc, char *argv[])
 		goto out;
 	if (topo.gdt_connector_count == 0 ||
 	    topo.gdt_connector_count != topo.gdt_head_count ||
-	    topo.gdt_connector_count != topo.gdt_plane_count ||
+	    topo.gdt_plane_count != 3U * topo.gdt_connector_count ||
 	    topo.gdt_encoder_count != topo.gdt_connector_count ||
 	    (topo.gdt_flags & GDI_DISPLAY_CAP_HOTPLUG) == 0) {
 		(void) fprintf(stderr, "igfx v2 topology mismatch\n");

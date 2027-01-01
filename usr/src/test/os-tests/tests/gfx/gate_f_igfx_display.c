@@ -101,7 +101,7 @@ main(int argc, char *argv[])
 	if (topo.gdt_connector_count == 0 ||
 	    topo.gdt_connector_count > GDI_DISPLAY_MAX_CONNECTORS ||
 	    topo.gdt_head_count != topo.gdt_connector_count ||
-	    topo.gdt_plane_count != topo.gdt_connector_count ||
+	    topo.gdt_plane_count != 3U * topo.gdt_connector_count ||
 	    topo.gdt_generation == 0 || topo.gdt_powered != 1) {
 		(void) fprintf(stderr,
 		    "unexpected topology counts connectors=%u heads=%u "
@@ -161,7 +161,8 @@ main(int argc, char *argv[])
 		    p->gdpd_format_count == 0 ||
 		    p->gdpd_format_count > GDI_DISPLAY_MAX_FORMATS ||
 		    p->gdpd_max_width == 0 || p->gdpd_max_height == 0 ||
-		    p->gdpd_stride_align != 64) {
+		    (p->gdpd_stride_align != 64 &&
+		    p->gdpd_stride_align != 256)) {
 			(void) fprintf(stderr, "invalid plane %u\n", i);
 			goto out;
 		}

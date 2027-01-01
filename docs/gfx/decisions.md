@@ -748,12 +748,15 @@ are explicitly identical.
 The synthetic `vgfx` provider advertises the full feature set and
 `gate_e_display_full` covers topology, mode queries, multi-plane
 scaling/rotation/alpha/z-order, multi-head commits, extended formats, HDR/VRR
-and negative validation. `igfx` builds its topology from VBT connectors with
-capability descriptors and modes from parsed EDID detailed timings, and
-implements a dynamic connector/DDI primary-plane validation/commit path with
-hotplug polling across all connectors. `igfx` advertises only the capabilities
-its current hardware path implements; hardware multi-plane/scaling/HDR/VRR and
-DP link training remain follow-up work before full `I02`/`C10` claims.
+and negative validation. `igfx` builds its topology from VBT connectors with capability descriptors
+and modes from the expanded EDID/CEA/DisplayID parser, and implements a
+dynamic multi-head/multi-plane display backend. The backend now has
+primary/sprite/cursor planes per head, per-plane scaler/rotation/alpha/z-order
+programming, generalized snapshot/rollback/restore, extended RGB/YCbCr format
+encoding, generalized AVI/GCP/HDR DIP generation, VRR capability gating and
+capability-gated DP/eDP/MST/DSC paths. Capabilities are derived from the sink
+EDID/DPCD and remain fail-closed; hardware validation of the expanded breadth
+is pending before any full `I02`/`C10` claim.
 
 `gate_f_igfx_display_full` is the hardware test for the igfx query and dynamic
 primary commit path. An approved `./run-tests.sh --igfx` runtime run passed
@@ -763,3 +766,32 @@ and `gate-f-igfx-display-full: ok connectors=5 modes=2 commit=1920x1080`
 now includes the DPE VBT child). The run completed 56 display restores with
 zero restore failures/mismatches, zero pipe-off timeouts and zero audio
 readback/selftest failures; host cleanup left only product `gfx`/`gdi` loaded.
+
+
+## Expanded display hardware breadth (implementation checkpoint)
+
+The `igfx` display path was expanded from the validated single primary-plane
+HDMI path to the full-display-breadth implementation:
+
+- display backend state is per-head and per-plane with resource assignment for
+  up to three pipes/transcoders/DPLLs, rollback snapshots and dynamic GGTT
+  mappings for sprite/cursor planes;
+- three planes per head are published (primary, sprite/overlay, cursor), with
+  primary plane IDs kept stable for existing connector/head users;
+- Gen9.5 universal-plane and cursor programming, pipe scaler programming,
+  rotation/alpha/z-order controls, extended RGB/YCbCr format encodings,
+  generalized AVI/GCP/HDR static DIP generation and VRR capability gating are
+  implemented;
+- the EDID parser now handles base detailed timings, standard timing table
+  entries, CEA-861/CTA video/audio/vendor blocks, HDMI/HF-VSDB capability
+  blocks, HDR static metadata, YCbCr/deep-color/SCDC/HDMI 2.0/VRR capability
+  discovery and DisplayID type I detailed timings;
+- DP/eDP DPCD probing, link-training helpers, MST payload programming and DSC
+  PPS programming paths are capability-gated for DP connectors;
+- `gate_f_igfx_display_features` exercises the new topology, multi-plane
+  overlay/cursor commit, scaling, alpha/z-order, 10-bit validation and
+  VRR/HDR capability gating.
+
+This work is statically validated (`cstyle`, `smatch`, kernel/test builds) but
+**not yet runtime-validated on hardware**. Features whose sink/hardware is not
+present remain capability-gated and must not be claimed as hardware-validated.
