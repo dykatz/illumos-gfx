@@ -138,9 +138,12 @@ restores, zero restore failures/mismatches, zero pipe-off timeouts and two
 successful accelerator resets. HDMI audio is explicitly unsupported in this
 restricted display-only path. Display-side audio/ELD query groundwork is
 implemented in `gdi`/`igfx` (`gdo_get_audio`, `GDI_IOC_DISPLAY_AUDIO`, CEA
-audio/ELD parser, per-connector state and synthetic contract tests), but
-audio consumer binding, GPU display-audio register programming and `audiohd`
-playback remain pending. P0.3 display-lifecycle
+audio/ELD parser, per-connector state and synthetic contract tests); an
+approved runtime validation passed (`rc=0`) with
+`gate-f-igfx-edid: ok sads=2 eld=36` and
+`gate-f-igfx-audio: ok connectors=4 audio=1 sads=1 eld=32` in full and
+display-only cycles, while audio consumer binding, GPU display-audio register
+programming and `audiohd` playback remain pending. P0.3 display-lifecycle
 hardening is hardware-validated: a display-only attach cycle without
 accelerator setup (no render node or accelerator setup in dmesg), repeated
 enable/disable recovery cycles, controlled replacement-failure rollback

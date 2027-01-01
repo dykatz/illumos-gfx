@@ -153,6 +153,17 @@ The first display-side slice is now implemented without an `audiohd` consumer:
   `vgfx` synthetic endpoint.  Hardware-only `gate_f_igfx_audio` checks the
   `igfx` connector query and ELD header once hardware validation is approved.
 
+Runtime validation: an approved `./run-tests.sh --igfx` run passed (`rc=0`)
+with `gate-f-igfx-edid: ok sads=2 eld=36` in the synthetic suite and
+`gate-f-igfx-audio: ok connectors=4 audio=1 sads=1 eld=32` in both full and
+display-only cycles; the HDMIB kernel log reported
+`audio=present sads=1 eld=32`.  All existing display/modeset/hotplug/scanout/
+recovery/combined tests passed (43 successful restores, zero failures or
+mismatches, zero pipe-off timeouts, two accelerator resets), and host cleanup
+left only product `gfx`/`gdi` loaded with no `igfx`/`vgfx*` artifacts, aliases,
+`display@2` path entry or `/dev/gfx` nodes.  This validates display-side ELD/
+query behavior only, not HDMI playback.
+
 Still pending:
 
 - GDI audio consumer registration/binding and enable/disable/config callbacks

@@ -860,9 +860,15 @@ implemented without `audiohd`: `gdi` ops v4 adds `gdo_get_audio` and
 data/speaker/HDMI-VSDB blocks and builds a CEA-861D ELD; `igfx` reads the first
 CEA extension via GMBUS, stores per-connector audio/ELD state, exposes it
 through the query and clears it on disconnect; `gate_f_igfx_edid` and
-`gate_e_display` cover the synthetic contract.  Audio consumer binding, GPU
-display-audio register programming and actual `audiohd` playback remain
-unimplemented.
+`gate_e_display` cover the synthetic contract.  An approved
+`./run-tests.sh --igfx` run passed (`rc=0`) with
+`gate-f-igfx-edid: ok sads=2 eld=36` and
+`gate-f-igfx-audio: ok connectors=4 audio=1 sads=1 eld=32` in both full and
+display-only cycles; the HDMIB kernel log reported
+`audio=present sads=1 eld=32`, with 43 successful display restores, zero
+failures/mismatches, zero pipe-off timeouts and two accelerator resets.  Audio
+consumer binding, GPU display-audio register programming and actual `audiohd`
+playback remain unimplemented.
 
 P0.3 display lifecycle hardening is implemented and hardware-validated:
 `run-tests.sh --igfx` runs a second display-only attach (`bringup_display=1`

@@ -483,8 +483,14 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   `igfx` reads the first CEA extension, stores per-connector audio/ELD state,
   exposes it through the new query and clears it on disconnect; synthetic
   `gate_f_igfx_edid` and `gate_e_display` audio-query checks cover the
-  contract.  Audio consumer binding, GPU `AUD_*` register programming and
-  actual `audiohd` playback remain unimplemented.
+  contract.  An approved `./run-tests.sh --igfx` runtime validation passed
+  (`rc=0`): the synthetic suite reported
+  `gate-f-igfx-edid: ok sads=2 eld=36`, and both full and display-only cycles
+  reported `gate-f-igfx-audio: ok connectors=4 audio=1 sads=1 eld=32` with
+  kernel logs showing HDMIB `audio=present sads=1 eld=32`; 43 display
+  restores succeeded with zero failures/mismatches, zero pipe-off timeouts and
+  two accelerator resets.  Audio consumer binding, GPU `AUD_*` register
+  programming and actual `audiohd` playback remain unimplemented.
   An approved
   `./run-tests.sh --igfx` run passed (`rc=0`) with
   `gate-f-igfx-modes: ok connectors=4 modes=2 preferred=1920x1080@60`; HDMIB
