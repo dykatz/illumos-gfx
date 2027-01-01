@@ -242,7 +242,16 @@ validation: provider descriptor version 5 gates unprivileged job submission on
 advertises the fixed kernel-built blitter path, reset is serialized with the
 job worker, and `gate_f_igfx_isolation` covers four-VM same-VA isolation,
 same-BO aliasing, controlled engine-fault recovery, pending handle destruction
-and unprivileged child submission. The host
+and unprivileged child submission. An approved `./run-tests.sh --igfx` run
+passed (`rc=0`): `gate-f-igfx-isolation: ok vms=4 jobs=15 alias fault pending
+unpriv`, controlled fault injection logged engine faults (`esr=0x1 eir=0x1`,
+two attempts) with recovery for later jobs, and all existing synthetic and
+`igfx` tests passed across full, repeated-full and display-only cycles with 43
+display restores, zero restore failures/mismatches, zero pipe-off timeouts and
+zero audio readback/selftest failures. Validation exposed a stale/default
+`DSPSTRIDE_A=0x200` while the firmware plane was disabled; display setup now
+derives the minimum aligned stride from `PIPESRC` (`display plane disabled;
+using minimum stride=0x1e00`, 2025 pages). The host
 was left unbound with `igfx` unloaded and no alias; the script removes its
 temporary artifacts and Gate F test binaries on exit. `./run-tests.sh` remains
 synthetic evidence only unless run with `--igfx` under explicit approval.

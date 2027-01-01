@@ -608,7 +608,18 @@ rationale is in `docs/gfx/lifecycle-locking.md`.
   unsafe engine-stop failure marks the role wedged. `gate_f_igfx_isolation`
   adds four-VM same-VA isolation, concurrent multi-VM rounds, same-BO alias,
   controlled engine-fault recovery, pending-job-handle destruction and
-  unprivileged child submission checks. Full GPUVM isolation/security
+  unprivileged child submission checks. An approved `./run-tests.sh --igfx`
+  run passed (`rc=0`): `gate-f-igfx-isolation: ok vms=4 jobs=15 alias fault
+  pending unpriv`; controlled fault injection logged engine faults
+  (`esr=0x1 eir=0x1`, two attempts) and later jobs succeeded. All existing
+  synthetic and `igfx` tests passed across full, repeated-full and
+  display-only cycles with 43 display restores (21 full + 5 repeated + 17
+  display-only), zero restore failures/mismatches, zero pipe-off timeouts and
+  zero audio readback/selftest failures. Validation exposed a stale/default
+  `DSPSTRIDE_A=0x200` while the firmware plane was disabled; display setup
+  now derives the minimum aligned stride from `PIPESRC` and logs `display
+  plane disabled; using minimum stride=0x1e00` (2025 pages). Host cleanup
+  left only product `gfx`/`gdi` loaded. Full general GPUVM isolation/security
   evidence, full fault-containment matrix and Gate H hostile-client/zone
   hardening remain future work.
 - Driver recovery is external, not an in-driver self-unload timer: module

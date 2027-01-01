@@ -394,7 +394,17 @@ injection, serializes reset against the job worker with `is_engine_lock`, and
 marks the role wedged on unsafe engine-stop failure. `gate_f_igfx_isolation`
 covers four-VM same-VA isolation, concurrent multi-VM rounds, same-BO alias,
 fault recovery, pending-job-handle destruction and unprivileged child
-submission. Read-only
+submission. An approved `./run-tests.sh --igfx` run passed (`rc=0`):
+`gate-f-igfx-isolation: ok vms=4 jobs=15 alias fault pending unpriv`; the
+controlled fault injection logged engine faults (`esr=0x1 eir=0x1`, two
+attempts) and later jobs succeeded, all existing synthetic and `igfx` tests
+passed across full, repeated-full and display-only cycles with 43 display
+restores, zero restore failures/mismatches, zero pipe-off timeouts and zero
+audio readback/selftest failures. Validation exposed a stale/default
+`DSPSTRIDE_A=0x200` while the firmware plane was disabled; display setup now
+derives the minimum aligned stride from `PIPESRC` (`display plane disabled;
+using minimum stride=0x1e00`, 2025 pages). Host cleanup left only product
+`gfx`/`gdi` loaded. Read-only
 VBT/OpRegion discovery was then implemented and runtime-validated: the probe
 maps the ACPI OpRegion at the raw ASLS offset, parses VBT version 100 / BDB
 version 209 and enumerates the child-device table (DPA, HDMIB, DPC, DPD and

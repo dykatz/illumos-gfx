@@ -41,8 +41,18 @@ provider descriptor version 5 gates unprivileged submission on
 advertises the fixed kernel-built blitter path, reset is serialized with the
 job worker, and `gate_f_igfx_isolation` covers multi-VM same-VA isolation,
 BO aliasing, controlled engine-fault recovery, pending handle destruction and
-unprivileged child submission. Full GPUVM isolation/security and full
-fault-containment matrices remain to be validated.
+unprivileged child submission. An approved `./run-tests.sh --igfx` run
+passed (`rc=0`): `gate-f-igfx-isolation: ok vms=4 jobs=15 alias fault pending
+unpriv`; controlled fault injection logged engine faults (`esr=0x1 eir=0x1`,
+two attempts) and later jobs succeeded. All existing synthetic and `igfx`
+tests passed across full, repeated-full and display-only cycles with 43
+display restores, zero restore failures/mismatches, zero pipe-off timeouts
+and zero audio readback/selftest failures. Validation exposed a stale/default
+`DSPSTRIDE_A=0x200` while the firmware plane was disabled; display setup now
+derives the minimum aligned stride from `PIPESRC` and logs `display plane
+disabled; using minimum stride=0x1e00` (2025 pages). Full general GPUVM
+isolation/security and full fault-containment matrices remain to be
+validated.
 Restricted real HDMI modesetting is implemented and hardware-validated;
 visual console/panel recovery remains a manual open item.
 Restricted display-provider registration is implemented and

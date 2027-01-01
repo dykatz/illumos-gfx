@@ -420,4 +420,6 @@ via `GDI_JOB_FLAG_TEST_FAULT` and verifies only that job fails before a normal
 job succeeds, destroys a pending job handle while retaining completion/storage,
 and runs a job from an unprivileged child process through the provider's
 `GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` path. It requires hardware and
-`bringup_provider=1`; runtime validation is pending explicit approval.
+`bringup_provider=1`; an approved `./run-tests.sh --igfx` run passed with
+`gate-f-igfx-isolation: ok vms=4 jobs=15 alias fault pending unpriv`, and the
+harness observed the injected engine-fault log.
