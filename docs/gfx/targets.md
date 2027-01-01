@@ -130,8 +130,9 @@ close` in full/repeated full cycles and `gate-f-igfx-combined: ok withdrawal`
 during live combined unload); manual visual observation confirmed preferred
 1920x1080 scanout and console restoration after disable/reset/unload but found
 a 1366x768 alternate-mode stripe artifact, with pipe sequencing and
-Linux-matching AVI/DIP fixes implemented pending hardware revalidation; HDMI
-audio is explicitly unsupported in this restricted display-only path. P0.3 display-lifecycle
+Linux-matching AVI/DIP fixes implemented revalidation still showed the 1366x768 stripe artifact on the T24C550; a
+cross-check against Linux or another source/sink is needed. HDMI audio is
+explicitly unsupported in this restricted display-only path. P0.3 display-lifecycle
 hardening is hardware-validated: a display-only attach cycle without
 accelerator setup (no render node or accelerator setup in dmesg), repeated
 enable/disable recovery cycles, controlled replacement-failure rollback
