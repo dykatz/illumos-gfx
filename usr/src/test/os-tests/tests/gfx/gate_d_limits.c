@@ -90,10 +90,10 @@ test_sync_limit(int fd)
 		goto out;
 	if (expect_ok(gdi_sync_destroy(fd, handles[0]),
 	    "destroy sync") != 0 ||
-	    expect_ok(gdi_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0, 0,
-	    &sc), "sync create after destroy") != 0 ||
 	    expect_errno(gdi_sync_query(fd, handles[0], &sq), EBADF,
-	    "stale sync handle") != 0)
+	    "stale sync handle") != 0 ||
+	    expect_ok(gdi_sync_create(fd, GDI_SYNC_KIND_BINARY, 0, 0, 0,
+	    &sc), "sync create after destroy") != 0)
 		goto out;
 	handles[0] = sc.gsc_handle;
 	rc = 0;
