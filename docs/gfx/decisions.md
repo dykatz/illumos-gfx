@@ -359,12 +359,14 @@ acceptance and Gate I ABI stabilization remain open.
 - Accelerator conformance remains bounded to the fixed kernel-built blitter
   engine (`igfx-bcs0`, software-scheduled, no userspace command stream).
   A second engine/render engine and independent accelerator suspend/resume/
-  power management remain deferred per `docs/gfx/accelerator-hardening.md`.
+  power management remain deferred per `docs/gfx/accelerator-hardening.md`;
+  power-management integration is being investigated in
+  `docs/gfx/igfx-power-management-investigation.md`.
   The GuC/HuC firmware path (image validation, WOPCM layout/programming,
-  GGTT/DMA upload, GuC startup and HuC authentication under opt-in
-  `bringup_firmware=1`) is implemented and statically validated; hardware
-  validation and recovery integration remain pending
-  (`docs/gfx/igfx-firmware.md`).
+  GGTT/DMA upload, GuC startup, CT buffer registration and HuC authentication
+  under opt-in `bringup_firmware=1`) is implemented, statically validated and
+  hardware runtime-validated for the positive load path, negative-image
+  attach failures and post-reset GuC/HuC health (`docs/gfx/igfx-firmware.md`).
 
 ## Gate F `igfx` target and provider decisions
 

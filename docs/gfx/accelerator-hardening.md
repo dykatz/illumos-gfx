@@ -166,7 +166,10 @@ The following are intentionally deferred rather than implemented here:
   `ddi_quiesce_not_needed` with no `devo_power` implementation.  Independent
   accelerator suspend/resume, display/audio interaction and power-domain
   sequencing remain Gate H work and require a hardware-validated design rather
-  than a partial suspend hook.
+  than a partial suspend hook.  The current state, illumos PM model, Gen9.5
+  RC6/power-well/DMC options, phased plan, risks and open decisions are
+  recorded in `docs/gfx/igfx-power-management-investigation.md`; no
+  power-management code is implemented yet.
 - **Cross-zone FD transfer test:** the core compares exporting and importing
   open zone ids (`EACCES` on mismatch). `gate_e_zone` and
   `run-tests.sh --zones` / `--igfx --zones` now create a temporary non-global

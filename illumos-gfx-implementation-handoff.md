@@ -503,9 +503,14 @@ Remaining work:
    negative-image cases failed attach closed, two positive cycles loaded
    firmware, and the full hardware suite with firmware loaded passed 41
    accelerator resets with 59 verified post-reset health checks and zero
-   degraded events.  Remaining: deciding whether GuC scheduling/logging or HuC
-   media use the firmware, optional second fixed engine/render-engine work, and
-   power/suspend-resume implementation.
+   degraded events.  Power-management integration is being investigated
+   (`docs/gfx/igfx-power-management-investigation.md`): current state is no
+   `devo_power`/`pm-components`, no RC6/DC/power-well management, and a bound
+   `igfx` returns failure for `DDI_SUSPEND`/`DDI_RESUME`; the investigation
+   proposes phased opt-in RC6, PM components/suspend-resume, then DMC/DC5/DC6
+   and power-well management.  Remaining: deciding whether GuC scheduling/
+   logging or HuC media use the firmware, optional second fixed engine/
+   render-engine work, and power/suspend-resume implementation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.
 5. **Gate G:** pin external userspace integration repositories and validate a
@@ -524,10 +529,14 @@ Focused documents:
   and remaining risks.
 - `docs/gfx/accelerator-hardening.md` — accelerator `I01` state/error
   contract and test coverage.
+- `docs/gfx/igfx-power-management-investigation.md` — power-management
+  current state, illumos PM model, Gen9.5 hardware options, phased plan and
+  open decisions.
 - `docs/gfx/igfx-visual-handoff.md` — manual visual/console artifact and
   cross-check plan.
 - `docs/gfx/igfx-firmware.md` — GuC/HuC firmware provenance, implemented
-  parser/WOPCM probe and remaining upload/authentication work.
+  parser/WOPCM/upload/startup/authentication path, health checks and remaining
+  integration work.
 - `docs/gfx/igfx-hdmi-audio-investigation.md` — audio architecture decisions.
 - `docs/gfx/igfx-hdmi-audio-audiohd-handoff.md` — remaining `audiohd` work.
 

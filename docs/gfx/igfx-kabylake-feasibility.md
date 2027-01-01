@@ -42,9 +42,10 @@ and accelerator operation must not depend on a display role being active.
   blitter path still avoids GuC/HuC dependencies. An opt-in
   `bringup_firmware` path validates CSS headers, computes/programs the Gen9
   WOPCM layout, uploads HuC/GuC via WOPCM DMA, starts GuC with a minimal
-  log/ADS parameter block and authenticates HuC through GuC; it is statically
-  validated but not yet hardware-validated (`docs/gfx/igfx-firmware.md`).
-  VBT/OpRegion is platform firmware data parsed at runtime.
+  log/ADS parameter block, registers CT buffers and authenticates HuC through
+  GuC; it is hardware-validated for the positive path, negative-image attach
+  failures and post-reset GuC/HuC health (`docs/gfx/igfx-firmware.md`).  VBT/
+  OpRegion is platform firmware data parsed at runtime.
 - **Memory model:** UMA system memory is the only memory class. The provider
   registers explicit core memory domains with alignment, IOMMU/coherency and
   CPU-mappability capabilities; scanout addresses remain separate from GPU
@@ -134,8 +135,9 @@ and accelerator operation must not depend on a display role being active.
   hardware-validated for load/startup/HuC authentication via the targeted
   `--igfx-firmware` mode, including negative-image attach failure cases and
   post-reset GuC/HuC health across accelerator resets and injected faults;
-  GuC scheduling/logging use remains open; power and suspend/resume
-  implementation remains deferred
+  GuC scheduling/logging use remains open; power management integration is
+  being investigated (`docs/gfx/igfx-power-management-investigation.md`) and
+  suspend/resume implementation remains deferred
   (`docs/gfx/igfx-firmware.md`, `docs/gfx/accelerator-hardening.md`).
 - **Operational/Gate H:** zone delegation/accounting, independent suspend/
   resume, FMA/wedged reporting, console recovery, mdb diagnostics, DTrace,
