@@ -145,14 +145,13 @@ The following are intentionally deferred rather than implemented here:
   would overstate support.
 - **GuC/HuC firmware:** the unmodified Kaby Lake GuC/HuC images are vendored
   under `usr/src/uts/common/io/igfx/firmware` (installed under
-  `kernel/firmware/igfx`, covered by `THIRDPARTYLICENSE.i915`), but no
-  firmware is uploaded or executed.  The first firmware phase is implemented
-  in `igfx_firmware.{c,h}`: pinned image names/versions, defensive CSS-header
-  parsing, bounded `firmware_open(9F)` loading, Gen9 WOPCM layout calculation
-  and the opt-in `bringup_firmware=1` load/validate probe.  It performs no
-  hardware writes.  DMA/WOPCM staging, GuC startup/status polling, HuC
-  authentication, recovery and hardware validation remain pending; see
-  `docs/gfx/igfx-firmware.md`.
+  `kernel/firmware/igfx`, covered by `THIRDPARTYLICENSE.i915`).  The opt-in
+  `bringup_firmware=1` path validates the CSS headers, computes/programs the
+  Gen9 WOPCM layout, uploads HuC/GuC through WOPCM DMA, starts GuC with a
+  minimal log/ADS parameter block, polls `GUC_STATUS` and authenticates HuC
+  through GuC.  It is statically validated but not yet hardware-validated;
+  GuC scheduling and media use remain disabled, and recovery integration/
+  hardware validation remain pending; see `docs/gfx/igfx-firmware.md`.
 - **Accelerator suspend/resume and power management:** `igfx` remains
   `ddi_quiesce_not_needed` with no `devo_power` implementation.  Independent
   accelerator suspend/resume, display/audio interaction and power-domain

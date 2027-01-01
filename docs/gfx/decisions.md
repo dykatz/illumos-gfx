@@ -360,9 +360,11 @@ acceptance and Gate I ABI stabilization remain open.
   engine (`igfx-bcs0`, software-scheduled, no userspace command stream).
   A second engine/render engine and independent accelerator suspend/resume/
   power management remain deferred per `docs/gfx/accelerator-hardening.md`.
-  The GuC/HuC firmware path first phase (image validation, WOPCM layout and
-  opt-in probe without hardware writes) is implemented; upload,
-  authentication and recovery remain pending (`docs/gfx/igfx-firmware.md`).
+  The GuC/HuC firmware path (image validation, WOPCM layout/programming,
+  GGTT/DMA upload, GuC startup and HuC authentication under opt-in
+  `bringup_firmware=1`) is implemented and statically validated; hardware
+  validation and recovery integration remain pending
+  (`docs/gfx/igfx-firmware.md`).
 
 ## Gate F `igfx` target and provider decisions
 
@@ -375,12 +377,14 @@ acceptance and Gate I ABI stabilization remain open.
   and binding are explicit and temporary.
 - Accelerator bring-up still uses system-memory UMA storage and does not
   require GuC/HuC firmware for the fixed blitter path. The opt-in
-  `bringup_firmware=1` probe pins Kaby Lake `kbl_guc_70.1.1.bin` and
-  `kbl_huc_4.0.0.bin`, validates CSS headers and computes the Gen9 WOPCM
-  layout without hardware writes. The unmodified images are vendored under
+  `bringup_firmware=1` path pins Kaby Lake `kbl_guc_70.1.1.bin` and
+  `kbl_huc_4.0.0.bin`, validates CSS headers, computes/programs the Gen9
+  WOPCM layout, stages the images in GGTT, uploads HuC/GuC via WOPCM DMA,
+  starts GuC with a minimal log/ADS block and authenticates HuC through GuC.
+  The unmodified images are vendored under
   `usr/src/uts/common/io/igfx/firmware`, installed under
-  `kernel/firmware/igfx` and covered by `THIRDPARTYLICENSE.i915`; DMA upload,
-  GuC/HuC startup/authentication and recovery remain pending
+  `kernel/firmware/igfx` and covered by `THIRDPARTYLICENSE.i915`; hardware
+  validation and recovery integration remain pending
   (`docs/gfx/igfx-firmware.md`).
 - Unprivileged render submission is gated by
   `GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` (provider descriptor version

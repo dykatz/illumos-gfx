@@ -341,8 +341,9 @@ and submission-version extraction, malformed/truncated/oversized rejection,
 and Gen9 WOPCM partition/limit checks. It requires no kernel modules,
 firmware files or hardware and runs as part of the synthetic suite.
 The opt-in `bringup_firmware=1` property makes `igfx_attach()` load and
-validate the pinned vendored images and compute the WOPCM layout without
-hardware writes; it is not enabled by `--igfx` and is documented in
+validate the pinned vendored images, compute/program the Gen9 WOPCM layout,
+upload HuC/GuC, start GuC and authenticate HuC; it is not enabled by
+`--igfx`, has not yet been hardware-validated, and is documented in
 `docs/gfx/igfx-firmware.md`. The firmware is installed under
 `kernel/firmware/igfx` and covered by `THIRDPARTYLICENSE.i915`.
 

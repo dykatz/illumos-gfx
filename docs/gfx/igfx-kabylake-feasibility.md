@@ -40,9 +40,10 @@ and accelerator operation must not depend on a display role being active.
   `usr/src/uts/common/io/igfx/firmware`, installed under
   `kernel/firmware/igfx` and covered by `THIRDPARTYLICENSE.i915`. The fixed
   blitter path still avoids GuC/HuC dependencies. An opt-in
-  `bringup_firmware` probe validates CSS headers and computes the Gen9 WOPCM
-  layout without hardware writes; actual DMA/WOPCM upload, GuC startup/HuC
-  authentication and recovery remain pending (`docs/gfx/igfx-firmware.md`).
+  `bringup_firmware` path validates CSS headers, computes/programs the Gen9
+  WOPCM layout, uploads HuC/GuC via WOPCM DMA, starts GuC with a minimal
+  log/ADS parameter block and authenticates HuC through GuC; it is statically
+  validated but not yet hardware-validated (`docs/gfx/igfx-firmware.md`).
   VBT/OpRegion is platform firmware data parsed at runtime.
 - **Memory model:** UMA system memory is the only memory class. The provider
   registers explicit core memory domains with alignment, IOMMU/coherency and
@@ -129,9 +130,9 @@ and accelerator operation must not depend on a display role being active.
   handling, `/dev/sound` HDMI enumeration and real playback; optional
   test-only GDI consumer on `igfx`.
 - **Accelerator follow-on:** optional second fixed engine/render-engine work;
-  GuC/HuC firmware image parser/WOPCM layout/probe implemented, with hardware
-  DMA upload, GuC startup/HuC authentication and recovery pending; power and
-  suspend/resume implementation remains deferred
+  GuC/HuC firmware loading path implemented (parser, WOPCM, DMA upload, GuC
+  startup, HuC authentication) but pending hardware validation and recovery
+  integration; power and suspend/resume implementation remains deferred
   (`docs/gfx/igfx-firmware.md`, `docs/gfx/accelerator-hardening.md`).
 - **Operational/Gate H:** zone delegation/accounting, independent suspend/
   resume, FMA/wedged reporting, console recovery, mdb diagnostics, DTrace,

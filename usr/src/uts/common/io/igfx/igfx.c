@@ -27,7 +27,9 @@
  * queries.  Visual console observation, HDMI audio playback/audiohd
  * integration and broader hardware validation remain incomplete.  An opt-in
  * firmware probe validates pinned Kaby Lake GuC/HuC images and computes the
- * Gen9 WOPCM layout without uploading firmware or writing GPU registers.
+ * Gen9 WOPCM layout, uploads HuC/GuC through WOPCM DMA, starts GuC with a
+ * minimal log/ADS parameter block and authenticates HuC through GuC.  Hardware
+ * validation of the firmware path is pending.
  * Extended accelerator hardening and the follow-on hostile-client,
  * conformance and soak tests are hardware-validated.  Unprivileged
  * submission is advertised only for the kernel-built blitter command path
@@ -96,6 +98,68 @@
 #define	IGFX_VM_FAIL_DMA_MAGIC	0x1f2e3d50U
 #define	IGFX_VM_FAIL_PTE_MAGIC	0x1f2e3d51U
 
+/* GuC/HuC firmware staging and load constants. */
+#define	IGFX_FW_PAGE_ALIGN(x)	\
+	(((x) + (PAGESIZE - 1U)) & ~(PAGESIZE - 1U))
+#define	IGFX_FW_LOG_CRASH_BYTES	0x2000U
+#define	IGFX_FW_LOG_DEBUG_BYTES	0x10000U
+#define	IGFX_FW_LOG_CAPTURE_BYTES	0x1000U
+#define	IGFX_FW_LOG_SIZE		\
+	(PAGESIZE + IGFX_FW_LOG_CRASH_BYTES + IGFX_FW_LOG_DEBUG_BYTES + \
+	IGFX_FW_LOG_CAPTURE_BYTES)
+#define	IGFX_FW_LOG_CRASH_COUNT	1U
+#define	IGFX_FW_LOG_DEBUG_COUNT	15U
+#define	IGFX_FW_LOG_CAPTURE_COUNT	0U
+#define	IGFX_GUC_LOG_VALID		(1U << 0)
+#define	IGFX_GUC_LOG_NOTIFY_ON_HALF_FULL	(1U << 1)
+#define	IGFX_GUC_LOG_CRASH_SHIFT	4U
+#define	IGFX_GUC_LOG_DEBUG_SHIFT	6U
+#define	IGFX_GUC_LOG_CAPTURE_SHIFT	10U
+#define	IGFX_GUC_LOG_BUF_ADDR_SHIFT	12U
+#define	IGFX_GUC_CTL_LOG_PARAMS		0U
+#define	IGFX_GUC_CTL_WA			1U
+#define	IGFX_GUC_CTL_FEATURE		2U
+#define	IGFX_GUC_CTL_DEBUG		3U
+#define	IGFX_GUC_CTL_ADS		4U
+#define	IGFX_GUC_CTL_DEVID		5U
+#define	IGFX_GUC_CTL_MAX_DWORDS		14U
+#define	IGFX_GUC_CTL_DISABLE_SCHEDULER	(1U << 14)
+#define	IGFX_GUC_LOG_DISABLED		(1U << 6)
+#define	IGFX_GUC_ADS_ADDR_SHIFT		1U
+#define	IGFX_FW_ADS_SIZE		0x2000U
+#define	IGFX_FW_ADS_POLICIES_OFFSET	0x1200U
+#define	IGFX_FW_ADS_INFO_OFFSET		0x1400U
+#define	IGFX_FW_ADS_PRIVATE_OFFSET	0x1800U
+#define	IGFX_GUC_ADS_SCHEDULER_POLICIES_OFF	0x1004U
+#define	IGFX_GUC_ADS_GT_SYSTEM_INFO_OFF	0x1008U
+#define	IGFX_GUC_ADS_PRIVATE_DATA_OFF	0x1094U
+#define	IGFX_GUC_POLICIES_DPC_OFF	0x40U
+#define	IGFX_GUC_POLICIES_VALID_OFF	0x44U
+#define	IGFX_GUC_POLICIES_MAX_WI_OFF	0x48U
+#define	IGFX_GUC_POLICIES_FLAGS_OFF	0x4cU
+#define	IGFX_GUC_POLICY_DPC_PROMOTE_US	500000U
+#define	IGFX_GUC_POLICY_MAX_WI		15U
+#define	IGFX_GUC_INFO_MAPPING_SIZE	(16U * 32U)
+#define	IGFX_GUC_INFO_MASK_OFF		(16U * 32U)
+#define	IGFX_GUC_INFO_GENERIC_OFF	(16U * 32U + 16U * 4U)
+#define	IGFX_GUC_MAX_ENGINE_CLASSES	16U
+#define	IGFX_GUC_MAX_INSTANCES		32U
+#define	IGFX_GUC_BLITTER_CLASS		3U
+#define	IGFX_GUC_RENDER_CLASS		0U
+#define	IGFX_FW_GUC_DST_OFFSET		0x2000U
+#define	IGFX_FW_GUC_RSA_BYTES		256U
+#define	IGFX_FW_DMA_TIMEOUT_USECS	100000U
+#define	IGFX_FW_DMA_POLL_USECS		100U
+#define	IGFX_FW_DMA_POLL_COUNT		\
+	(IGFX_FW_DMA_TIMEOUT_USECS / IGFX_FW_DMA_POLL_USECS)
+#define	IGFX_FW_GUC_LOAD_RETRIES	3U
+#define	IGFX_FW_GUC_POLL_USECS		1000U
+#define	IGFX_FW_GUC_POLL_COUNT		1000U
+#define	IGFX_FW_HUC_POLL_USECS		100U
+#define	IGFX_FW_HUC_POLL_COUNT		500U
+#define	IGFX_FW_MMIO_POLL_USECS		10U
+#define	IGFX_FW_MMIO_POLL_COUNT		1000U
+
 typedef struct igfx_state igfx_state_t;
 typedef struct igfx_vm igfx_vm_t;
 typedef struct igfx_vm_mapping igfx_vm_mapping_t;
@@ -109,6 +173,32 @@ typedef struct igfx_ggtt_map {
 	uint64_t	*igm_saved;
 	boolean_t	igm_mapped;
 } igfx_ggtt_map_t;
+
+typedef struct igfx_dma_buf {
+	ddi_dma_handle_t	idb_handle;
+	ddi_acc_handle_t	idb_acc;
+	caddr_t			idb_vaddr;
+	size_t			idb_len;
+	ddi_dma_cookie_t	idb_cookie;
+	uint_t			idb_cookie_count;
+	boolean_t		idb_bound;
+	boolean_t		idb_mapped;
+} igfx_dma_buf_t;
+
+typedef struct igfx_dma_map {
+	ddi_dma_handle_t idm_handle;
+	boolean_t	idm_bound;
+} igfx_dma_map_t;
+
+typedef struct igfx_fw_stage {
+	uint8_t		*ifs_alloc;
+	size_t		ifs_alloc_size;
+	uint8_t		*ifs_vaddr;
+	size_t		ifs_size;
+	igfx_dma_map_t	ifs_dma;
+	igfx_ggtt_map_t	ifs_ggtt;
+	boolean_t	ifs_mapped;
+} igfx_fw_stage_t;
 
 typedef struct igfx_job {
 	list_node_t	ij_link;
@@ -378,6 +468,15 @@ struct igfx_state {
 	igfx_fw_blob_t	is_fw_guc;
 	igfx_fw_blob_t	is_fw_huc;
 	igfx_fw_wopcm_t	is_fw_wopcm;
+	igfx_fw_stage_t	is_fw_guc_stage;
+	igfx_fw_stage_t	is_fw_huc_stage;
+	igfx_fw_stage_t	is_fw_huc_rsa_stage;
+	igfx_fw_stage_t	is_fw_log_stage;
+	igfx_fw_stage_t	is_fw_ads_stage;
+	boolean_t	is_fw_hw_started;
+	boolean_t	is_fw_hw_loaded;
+	boolean_t	is_fw_huc_authenticated;
+	uint32_t	is_fw_guc_status;
 	boolean_t	is_fault_reset_once;
 	boolean_t	is_audio_selftest;
 	boolean_t	is_audio_selftest_done;
@@ -1023,17 +1122,6 @@ igfx_irq_teardown(igfx_state_t *st)
 	}
 }
 
-typedef struct igfx_dma_buf {
-	ddi_dma_handle_t	idb_handle;
-	ddi_acc_handle_t	idb_acc;
-	caddr_t			idb_vaddr;
-	size_t			idb_len;
-	ddi_dma_cookie_t	idb_cookie;
-	uint_t			idb_cookie_count;
-	boolean_t		idb_bound;
-	boolean_t		idb_mapped;
-} igfx_dma_buf_t;
-
 static ddi_dma_attr_t igfx_dma_attr = {
 	DMA_ATTR_V0,
 	0,
@@ -1311,11 +1399,6 @@ igfx_accel_reset(void *arg, uint32_t flags)
 	mutex_exit(&st->is_job_lock);
 	return (0);
 }
-
-typedef struct igfx_dma_map {
-	ddi_dma_handle_t idm_handle;
-	boolean_t	idm_bound;
-} igfx_dma_map_t;
 
 static void
 igfx_dma_map_free(igfx_dma_map_t *map)
@@ -1658,6 +1741,603 @@ igfx_ggtt_unmap(igfx_state_t *st, igfx_ggtt_map_t *map)
 	map->igm_saved = NULL;
 	mutex_exit(&st->is_ggtt_lock);
 	kmem_free(saved, count * sizeof (uint64_t));
+}
+
+static int
+igfx_fw_hold_all(igfx_state_t *st)
+{
+	int i;
+
+	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
+		if (igfx_fw_get(st, i) != 0) {
+			while (--i >= 0)
+				igfx_fw_put(st, i);
+			return (-1);
+		}
+	}
+	return (0);
+}
+
+static void
+igfx_fw_stage_unmap(igfx_state_t *st, igfx_fw_stage_t *stage)
+{
+	if (stage->ifs_mapped) {
+		igfx_ggtt_unmap(st, &stage->ifs_ggtt);
+		stage->ifs_mapped = B_FALSE;
+	}
+	igfx_dma_map_free(&stage->ifs_dma);
+	if (stage->ifs_alloc != NULL && stage->ifs_alloc_size != 0)
+		kmem_free(stage->ifs_alloc, stage->ifs_alloc_size);
+	(void) memset(stage, 0, sizeof (*stage));
+}
+
+static int
+igfx_fw_stage_alloc(igfx_state_t *st, size_t size, igfx_fw_stage_t *stage)
+{
+	size_t aligned;
+	size_t pages_bytes;
+	uint64_t *pages;
+	uint32_t count;
+	uintptr_t raw_addr;
+	int rc;
+
+	(void) memset(stage, 0, sizeof (*stage));
+	if (size == 0 ||
+	    size > (size_t)IGFX_GGTT_MAX_MAP_PAGES * PAGESIZE)
+		return (E2BIG);
+	aligned = IGFX_FW_PAGE_ALIGN(size);
+	if (aligned == 0 ||
+	    aligned > (size_t)IGFX_GGTT_MAX_MAP_PAGES * PAGESIZE)
+		return (E2BIG);
+	stage->ifs_alloc_size = aligned + PAGESIZE;
+	stage->ifs_alloc = kmem_zalloc(stage->ifs_alloc_size, KM_SLEEP);
+	if (stage->ifs_alloc == NULL) {
+		(void) memset(stage, 0, sizeof (*stage));
+		return (ENOMEM);
+	}
+	raw_addr = (uintptr_t)stage->ifs_alloc;
+	raw_addr = (raw_addr + PAGESIZE - 1U) & ~(uintptr_t)(PAGESIZE - 1U);
+	stage->ifs_vaddr = (uint8_t *)raw_addr;
+	stage->ifs_size = aligned;
+	count = (uint32_t)(aligned / PAGESIZE);
+	pages_bytes = (size_t)count * sizeof (uint64_t);
+	pages = kmem_alloc(pages_bytes, KM_SLEEP);
+	if (pages == NULL) {
+		kmem_free(stage->ifs_alloc, stage->ifs_alloc_size);
+		(void) memset(stage, 0, sizeof (*stage));
+		return (ENOMEM);
+	}
+	rc = igfx_dma_bind_pages_flags_max(st, (caddr_t)stage->ifs_vaddr,
+	    aligned, &stage->ifs_dma, pages, &count, B_TRUE,
+	    IGFX_GGTT_MAX_MAP_PAGES);
+	if (rc != 0) {
+		kmem_free(pages, pages_bytes);
+		kmem_free(stage->ifs_alloc, stage->ifs_alloc_size);
+		(void) memset(stage, 0, sizeof (*stage));
+		return (ENOMEM);
+	}
+	rc = igfx_ggtt_map(st, pages, count, &stage->ifs_ggtt);
+	kmem_free(pages, pages_bytes);
+	if (rc != 0) {
+		igfx_dma_map_free(&stage->ifs_dma);
+		kmem_free(stage->ifs_alloc, stage->ifs_alloc_size);
+		(void) memset(stage, 0, sizeof (*stage));
+		return (ENOMEM);
+	}
+	stage->ifs_mapped = B_TRUE;
+	return (0);
+}
+
+static int
+igfx_fw_stage_load(igfx_state_t *st, const igfx_fw_blob_t *blob,
+    igfx_fw_stage_t *stage)
+{
+	int rc;
+
+	if (blob == NULL || blob->ifb_data == NULL || blob->ifb_size == 0)
+		return (EINVAL);
+	rc = igfx_fw_stage_alloc(st, blob->ifb_size, stage);
+	if (rc != 0)
+		return (rc);
+	(void) memcpy(stage->ifs_vaddr, blob->ifb_data, blob->ifb_size);
+	(void) ddi_dma_sync(stage->ifs_dma.idm_handle, 0, 0,
+	    DDI_DMA_SYNC_FORDEV);
+	return (0);
+}
+
+static void
+igfx_fw_stage_put32(igfx_fw_stage_t *stage, uint32_t off, uint32_t val)
+{
+	*(uint32_t *)(void *)(stage->ifs_vaddr + off) = val;
+}
+
+static void
+igfx_fw_stage_fill_ads(igfx_state_t *st)
+{
+	igfx_fw_stage_t *stage = &st->is_fw_ads_stage;
+	uint8_t *base = stage->ifs_vaddr;
+	uint32_t ggtt = stage->ifs_ggtt.igm_base;
+	uint32_t i;
+
+	igfx_fw_stage_put32(stage, IGFX_GUC_ADS_SCHEDULER_POLICIES_OFF,
+	    ggtt + IGFX_FW_ADS_POLICIES_OFFSET);
+	igfx_fw_stage_put32(stage, IGFX_GUC_ADS_GT_SYSTEM_INFO_OFF,
+	    ggtt + IGFX_FW_ADS_INFO_OFFSET);
+	igfx_fw_stage_put32(stage, IGFX_GUC_ADS_PRIVATE_DATA_OFF,
+	    ggtt + IGFX_FW_ADS_PRIVATE_OFFSET);
+
+	igfx_fw_stage_put32(stage,
+	    IGFX_FW_ADS_POLICIES_OFFSET + IGFX_GUC_POLICIES_DPC_OFF,
+	    IGFX_GUC_POLICY_DPC_PROMOTE_US);
+	igfx_fw_stage_put32(stage,
+	    IGFX_FW_ADS_POLICIES_OFFSET + IGFX_GUC_POLICIES_VALID_OFF, 1);
+	igfx_fw_stage_put32(stage,
+	    IGFX_FW_ADS_POLICIES_OFFSET + IGFX_GUC_POLICIES_MAX_WI_OFF,
+	    IGFX_GUC_POLICY_MAX_WI);
+	igfx_fw_stage_put32(stage,
+	    IGFX_FW_ADS_POLICIES_OFFSET + IGFX_GUC_POLICIES_FLAGS_OFF, 0);
+
+	for (i = 0; i < IGFX_GUC_INFO_MAPPING_SIZE; i++)
+		base[IGFX_FW_ADS_INFO_OFFSET + i] =
+		    (uint8_t)IGFX_GUC_MAX_INSTANCES;
+	base[IGFX_FW_ADS_INFO_OFFSET +
+	    IGFX_GUC_RENDER_CLASS * IGFX_GUC_MAX_INSTANCES] = 0;
+	base[IGFX_FW_ADS_INFO_OFFSET +
+	    IGFX_GUC_BLITTER_CLASS * IGFX_GUC_MAX_INSTANCES] = 0;
+	igfx_fw_stage_put32(stage,
+	    IGFX_FW_ADS_INFO_OFFSET + IGFX_GUC_INFO_MASK_OFF +
+	    IGFX_GUC_RENDER_CLASS * sizeof (uint32_t), 1);
+	igfx_fw_stage_put32(stage,
+	    IGFX_FW_ADS_INFO_OFFSET + IGFX_GUC_INFO_MASK_OFF +
+	    IGFX_GUC_BLITTER_CLASS * sizeof (uint32_t), 1);
+	(void) ddi_dma_sync(stage->ifs_dma.idm_handle, 0, 0,
+	    DDI_DMA_SYNC_FORDEV);
+}
+
+static int
+igfx_guc_reset(igfx_state_t *st)
+{
+	uint32_t val;
+	int i;
+	int rc = -1;
+
+	if (igfx_fw_hold_all(st) != 0)
+		return (EIO);
+	igfx_mmio_write32(st, IGFX_GEN6_GDRST, IGFX_GEN9_GRDOM_GUC);
+	for (i = 0; i < 2000; i++) {
+		val = igfx_mmio_read32(st, IGFX_GEN6_GDRST);
+		if ((val & IGFX_GEN9_GRDOM_GUC) == 0) {
+			drv_usecwait(50);
+			rc = 0;
+			break;
+		}
+		drv_usecwait(100);
+	}
+	igfx_fw_release_all(st);
+	if (rc != 0) {
+		cmn_err(CE_WARN,
+		    "igfx: GuC reset timeout gdrst=0x%x", val);
+		return (EIO);
+	}
+	return (0);
+}
+
+static int
+igfx_fw_wopcm_init(igfx_state_t *st)
+{
+	uint32_t expected_base = st->is_fw_wopcm.ifw_guc_base;
+	uint32_t expected_size = st->is_fw_wopcm.ifw_guc_size;
+	uint32_t reg_base;
+	uint32_t reg_size;
+	uint32_t val;
+	int rc = -1;
+
+	if (igfx_fw_hold_all(st) != 0)
+		return (EIO);
+	reg_size = igfx_mmio_read32(st, IGFX_GUC_WOPCM_SIZE);
+	reg_base = igfx_mmio_read32(st, IGFX_GUC_DMA_GUC_WOPCM_OFFSET);
+	if ((reg_size & IGFX_GUC_WOPCM_SIZE_LOCKED) != 0 &&
+	    (reg_base & IGFX_GUC_WOPCM_OFFSET_VALID) != 0) {
+		uint32_t base = reg_base & IGFX_GUC_WOPCM_OFFSET_MASK;
+		uint32_t size = reg_size & IGFX_GUC_WOPCM_SIZE_MASK;
+
+		if (base != expected_base || size != expected_size) {
+			cmn_err(CE_WARN,
+			    "igfx: WOPCM already locked base=0x%x size=0x%x "
+			    "expected base=0x%x size=0x%x",
+			    base, size, expected_base, expected_size);
+			goto out;
+		}
+		rc = 0;
+		goto out;
+	}
+
+	igfx_mmio_write32(st, IGFX_GUC_WOPCM_SIZE, expected_size);
+	val = igfx_mmio_read32(st, IGFX_GUC_WOPCM_SIZE);
+	if ((val & (IGFX_GUC_WOPCM_SIZE_MASK |
+	    IGFX_GUC_WOPCM_SIZE_LOCKED)) !=
+	    (expected_size | IGFX_GUC_WOPCM_SIZE_LOCKED)) {
+		cmn_err(CE_WARN,
+		    "igfx: GUC_WOPCM_SIZE verify failed got=0x%x "
+		    "want=0x%x", val, expected_size |
+		    IGFX_GUC_WOPCM_SIZE_LOCKED);
+		goto out;
+	}
+
+	val = expected_base | IGFX_GUC_HUC_LOADING_AGENT_GUC;
+	igfx_mmio_write32(st, IGFX_GUC_DMA_GUC_WOPCM_OFFSET, val);
+	reg_base = igfx_mmio_read32(st, IGFX_GUC_DMA_GUC_WOPCM_OFFSET);
+	if ((reg_base & (IGFX_GUC_WOPCM_OFFSET_MASK |
+	    IGFX_GUC_WOPCM_OFFSET_VALID |
+	    IGFX_GUC_HUC_LOADING_AGENT_GUC)) !=
+	    (val | IGFX_GUC_WOPCM_OFFSET_VALID)) {
+		cmn_err(CE_WARN,
+		    "igfx: DMA_GUC_WOPCM_OFFSET verify failed got=0x%x "
+		    "want=0x%x", reg_base,
+		    val | IGFX_GUC_WOPCM_OFFSET_VALID);
+		goto out;
+	}
+	rc = 0;
+out:
+	igfx_fw_release_all(st);
+	return (rc == 0 ? 0 : EIO);
+}
+
+static int
+igfx_guc_prepare_xfer(igfx_state_t *st)
+{
+	uint32_t val;
+	uint32_t shim =
+	    IGFX_GUC_DISABLE_SRAM_INIT_TO_ZEROES |
+	    IGFX_GUC_ENABLE_READ_CACHE_LOGIC |
+	    IGFX_GUC_ENABLE_MIA_CACHING |
+	    IGFX_GUC_ENABLE_READ_CACHE_FOR_SRAM_DATA |
+	    IGFX_GUC_ENABLE_READ_CACHE_FOR_WOPCM_DATA |
+	    IGFX_GUC_ENABLE_MIA_CLOCK_GATING;
+
+	if (igfx_fw_hold_all(st) != 0)
+		return (EIO);
+	igfx_mmio_write32(st, IGFX_GUC_SHIM_CONTROL, shim);
+	igfx_mmio_write32(st, IGFX_GEN9_GT_PM_CONFIG,
+	    IGFX_GT_DOORBELL_ENABLE);
+	val = igfx_mmio_read32(st, IGFX_GEN7_MISCCPCTL);
+	igfx_mmio_write32(st, IGFX_GEN7_MISCCPCTL,
+	    val | IGFX_GEN8_DOP_CLOCK_GATE_GUC_ENABLE);
+	igfx_mmio_write32(st, IGFX_GUC_ARAT_C6DIS, 0x1ffU);
+	igfx_fw_release_all(st);
+	return (0);
+}
+
+static int
+igfx_guc_write_params(igfx_state_t *st)
+{
+	uint32_t params[IGFX_GUC_CTL_MAX_DWORDS];
+	uint32_t log_base = st->is_fw_log_stage.ifs_ggtt.igm_base;
+	uint32_t ads_base = st->is_fw_ads_stage.ifs_ggtt.igm_base;
+	uint32_t log_params;
+	uint32_t ads_flags;
+	int i;
+
+	if (log_base == 0 || ads_base == 0)
+		return (EINVAL);
+	(void) memset(params, 0, sizeof (params));
+	log_params = IGFX_GUC_LOG_VALID |
+	    IGFX_GUC_LOG_NOTIFY_ON_HALF_FULL |
+	    (IGFX_FW_LOG_CRASH_COUNT << IGFX_GUC_LOG_CRASH_SHIFT) |
+	    (IGFX_FW_LOG_DEBUG_COUNT << IGFX_GUC_LOG_DEBUG_SHIFT) |
+	    (IGFX_FW_LOG_CAPTURE_COUNT << IGFX_GUC_LOG_CAPTURE_SHIFT) |
+	    ((log_base >> IGFX_GUC_LOG_BUF_ADDR_SHIFT) <<
+	    IGFX_GUC_LOG_BUF_ADDR_SHIFT);
+	ads_flags = (ads_base >> 12) << IGFX_GUC_ADS_ADDR_SHIFT;
+	params[IGFX_GUC_CTL_LOG_PARAMS] = log_params;
+	params[IGFX_GUC_CTL_FEATURE] = IGFX_GUC_CTL_DISABLE_SCHEDULER;
+	params[IGFX_GUC_CTL_DEBUG] = IGFX_GUC_LOG_DISABLED;
+	params[IGFX_GUC_CTL_ADS] = ads_flags;
+	params[IGFX_GUC_CTL_DEVID] =
+	    ((uint32_t)st->is_device << 16) | (uint32_t)st->is_revision;
+
+	if (igfx_fw_hold_all(st) != 0)
+		return (EIO);
+	igfx_mmio_write32(st, IGFX_GUC_SOFT_SCRATCH(0), 0);
+	for (i = 0; i < (int)IGFX_GUC_CTL_MAX_DWORDS; i++) {
+		igfx_mmio_write32(st, IGFX_GUC_SOFT_SCRATCH(1 + i),
+		    params[i]);
+	}
+	(void) igfx_mmio_read32(st,
+	    IGFX_GUC_SOFT_SCRATCH(IGFX_GUC_CTL_MAX_DWORDS));
+	igfx_fw_release_all(st);
+	return (0);
+}
+
+static uint32_t
+igfx_fw_rd32(const uint8_t *p)
+{
+	return ((uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	    ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24));
+}
+
+static int
+igfx_guc_xfer_rsa(igfx_state_t *st)
+{
+	const igfx_fw_image_t *image = &st->is_fw_guc.ifb_image;
+	const uint8_t *data = st->is_fw_guc.ifb_data;
+	uint32_t i;
+	uint32_t val;
+
+	if (data == NULL || image->ifw_rsa_size == 0)
+		return (EINVAL);
+	if (igfx_fw_hold_all(st) != 0)
+		return (EIO);
+	if (image->ifw_rsa_size <= IGFX_FW_GUC_RSA_BYTES) {
+		for (i = 0; i < IGFX_GUC_UOS_RSA_SCRATCH_COUNT; i++) {
+			val = 0;
+			if ((i + 1) * 4 <= image->ifw_rsa_size) {
+				val = igfx_fw_rd32(data +
+				    image->ifw_rsa_offset + i * 4);
+			}
+			igfx_mmio_write32(st,
+			    IGFX_GUC_UOS_RSA_SCRATCH(i), val);
+		}
+	} else {
+		igfx_mmio_write32(st, IGFX_GUC_UOS_RSA_SCRATCH(0),
+		    st->is_fw_guc_stage.ifs_ggtt.igm_base +
+		    image->ifw_rsa_offset);
+	}
+	igfx_fw_release_all(st);
+	return (0);
+}
+
+static int
+igfx_fw_dma_xfer(igfx_state_t *st, igfx_fw_stage_t *stage,
+    uint32_t dst_offset, uint32_t dma_flags, uint32_t copy_size)
+{
+	uint32_t addr;
+	uint32_t ctrl;
+	int i;
+	int rc = -1;
+
+	if (!stage->ifs_mapped || stage->ifs_ggtt.igm_base == 0 ||
+	    copy_size == 0)
+		return (EINVAL);
+	if (igfx_fw_hold_all(st) != 0)
+		return (EIO);
+	addr = stage->ifs_ggtt.igm_base;
+	igfx_mmio_write32(st, IGFX_GUC_DMA_ADDR_0_LOW, addr);
+	igfx_mmio_write32(st, IGFX_GUC_DMA_ADDR_0_HIGH, 0);
+	igfx_mmio_write32(st, IGFX_GUC_DMA_ADDR_1_LOW, dst_offset);
+	igfx_mmio_write32(st, IGFX_GUC_DMA_ADDR_1_HIGH,
+	    IGFX_GUC_DMA_ADDRESS_SPACE_WOPCM);
+	igfx_mmio_write32(st, IGFX_GUC_DMA_COPY_SIZE, copy_size);
+	igfx_mmio_write32(st, IGFX_GUC_DMA_CTRL,
+	    IGFX_MASKED_ENABLE(dma_flags | IGFX_GUC_DMA_START));
+	for (i = 0; i < (int)IGFX_FW_DMA_POLL_COUNT; i++) {
+		ctrl = igfx_mmio_read32(st, IGFX_GUC_DMA_CTRL);
+		if ((ctrl & IGFX_GUC_DMA_START) == 0) {
+			rc = 0;
+			break;
+		}
+		drv_usecwait(IGFX_FW_DMA_POLL_USECS);
+	}
+	if (rc != 0) {
+		cmn_err(CE_WARN, "igfx: firmware DMA timeout ctrl=0x%x",
+		    igfx_mmio_read32(st, IGFX_GUC_DMA_CTRL));
+	}
+	igfx_mmio_write32(st, IGFX_GUC_DMA_CTRL,
+	    IGFX_MASKED_DISABLE(dma_flags));
+	igfx_fw_release_all(st);
+	return (rc == 0 ? 0 : EIO);
+}
+
+static int
+igfx_guc_status_error(uint32_t status)
+{
+	uint32_t uk = (status & IGFX_GUC_STATUS_UKERNEL_MASK) >>
+	    IGFX_GUC_STATUS_UKERNEL_SHIFT;
+	uint32_t br = (status & IGFX_GUC_STATUS_BOOTROM_MASK) >>
+	    IGFX_GUC_STATUS_BOOTROM_SHIFT;
+
+	switch (uk) {
+	case 0x02:
+	case 0x03:
+	case 0x04:
+	case 0x07:
+	case 0x60:
+	case 0x70:
+	case 0x71:
+	case 0x73:
+	case 0x74:
+		return (1);
+	default:
+		break;
+	}
+	switch (br) {
+	case 0x13:
+	case 0x2b:
+	case 0x50:
+	case 0x73:
+	case 0x74:
+	case 0x75:
+	case 0x77:
+	case 0x79:
+	case 0x7a:
+	case 0x7e:
+		return (1);
+	default:
+		return (0);
+	}
+}
+
+static int
+igfx_guc_wait_ready(igfx_state_t *st, uint32_t *status_out)
+{
+	uint32_t status = 0;
+	uint32_t uk;
+	int i;
+	int rc = -1;
+
+	if (igfx_fw_hold_all(st) != 0)
+		return (EIO);
+	for (i = 0; i < (int)IGFX_FW_GUC_POLL_COUNT; i++) {
+		status = igfx_mmio_read32(st, IGFX_GUC_STATUS);
+		uk = (status & IGFX_GUC_STATUS_UKERNEL_MASK) >>
+		    IGFX_GUC_STATUS_UKERNEL_SHIFT;
+		if (uk == IGFX_GUC_STATUS_READY) {
+			rc = 0;
+			break;
+		}
+		if (igfx_guc_status_error(status)) {
+			cmn_err(CE_WARN,
+			    "igfx: GuC load error status=0x%x", status);
+			break;
+		}
+		drv_usecwait(IGFX_FW_GUC_POLL_USECS);
+	}
+	igfx_fw_release_all(st);
+	if (status_out != NULL)
+		*status_out = status;
+	if (rc != 0) {
+		cmn_err(CE_WARN,
+		    "igfx: GuC load failed status=0x%x", status);
+		return (EIO);
+	}
+	return (0);
+}
+
+static int
+igfx_guc_send_mmio(igfx_state_t *st, const uint32_t *req, uint32_t len,
+    uint32_t *resp)
+{
+	uint32_t header = 0;
+	uint32_t type;
+	uint32_t error;
+	uint32_t hint;
+	int attempt;
+	int i;
+	int rc = -1;
+
+	if (req == NULL || len == 0 || len > 4)
+		return (EINVAL);
+	if (igfx_fw_hold_all(st) != 0)
+		return (EIO);
+	for (attempt = 0; attempt < 3; attempt++) {
+		for (i = 0; i < (int)len; i++) {
+			igfx_mmio_write32(st,
+			    IGFX_GUC_SOFT_SCRATCH(i), req[i]);
+		}
+		(void) igfx_mmio_read32(st,
+		    IGFX_GUC_SOFT_SCRATCH(len - 1));
+		igfx_mmio_write32(st, IGFX_GUC_SEND_INTERRUPT,
+		    IGFX_GUC_SEND_TRIGGER);
+		header = 0;
+		for (i = 0; i < (int)IGFX_FW_MMIO_POLL_COUNT; i++) {
+			header = igfx_mmio_read32(st,
+			    IGFX_GUC_SOFT_SCRATCH(0));
+			if ((header & IGFX_GUC_HXG_ORIGIN) != 0)
+				break;
+			drv_usecwait(IGFX_FW_MMIO_POLL_USECS);
+		}
+		if ((header & IGFX_GUC_HXG_ORIGIN) == 0) {
+			cmn_err(CE_WARN,
+			    "igfx: GuC MMIO request 0x%x no reply", req[0]);
+			rc = EIO;
+			break;
+		}
+		type = header & IGFX_GUC_HXG_TYPE_MASK;
+		if (type == IGFX_GUC_HXG_TYPE_BUSY) {
+			for (i = 0; i < (int)IGFX_FW_GUC_POLL_COUNT; i++) {
+				header = igfx_mmio_read32(st,
+				    IGFX_GUC_SOFT_SCRATCH(0));
+				type = header & IGFX_GUC_HXG_TYPE_MASK;
+				if ((header & IGFX_GUC_HXG_ORIGIN) != 0 &&
+				    type != IGFX_GUC_HXG_TYPE_BUSY)
+					break;
+				drv_usecwait(IGFX_FW_GUC_POLL_USECS);
+			}
+			if ((header & IGFX_GUC_HXG_ORIGIN) == 0 ||
+			    type == IGFX_GUC_HXG_TYPE_BUSY) {
+				cmn_err(CE_WARN,
+				    "igfx: GuC MMIO request 0x%x busy "
+				    "timeout", req[0]);
+				rc = EIO;
+				break;
+			}
+		}
+		if (type == IGFX_GUC_HXG_TYPE_RETRY)
+			continue;
+		if (type == IGFX_GUC_HXG_TYPE_FAILURE) {
+			error = header & 0xffffU;
+			hint = (header >> 16) & 0xfffU;
+			cmn_err(CE_WARN,
+			    "igfx: GuC MMIO request 0x%x failed "
+			    "error=0x%x hint=0x%x", req[0], error, hint);
+			rc = EIO;
+			break;
+		}
+		if (type != IGFX_GUC_HXG_TYPE_SUCCESS) {
+			cmn_err(CE_WARN,
+			    "igfx: GuC MMIO request 0x%x reply=0x%x",
+			    req[0], header);
+			rc = EPROTO;
+			break;
+		}
+		if (resp != NULL)
+			*resp = header & IGFX_GUC_HXG_DATA0_MASK;
+		rc = 0;
+		break;
+	}
+	igfx_fw_release_all(st);
+	return (rc == 0 ? 0 : (rc > 0 ? rc : EIO));
+}
+
+static int
+igfx_huc_auth(igfx_state_t *st)
+{
+	uint32_t req[2];
+	uint32_t rsa;
+	uint32_t status = 0;
+	int i;
+	int rc;
+
+	rsa = st->is_fw_huc_rsa_stage.ifs_ggtt.igm_base;
+	req[0] = IGFX_GUC_ACTION_AUTHENTICATE_HUC;
+	req[1] = rsa;
+	rc = igfx_guc_send_mmio(st, req, 2, NULL);
+	if (rc != 0) {
+		cmn_err(CE_WARN, "igfx: HuC authentication request failed "
+		    "rc=%d", rc);
+		return (rc);
+	}
+	if (igfx_fw_hold_all(st) != 0)
+		return (EIO);
+	for (i = 0; i < (int)IGFX_FW_HUC_POLL_COUNT; i++) {
+		status = igfx_mmio_read32(st, IGFX_HUC_STATUS2);
+		if ((status & IGFX_HUC_FW_VERIFIED) != 0) {
+			igfx_fw_release_all(st);
+			st->is_fw_huc_authenticated = B_TRUE;
+			return (0);
+		}
+		drv_usecwait(IGFX_FW_HUC_POLL_USECS);
+	}
+	igfx_fw_release_all(st);
+	cmn_err(CE_WARN, "igfx: HuC authentication timeout status=0x%x",
+	    status);
+	return (EIO);
+}
+
+static void
+igfx_firmware_hw_cleanup(igfx_state_t *st)
+{
+	if (st->is_fw_hw_started) {
+		(void) igfx_guc_reset(st);
+		st->is_fw_hw_started = B_FALSE;
+	}
+	st->is_fw_hw_loaded = B_FALSE;
+	st->is_fw_huc_authenticated = B_FALSE;
+	igfx_fw_stage_unmap(st, &st->is_fw_ads_stage);
+	igfx_fw_stage_unmap(st, &st->is_fw_log_stage);
+	igfx_fw_stage_unmap(st, &st->is_fw_guc_stage);
+	igfx_fw_stage_unmap(st, &st->is_fw_huc_stage);
+	igfx_fw_stage_unmap(st, &st->is_fw_huc_rsa_stage);
 }
 
 typedef struct igfx_pt_page {
@@ -2935,6 +3615,20 @@ igfx_init_jobs(igfx_state_t *st)
 	(void) memset(&st->is_fw_guc, 0, sizeof (st->is_fw_guc));
 	(void) memset(&st->is_fw_huc, 0, sizeof (st->is_fw_huc));
 	(void) memset(&st->is_fw_wopcm, 0, sizeof (st->is_fw_wopcm));
+	(void) memset(&st->is_fw_guc_stage, 0,
+	    sizeof (st->is_fw_guc_stage));
+	(void) memset(&st->is_fw_huc_stage, 0,
+	    sizeof (st->is_fw_huc_stage));
+	(void) memset(&st->is_fw_huc_rsa_stage, 0,
+	    sizeof (st->is_fw_huc_rsa_stage));
+	(void) memset(&st->is_fw_log_stage, 0,
+	    sizeof (st->is_fw_log_stage));
+	(void) memset(&st->is_fw_ads_stage, 0,
+	    sizeof (st->is_fw_ads_stage));
+	st->is_fw_hw_started = B_FALSE;
+	st->is_fw_hw_loaded = B_FALSE;
+	st->is_fw_huc_authenticated = B_FALSE;
+	st->is_fw_guc_status = 0;
 	st->is_fault_reset_once = B_FALSE;
 	st->is_audio_selftest = B_FALSE;
 	st->is_audio_selftest_done = B_FALSE;
@@ -6823,6 +7517,7 @@ igfx_cleanup_registration(igfx_state_t *st)
 		    &st->is_display_memory_domain);
 		st->is_display_memory_registered = B_FALSE;
 	}
+	igfx_firmware_hw_cleanup(st);
 }
 
 static int
@@ -6839,6 +7534,103 @@ igfx_register_provider(igfx_state_t *st)
 	}
 	st->is_provider_registered = B_TRUE;
 	return (0);
+}
+
+static int
+igfx_firmware_hw_load(igfx_state_t *st)
+{
+	const igfx_fw_image_t *guc = &st->is_fw_guc.ifb_image;
+	const igfx_fw_image_t *huc = &st->is_fw_huc.ifb_image;
+	uint32_t status = 0;
+	int attempt;
+	int rc;
+
+	rc = igfx_fw_stage_alloc(st, IGFX_FW_LOG_SIZE,
+	    &st->is_fw_log_stage);
+	if (rc != 0) {
+		cmn_err(CE_WARN, "igfx: firmware log staging failed rc=%d",
+		    rc);
+		goto fail;
+	}
+	rc = igfx_fw_stage_alloc(st, IGFX_FW_ADS_SIZE,
+	    &st->is_fw_ads_stage);
+	if (rc != 0) {
+		cmn_err(CE_WARN, "igfx: firmware ADS staging failed rc=%d",
+		    rc);
+		goto fail;
+	}
+	igfx_fw_stage_fill_ads(st);
+	rc = igfx_fw_stage_load(st, &st->is_fw_huc, &st->is_fw_huc_stage);
+	if (rc != 0) {
+		cmn_err(CE_WARN, "igfx: HuC image staging failed rc=%d", rc);
+		goto fail;
+	}
+	rc = igfx_fw_stage_alloc(st, huc->ifw_rsa_size,
+	    &st->is_fw_huc_rsa_stage);
+	if (rc != 0) {
+		cmn_err(CE_WARN, "igfx: HuC RSA staging failed rc=%d", rc);
+		goto fail;
+	}
+	(void) memcpy(st->is_fw_huc_rsa_stage.ifs_vaddr,
+	    st->is_fw_huc.ifb_data + huc->ifw_rsa_offset,
+	    huc->ifw_rsa_size);
+	(void) ddi_dma_sync(st->is_fw_huc_rsa_stage.ifs_dma.idm_handle,
+	    0, 0, DDI_DMA_SYNC_FORDEV);
+	rc = igfx_fw_stage_load(st, &st->is_fw_guc, &st->is_fw_guc_stage);
+	if (rc != 0) {
+		cmn_err(CE_WARN, "igfx: GuC image staging failed rc=%d", rc);
+		goto fail;
+	}
+	st->is_fw_hw_started = B_TRUE;
+	rc = igfx_fw_wopcm_init(st);
+	if (rc != 0)
+		goto fail;
+
+	for (attempt = 0; attempt < (int)IGFX_FW_GUC_LOAD_RETRIES;
+	    attempt++) {
+		rc = igfx_guc_reset(st);
+		if (rc != 0)
+			goto fail;
+		rc = igfx_fw_dma_xfer(st, &st->is_fw_huc_stage, 0,
+		    IGFX_GUC_DMA_HUC_UKERNEL, huc->ifw_upload_size);
+		if (rc != 0)
+			goto fail;
+		rc = igfx_guc_write_params(st);
+		if (rc != 0)
+			goto fail;
+		rc = igfx_guc_prepare_xfer(st);
+		if (rc != 0)
+			goto fail;
+		rc = igfx_guc_xfer_rsa(st);
+		if (rc != 0)
+			goto fail;
+		rc = igfx_fw_dma_xfer(st, &st->is_fw_guc_stage,
+		    IGFX_FW_GUC_DST_OFFSET, IGFX_GUC_DMA_UOS_MOVE,
+		    guc->ifw_upload_size);
+		if (rc != 0)
+			goto fail;
+		rc = igfx_guc_wait_ready(st, &status);
+		if (rc == 0)
+			break;
+		cmn_err(CE_WARN,
+		    "igfx: GuC load attempt %d failed status=0x%x",
+		    attempt + 1, status);
+	}
+	if (rc != 0)
+		goto fail;
+	st->is_fw_guc_status = status;
+	rc = igfx_huc_auth(st);
+	if (rc != 0)
+		goto fail;
+	st->is_fw_hw_loaded = B_TRUE;
+	cmn_err(CE_NOTE,
+	    "igfx: firmware load ok guc_status=0x%x huc_status=0x%x",
+	    status, igfx_mmio_read32(st, IGFX_HUC_STATUS2));
+	return (0);
+
+fail:
+	igfx_firmware_hw_cleanup(st);
+	return (rc != 0 ? rc : EIO);
 }
 
 static int
@@ -6875,7 +7667,6 @@ igfx_firmware_probe(igfx_state_t *st)
 		igfx_fw_unload(&st->is_fw_huc);
 		return (rc);
 	}
-	st->is_fw_probe_ok = B_TRUE;
 	cmn_err(CE_NOTE,
 	    "igfx: firmware guc=%s version=%u.%u.%u upload=0x%x "
 	    "rsa=0x%x huc=%s version=%u.%u.%u upload=0x%x "
@@ -6891,6 +7682,15 @@ igfx_firmware_probe(igfx_state_t *st)
 	    st->is_fw_huc.ifb_image.ifw_upload_size,
 	    st->is_fw_wopcm.ifw_guc_base,
 	    st->is_fw_wopcm.ifw_guc_size);
+	rc = igfx_firmware_hw_load(st);
+	if (rc != 0) {
+		cmn_err(CE_WARN,
+		    "igfx: firmware hardware load failed rc=%d", rc);
+		igfx_fw_unload(&st->is_fw_guc);
+		igfx_fw_unload(&st->is_fw_huc);
+		return (rc);
+	}
+	st->is_fw_probe_ok = B_TRUE;
 	return (0);
 }
 

@@ -1,8 +1,7 @@
 # igfx GuC/HuC firmware path
 
-This document records the first implementation phase of the Gate F `igfx`
-GuC/HuC firmware path and the remaining work before any firmware upload or
-GuC/HuC execution can be claimed.
+This document records the implemented Gate F `igfx` GuC/HuC firmware path
+and the remaining hardware-validation and recovery work.
 
 ## Vendored firmware and license
 
@@ -31,7 +30,7 @@ endorsement and reverse engineering/decompilation/disassembly, and is not
 CDDL. Any firmware update must preserve the unmodified binaries, provenance
 and license notices.
 
-## Implemented first phase
+## Implemented firmware path
 
 `usr/src/uts/common/io/igfx/igfx_firmware.{c,h}` provides:
 
@@ -52,13 +51,25 @@ bringup_firmware=0
 ```
 
 When `bringup_firmware=1` (and attach is not in the early-boot guard window),
-`igfx_attach()` loads and validates both pinned images, computes the WOPCM
-layout, stores the blobs in driver state, and logs the selected versions,
-upload/RSA sizes and WOPCM range.  Missing, malformed, wrong-version or
-layout-incompatible images fail attach.  Blobs are released on detach/failure.
-This phase performs **no** hardware writes, no DMA upload, and no GPU register
-programming; the existing fixed-blitter accelerator path is unchanged when
-the property is off.
+`igfx_attach()`:
+
+1. Loads and validates both pinned images and computes the WOPCM layout.
+2. Allocates and maps GuC log/ADS buffers plus the firmware images and HuC RSA
+   signature in GGTT.
+3. Programs/verifies the WOPCM base/size registers, resets the GuC domain,
+   uploads HuC and GuC through the WOPCM DMA engine, writes GuC parameters and
+   RSA scratch registers, and polls `GUC_STATUS` for readiness with bounded
+   retries and BootROM/uKernel error decoding.
+4. Sends the HuC authentication action through GuC MMIO H2G messaging and
+   verifies `HUC_STATUS2.HUC_FW_VERIFIED`.
+5. On failure or detach, resets the GuC domain and releases staged mappings;
+   WOPCM lock state is checked on subsequent attach.
+
+Missing, malformed, wrong-version, layout-incompatible or load-failing images
+fail attach.  This path does not enable GuC scheduling; the existing fixed
+blitter path is unchanged when the property is off.  The path has been
+statically validated but **not yet hardware-validated**; `--igfx` does not
+enable `bringup_firmware`.
 
 The synthetic test `gate_f_igfx_firmware` compiles the parser/WOPCM helpers
 directly and covers valid GuC/HuC headers, submission-version extraction,
@@ -67,22 +78,14 @@ modules or firmware files.
 
 ## Remaining work
 
-1. **Hardware staging and upload:** allocate/map firmware pages in the GGTT,
-   program WOPCM base/size and GuC/HuC DMA registers, copy the CSS header plus
-   uCode into WOPCM, and transfer the RSA signature appropriately for the
-   selected image.  Keep all register writes behind an explicit property and
-   fail closed on any missing/invalid image.
-2. **GuC startup and status handling:** program the required GuC shim/clock
-   state and parameter block, poll `GUC_STATUS`, decode BootROM/uKernel
-   failure states, and implement bounded reset/retry/recovery without
-   disturbing display scanout or the existing blitter submission path.
-3. **HuC authentication:** load HuC before GuC, authenticate it through the
-   GuC action path, verify the HuC status register, and define behavior when
-   GuC/HuC is absent, fails to load, or is reset.
-4. **Hardware validation:** require explicitly approved runtime testing with
+1. **Hardware validation:** require explicitly approved runtime testing with
    the vendored pinned firmware, verify fail-closed behavior for missing,
    truncated, wrong-version and oversized images, and record register/status
    evidence separately from playback or scheduling claims.
-5. **Firmware updates:** if newer Kaby Lake images are published, update the
+2. **Recovery and integration:** validate GuC reset/retry behavior across
+   repeated attach/detach and accelerator reset, define recovery when GuC is
+   wedged, and decide whether/when GuC scheduling or HuC media features use
+   the loaded firmware.
+3. **Firmware updates:** if newer Kaby Lake images are published, update the
    vendored blobs, hashes, expected names/versions and license notices
    together; do not modify the upstream binaries.

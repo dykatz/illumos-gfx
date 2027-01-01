@@ -62,6 +62,7 @@
 #define	IGFX_GEN6_GDRST			0x941c
 #define	IGFX_GEN6_GRDOM_FULL		(1U << 0)
 #define	IGFX_GEN6_GRDOM_BLT		(1U << 3)
+#define	IGFX_GEN9_GRDOM_GUC		(1U << 5)
 
 /*
  * Register access timeout for forcewake acknowledgement.
@@ -615,5 +616,74 @@
 #define	IGFX_SCDC_TMDS_BIT_CLOCK_RATIO_BY_40	(1U << 1)
 #define	IGFX_SCDC_CTL_ENABLE		(1U << 0)
 
+
+/*
+ * Gen9 GuC/HuC firmware loading, WOPCM and MMIO H2G/G2H registers.
+ * Register offsets and bit meanings are from the public Gen9 PRM and
+ * cross-checked against Linux i915 as a semantic reference.
+ */
+#define	IGFX_GUC_STATUS			0xc000U
+#define	IGFX_GUC_STATUS_RESET		(1U << 0)
+#define	IGFX_GUC_STATUS_BOOTROM_SHIFT	1U
+#define	IGFX_GUC_STATUS_BOOTROM_MASK	(0x7fU << 1)
+#define	IGFX_GUC_STATUS_UKERNEL_SHIFT	8U
+#define	IGFX_GUC_STATUS_UKERNEL_MASK	(0xffU << 8)
+#define	IGFX_GUC_STATUS_MIA_SHIFT	16U
+#define	IGFX_GUC_STATUS_MIA_MASK	(0x7U << 16)
+#define	IGFX_GUC_STATUS_AUTH_SHIFT	30U
+#define	IGFX_GUC_STATUS_AUTH_MASK	(0x3U << 30)
+#define	IGFX_GUC_STATUS_READY		0xf0U
+#define	IGFX_GUC_HEADER_INFO		0xc014U
+#define	IGFX_GUC_SOFT_SCRATCH(n)	(0xc180U + ((uint32_t)(n) * 4U))
+#define	IGFX_GUC_SOFT_SCRATCH_COUNT	16U
+#define	IGFX_GUC_UOS_RSA_SCRATCH(i)	(0xc200U + ((uint32_t)(i) * 4U))
+#define	IGFX_GUC_UOS_RSA_SCRATCH_COUNT	64U
+#define	IGFX_GUC_DMA_ADDR_0_LOW		0xc300U
+#define	IGFX_GUC_DMA_ADDR_0_HIGH	0xc304U
+#define	IGFX_GUC_DMA_ADDR_1_LOW		0xc308U
+#define	IGFX_GUC_DMA_ADDR_1_HIGH	0xc30cU
+#define	IGFX_GUC_DMA_ADDRESS_SPACE_WOPCM	(7U << 16)
+#define	IGFX_GUC_DMA_ADDRESS_SPACE_GTT		(8U << 16)
+#define	IGFX_GUC_DMA_COPY_SIZE		0xc310U
+#define	IGFX_GUC_DMA_CTRL		0xc314U
+#define	IGFX_GUC_DMA_HUC_UKERNEL	(1U << 9)
+#define	IGFX_GUC_DMA_UOS_MOVE		(1U << 4)
+#define	IGFX_GUC_DMA_START		(1U << 0)
+#define	IGFX_GUC_DMA_GUC_WOPCM_OFFSET	0xc340U
+#define	IGFX_GUC_WOPCM_OFFSET_VALID	(1U << 0)
+#define	IGFX_GUC_HUC_LOADING_AGENT_GUC	(1U << 1)
+#define	IGFX_GUC_WOPCM_OFFSET_SHIFT	14U
+#define	IGFX_GUC_WOPCM_OFFSET_MASK	(0x3ffffU << 14)
+#define	IGFX_GUC_WOPCM_SIZE		0xc050U
+#define	IGFX_GUC_WOPCM_SIZE_LOCKED	(1U << 0)
+#define	IGFX_GUC_WOPCM_SIZE_SHIFT	12U
+#define	IGFX_GUC_WOPCM_SIZE_MASK	(0xfffffU << 12)
+#define	IGFX_GUC_SHIM_CONTROL		0xc064U
+#define	IGFX_GUC_DISABLE_SRAM_INIT_TO_ZEROES	(1U << 0)
+#define	IGFX_GUC_ENABLE_READ_CACHE_LOGIC	(1U << 1)
+#define	IGFX_GUC_ENABLE_MIA_CACHING	(1U << 2)
+#define	IGFX_GUC_ENABLE_READ_CACHE_FOR_SRAM_DATA	(1U << 9)
+#define	IGFX_GUC_ENABLE_READ_CACHE_FOR_WOPCM_DATA	(1U << 10)
+#define	IGFX_GUC_ENABLE_MIA_CLOCK_GATING	(1U << 15)
+#define	IGFX_GUC_SEND_INTERRUPT		0xc4c8U
+#define	IGFX_GUC_SEND_TRIGGER		(1U << 0)
+#define	IGFX_GUC_ARAT_C6DIS		0xa178U
+#define	IGFX_GEN7_MISCCPCTL		0x9424U
+#define	IGFX_GEN8_DOP_CLOCK_GATE_GUC_ENABLE	(1U << 4)
+#define	IGFX_GEN9_GT_PM_CONFIG		0x13816cU
+#define	IGFX_GT_DOORBELL_ENABLE		(1U << 0)
+#define	IGFX_HUC_STATUS2		0xd3b0U
+#define	IGFX_HUC_FW_VERIFIED		(1U << 7)
+
+/* HXG MMIO message header and HuC authentication action. */
+#define	IGFX_GUC_HXG_ORIGIN		(1U << 31)
+#define	IGFX_GUC_HXG_TYPE_MASK		(7U << 28)
+#define	IGFX_GUC_HXG_TYPE_REQUEST	(0U << 28)
+#define	IGFX_GUC_HXG_TYPE_BUSY		(3U << 28)
+#define	IGFX_GUC_HXG_TYPE_RETRY		(5U << 28)
+#define	IGFX_GUC_HXG_TYPE_FAILURE	(6U << 28)
+#define	IGFX_GUC_HXG_TYPE_SUCCESS	(7U << 28)
+#define	IGFX_GUC_HXG_DATA0_MASK		0x0fffffffU
+#define	IGFX_GUC_ACTION_AUTHENTICATE_HUC	0x4000U
 
 #endif /* _IGFX_REG_H */

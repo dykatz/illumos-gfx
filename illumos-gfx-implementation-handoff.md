@@ -488,15 +488,15 @@ Remaining work:
    implemented, statically validated, and runtime-validated for synthetic
    (`run-tests.sh --zones`), targeted hardware (`run-tests.sh
    --igfx-zones-only`) and full hardware (`run-tests.sh --igfx --zones`) paths.
-   The GuC/HuC firmware first phase is implemented and statically validated:
-   pinned Kaby Lake image names/versions, CSS-header parsing, bounded
-   `firmware_open(9F)` loading, Gen9 WOPCM layout and the opt-in
-   `bringup_firmware=1` load/validate probe (no hardware writes; see
-   `docs/gfx/igfx-firmware.md`). The unmodified Kaby Lake images are vendored
-   under `usr/src/uts/common/io/igfx/firmware` with
-   `THIRDPARTYLICENSE.i915`. Remaining: optional second fixed
-   engine/render-engine work; firmware DMA/WOPCM upload, GuC startup/HuC
-   authentication and recovery; and power/suspend-resume implementation.
+   The GuC/HuC firmware path is implemented and statically validated:
+   pinned/vendored Kaby Lake images with `THIRDPARTYLICENSE.i915`,
+   CSS-header parsing, bounded `firmware_open(9F)` loading, Gen9 WOPCM
+   layout/programming, GGTT/DMA staging, HuC/GuC upload, GuC startup/status
+   polling and HuC authentication through GuC under opt-in
+   `bringup_firmware=1` (see `docs/gfx/igfx-firmware.md`). Hardware
+   validation and recovery integration remain pending. Remaining: optional
+   second fixed engine/render-engine work, firmware hardware validation/
+   recovery, and power/suspend-resume implementation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.
 5. **Gate G:** pin external userspace integration repositories and validate a
