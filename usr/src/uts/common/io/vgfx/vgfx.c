@@ -98,6 +98,12 @@ typedef struct vgfx_state {
 	boolean_t vs_core_memory_registered;
 	boolean_t vs_display_memory_registered;
 	boolean_t vs_accel_memory_registered;
+	boolean_t vs_audio_enabled;
+	gdi_audio_config_t vs_audio_config;
+	uint32_t vs_audio_enable_count;
+	uint32_t vs_audio_disable_count;
+	uint64_t vs_audio_test_endpoint;
+	char vs_audio_test_name[GDI_AUDIO_CONSUMER_NAME_MAX];
 } vgfx_state_t;
 
 static void *vgfx_state;
@@ -482,6 +488,197 @@ vgfx_display_get_audio(void *arg, uint32_t connector_id,
 	return (0);
 }
 
+static int
+vgfx_display_audio_enable(void *arg, uint32_t connector_id,
+    const gdi_audio_config_t *config)
+{
+	vgfx_state_t *st = arg;
+
+	if (st == NULL || config == NULL)
+		return (EINVAL);
+	if (connector_id != 0)
+		return (ENOENT);
+	if ((config->gac_flags & GDI_AUDIO_CONFIG_FLAG_TEST_FAIL_ENABLE) != 0)
+		return (EIO);
+	mutex_enter(&st->vs_lock);
+	if (st->vs_audio_enabled) {
+		mutex_exit(&st->vs_lock);
+		return (EBUSY);
+	}
+	st->vs_audio_enabled = B_TRUE;
+	st->vs_audio_config = *config;
+	st->vs_audio_enable_count++;
+	mutex_exit(&st->vs_lock);
+	return (0);
+}
+
+static int
+vgfx_display_audio_disable(void *arg, uint32_t connector_id, uint32_t flags)
+{
+	vgfx_state_t *st = arg;
+
+	if (st == NULL)
+		return (EINVAL);
+	if (connector_id != 0)
+		return (ENOENT);
+	if ((flags & GDI_AUDIO_DISABLE_FLAG_TEST_FAIL) != 0)
+		return (EIO);
+	mutex_enter(&st->vs_lock);
+	st->vs_audio_enabled = B_FALSE;
+	(void) memset(&st->vs_audio_config, 0,
+	    sizeof (st->vs_audio_config));
+	st->vs_audio_disable_count++;
+	mutex_exit(&st->vs_lock);
+	return (0);
+}
+
+static void
+vgfx_audio_test_add(void *priv, const gdi_audio_endpoint_t *ep)
+{
+	vgfx_state_t *st = priv;
+
+	if (ep == NULL || st == NULL ||
+	    strcmp(ep->gae_provider, st->vs_name) != 0 ||
+	    ep->gae_connector_id != 0)
+		return;
+	if (st->vs_audio_test_endpoint == 0)
+		st->vs_audio_test_endpoint = ep->gae_id;
+}
+
+static void
+vgfx_audio_test_update(void *priv, const gdi_audio_endpoint_t *ep)
+{
+	(void) priv;
+	(void) ep;
+}
+
+static void
+vgfx_audio_test_remove(void *priv, const gdi_audio_endpoint_t *ep)
+{
+	vgfx_state_t *st = priv;
+
+	if (ep == NULL || st == NULL)
+		return;
+	if (st->vs_audio_test_endpoint == ep->gae_id)
+		st->vs_audio_test_endpoint = 0;
+}
+
+static int
+vgfx_audio_self_test(vgfx_state_t *st)
+{
+	gdi_audio_consumer_ops_t ops;
+	gdi_audio_consumer_t consumer;
+	gdi_audio_config_t cfg;
+	uint64_t id;
+	int error;
+	boolean_t registered = B_FALSE;
+	boolean_t bound = B_FALSE;
+	boolean_t enabled = B_FALSE;
+
+	(void) memset(&ops, 0, sizeof (ops));
+	ops.gaco_size = sizeof (ops);
+	ops.gaco_version = GDI_AUDIO_CONSUMER_OPS_VERSION;
+	ops.gaco_endpoint_add = vgfx_audio_test_add;
+	ops.gaco_endpoint_update = vgfx_audio_test_update;
+	ops.gaco_endpoint_remove = vgfx_audio_test_remove;
+
+	(void) snprintf(st->vs_audio_test_name, sizeof (st->vs_audio_test_name),
+	    "%s-audio-test", st->vs_name);
+	(void) memset(&consumer, 0, sizeof (consumer));
+	consumer.gac_size = sizeof (consumer);
+	consumer.gac_version = GDI_AUDIO_CONSUMER_VERSION;
+	consumer.gac_name = st->vs_audio_test_name;
+	consumer.gac_ops = &ops;
+	consumer.gac_priv = st;
+
+	(void) memset(&cfg, 0, sizeof (cfg));
+	cfg.gac_size = sizeof (cfg);
+	cfg.gac_version = GDI_AUDIO_CONFIG_VERSION;
+	cfg.gac_sample_rate_hz = 48000;
+	cfg.gac_channels = 2;
+	cfg.gac_format = GDI_AUDIO_FORMAT_LPCM;
+
+	st->vs_audio_enabled = B_FALSE;
+	st->vs_audio_enable_count = 0;
+	st->vs_audio_disable_count = 0;
+	st->vs_audio_test_endpoint = 0;
+	if (gdi_audio_consumer_register(&consumer) != 0)
+		return (-1);
+	registered = B_TRUE;
+	if (gdi_audio_consumer_register(&consumer) != EEXIST)
+		goto fail;
+	id = st->vs_audio_test_endpoint;
+	if (id == 0)
+		goto fail;
+	if (gdi_audio_consumer_bind(&consumer, id + 1000) != ENOENT)
+		goto fail;
+	if (gdi_audio_consumer_bind(&consumer, id) != 0)
+		goto fail;
+	bound = B_TRUE;
+	cfg.gac_flags = GDI_AUDIO_CONFIG_FLAG_TEST_FAIL_ENABLE;
+	if (gdi_audio_consumer_enable(&consumer, id, &cfg) == 0 ||
+	    st->vs_audio_enabled)
+		goto fail;
+	cfg.gac_flags = 0;
+	cfg.gac_sample_rate_hz = 96000;
+	if (gdi_audio_consumer_enable(&consumer, id, &cfg) != ENOTSUP ||
+	    st->vs_audio_enabled)
+		goto fail;
+	cfg.gac_sample_rate_hz = 48000;
+	if (gdi_audio_consumer_enable(&consumer, id, &cfg) != 0 ||
+	    !st->vs_audio_enabled)
+		goto fail;
+	enabled = B_TRUE;
+	if (gdi_audio_consumer_enable(&consumer, id, &cfg) != EBUSY)
+		goto fail;
+	if (gdi_audio_consumer_unbind(&consumer, id) != EBUSY)
+		goto fail;
+	if (gdi_audio_consumer_disable(&consumer, id,
+	    GDI_AUDIO_DISABLE_FLAG_TEST_FAIL) == 0 ||
+	    !st->vs_audio_enabled)
+		goto fail;
+	if (gdi_audio_consumer_disable(&consumer, id, 0) != 0 ||
+	    st->vs_audio_enabled)
+		goto fail;
+	enabled = B_FALSE;
+	if (gdi_audio_consumer_disable(&consumer, id, 0) != 0)
+		goto fail;
+	if (gdi_audio_consumer_unbind(&consumer, id) != 0)
+		goto fail;
+	bound = B_FALSE;
+	if (gdi_audio_consumer_unbind(&consumer, id) != EINVAL)
+		goto fail;
+	if (gdi_audio_consumer_enable(&consumer, id, &cfg) != EINVAL)
+		goto fail;
+	if (gdi_audio_consumer_bind(&consumer, id) != 0)
+		goto fail;
+	bound = B_TRUE;
+	if (gdi_audio_consumer_enable(&consumer, id, &cfg) != 0 ||
+	    !st->vs_audio_enabled)
+		goto fail;
+	enabled = B_TRUE;
+	error = gdi_audio_consumer_unregister(&consumer);
+	if (error != 0 || st->vs_audio_enabled)
+		goto fail;
+	registered = B_FALSE;
+	bound = B_FALSE;
+	enabled = B_FALSE;
+	if (st->vs_audio_enable_count != 2 ||
+	    st->vs_audio_disable_count != 2)
+		goto fail;
+	return (0);
+
+fail:
+	if (registered) {
+		if (enabled)
+			(void) gdi_audio_consumer_disable(&consumer, id, 0);
+		if (bound)
+			(void) gdi_audio_consumer_unbind(&consumer, id);
+		(void) gdi_audio_consumer_unregister(&consumer);
+	}
+	return (-1);
+}
+
 static void
 vgfx_init_domain(gdi_memory_domain_t *domain, const char *name,
     const char *provider, uint32_t owner, uint32_t capabilities,
@@ -558,6 +755,8 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_display_ops.gdo_set_power = vgfx_display_set_power;
 	st->vs_display_ops.gdo_reset = vgfx_display_reset;
 	st->vs_display_ops.gdo_get_audio = vgfx_display_get_audio;
+	st->vs_display_ops.gdo_audio_enable = vgfx_display_audio_enable;
+	st->vs_display_ops.gdo_audio_disable = vgfx_display_audio_disable;
 
 	st->vs_display_provider.gdp_size = sizeof (gdi_display_provider_t);
 	st->vs_display_provider.gdp_version = GDI_DISPLAY_PROVIDER_VERSION;
@@ -775,6 +974,8 @@ vgfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		    &st->vs_display_provider) != 0)
 			goto fail;
 		st->vs_display_registered = B_TRUE;
+		if (vgfx_audio_self_test(st) != 0)
+			goto fail;
 	}
 
 	if ((roles & GDI_CAP_RENDER) != 0) {

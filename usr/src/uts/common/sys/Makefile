@@ -47,6 +47,7 @@ CHKHDRS= \
 	gdi/gdi_provider.h \
 	gdi/gdi_display.h \
 	gdi/gdi_display_provider.h \
+	gdi/gdi_audio.h \
 	gdi/gdi_accel_provider.h \
 	gdi/gdi_memory_provider.h \
 	gdi/gdi_export.h \

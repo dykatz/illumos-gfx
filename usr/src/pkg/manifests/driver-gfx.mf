@@ -24,6 +24,7 @@ file path=usr/include/sys/gdi/gdi_accel_provider.h
 file path=usr/include/sys/gdi/gdi_bo.h
 file path=usr/include/sys/gdi/gdi_display.h
 file path=usr/include/sys/gdi/gdi_display_provider.h
+file path=usr/include/sys/gdi/gdi_audio.h
 file path=usr/include/sys/gdi/gdi_export.h
 file path=usr/include/sys/gdi/gdi_memory_provider.h
 file path=usr/include/sys/gdi/gdi_provider.h

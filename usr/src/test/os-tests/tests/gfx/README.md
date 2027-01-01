@@ -216,6 +216,14 @@ and poll behavior, and bounded event-queue overflow recovery. Controlled
 not hardware evidence. Split-provider module topologies remain future Gate E
 work.
 
+The synthetic `vgfx` display provider also runs an attach-time audio-consumer
+self-test through the core binding API: consumer register/duplicate rejection,
+endpoint notification, bind/invalid-bind, configuration validation,
+enable/disable provider callbacks, controlled enable/disable failure
+preservation, idempotent disable, unbind-while-enabled rejection and
+unregister-while-enabled auto-disable.  A module attach failure indicates the
+core audio-consumer contract regressed.
+
 ### Gate E split-provider topology
 
 `gate_e_split` runs against combined `vgfx` (`display0`/`render0`) and separate

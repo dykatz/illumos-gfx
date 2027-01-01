@@ -609,9 +609,12 @@ hardware display-audio query test.  An approved `./run-tests.sh --igfx` run
 passed (`rc=0`) with `gate-f-igfx-edid: ok sads=2 eld=36` and
 `gate-f-igfx-audio: ok connectors=4 audio=1 sads=1 eld=32` in full and
 display-only cycles (HDMIB log `audio=present sads=1 eld=32`; 43 restores, zero
-failures/mismatches, zero pipe-off timeouts, two accelerator resets).  Audio
-consumer binding, GPU display-audio register programming and actual `audiohd`
-playback remain pending. P0.3 display-lifecycle hardening is hardware-validated: an approved
+failures/mismatches, zero pipe-off timeouts, two accelerator resets).  GDI
+audio consumer registration/binding and provider enable/disable callbacks are
+implemented in `gdi` core (`gdi_audio.h`, display ops v5) with a synthetic
+`vgfx` attach-time consumer self-test; runtime revalidation is pending.
+`igfx` GPU display-audio register programming, `igfx` audio enable/disable
+callbacks and actual `audiohd` playback remain pending. P0.3 display-lifecycle hardening is hardware-validated: an approved
 `./run-tests.sh --igfx` run passed (`rc=0`) for the full and display-only
 cycles, with no render node or accelerator setup in display-only mode,
 repeated enable/disable cycles, controlled replacement-failure rollback

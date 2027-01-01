@@ -142,8 +142,11 @@ audio/ELD parser, per-connector state and synthetic contract tests); an
 approved runtime validation passed (`rc=0`) with
 `gate-f-igfx-edid: ok sads=2 eld=36` and
 `gate-f-igfx-audio: ok connectors=4 audio=1 sads=1 eld=32` in full and
-display-only cycles, while audio consumer binding, GPU display-audio register
-programming and `audiohd` playback remain pending. P0.3 display-lifecycle
+display-only cycles; GDI audio consumer registration/binding and provider
+enable/disable callbacks are implemented with a synthetic `vgfx` self-test
+(runtime revalidation pending), while `igfx` GPU display-audio register
+programming, `igfx` audio enable/disable callbacks and `audiohd` playback
+remain pending. P0.3 display-lifecycle
 hardening is hardware-validated: a display-only attach cycle without
 accelerator setup (no render node or accelerator setup in dmesg), repeated
 enable/disable recovery cycles, controlled replacement-failure rollback

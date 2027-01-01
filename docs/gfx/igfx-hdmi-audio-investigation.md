@@ -164,16 +164,38 @@ left only product `gfx`/`gdi` loaded with no `igfx`/`vgfx*` artifacts, aliases,
 `display@2` path entry or `/dev/gfx` nodes.  This validates display-side ELD/
 query behavior only, not HDMI playback.
 
+GDI audio consumer binding and enable/disable callbacks are also implemented
+at the core contract level:
+
+- New `sys/gdi/gdi_audio.h` defines consumer registration, endpoint binding,
+  enable/disable configuration and endpoint callback descriptors.
+- `gdi_display_ops` version 5 adds optional `gdo_audio_enable` and
+  `gdo_audio_disable` callbacks paired with `gdo_get_audio`; `gdi` core
+  validates callback pairing and audio configuration against the endpoint's
+  ELD/audio summary.
+- `gdi` core owns audio endpoint objects derived from display providers,
+  updates/removes them on connector changes and provider withdrawal, notifies
+  registered consumers of add/update/remove, enforces exclusive binding,
+  serializes enable/disable and preserves state on provider failure.
+- Consumer unregister auto-disables enabled bindings and returns an error if
+  disable fails, keeping the consumer registered for retry.  Disabling an
+  already-disabled endpoint is idempotent; unbinding while enabled returns
+  `EBUSY`.
+- The synthetic `vgfx` provider implements the audio enable/disable callbacks
+  and runs an attach-time consumer self-test covering duplicate registration,
+  invalid endpoint bind, unsupported configuration, provider enable/disable
+  failure preservation, idempotent disable, unbind-while-enabled rejection and
+  unregister-while-enabled auto-disable.
+
 Still pending:
 
-- GDI audio consumer registration/binding and enable/disable/config callbacks
-  for a real audio driver.
 - `igfx` GPU display-audio register programming (`AUD_*`, N/CTS, ELD
-  valid/output enable, audio clock/power sequencing) and its
-  snapshot/restore integration.
-- `audiohd` Intel HDMI codec/pin/DMA integration and actual HDMI playback.
+  valid/output enable, audio clock/power sequencing), its snapshot/restore
+  integration and `igfx` audio enable/disable callbacks.
+- `audiohd` consumer implementation using this API, Intel HDMI codec/pin/DMA
+  integration and actual HDMI playback.
 - An opt-in `bringup_audio` property once audio register programming is
-  wired; no GPU audio registers are written by this slice.
+  wired; no GPU audio registers are written yet.
 
 ## Recommendation
 

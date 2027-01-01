@@ -12,6 +12,12 @@ SYMBOL_SCOPE {
 		gdi_accel_provider_unregister;
 		gdi_accel_job_complete;
 		gdi_display_commit_complete;
+		gdi_audio_consumer_register;
+		gdi_audio_consumer_unregister;
+		gdi_audio_consumer_bind;
+		gdi_audio_consumer_unbind;
+		gdi_audio_consumer_enable;
+		gdi_audio_consumer_disable;
 		gdi_memory_domain_register;
 		gdi_memory_domain_unregister;
 		gdi_core_open;

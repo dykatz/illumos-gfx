@@ -12,10 +12,11 @@
 
 #include <sys/gdi/gdi_provider.h>
 #include <sys/gdi/gdi_display.h>
+#include <sys/gdi/gdi_audio.h>
 #include <sys/gdi/gdi_memory_provider.h>
 
 #define	GDI_DISPLAY_PROVIDER_VERSION	3
-#define	GDI_DISPLAY_OPS_VERSION		4
+#define	GDI_DISPLAY_OPS_VERSION		5
 
 #define	GDI_DISPLAY_COMPLETE_OK		0U
 #define	GDI_DISPLAY_COMPLETE_ERROR	1U
@@ -86,6 +87,17 @@ struct gdi_display_ops {
 	 */
 	int (*gdo_get_audio)(void *priv, uint32_t connector_id,
 	    gdi_display_audio_desc_t *desc);
+	/*
+	 * Optional connector display-audio enable/disable callbacks.  Both
+	 * callbacks must be supplied together, and only after gdo_get_audio
+	 * is present.  Invoked with the core lock held; must not sleep,
+	 * allocate blocking memory or call core entry points.  On failure
+	 * the core keeps the endpoint disabled/enabled state unchanged.
+	 */
+	int (*gdo_audio_enable)(void *priv, uint32_t connector_id,
+	    const gdi_audio_config_t *config);
+	int (*gdo_audio_disable)(void *priv, uint32_t connector_id,
+	    uint32_t flags);
 };
 
 struct gdi_display_provider {

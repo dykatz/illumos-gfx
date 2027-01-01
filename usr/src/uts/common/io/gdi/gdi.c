@@ -28,6 +28,7 @@
 #include <sys/gdi/gdi_provider.h>
 #include <sys/gdi/gdi_display.h>
 #include <sys/gdi/gdi_display_provider.h>
+#include <sys/gdi/gdi_audio.h>
 #include <sys/gdi/gdi_accel_provider.h>
 #include <sys/gdi/gdi_memory_provider.h>
 #include <sys/gdi/gdi_export.h>
@@ -411,6 +412,26 @@ typedef struct gdi_delegation_handle {
 	uint32_t gdlgh_handle;
 } gdi_delegation_handle_t;
 
+typedef struct gdi_audio_consumer_inst gdi_audio_consumer_inst_t;
+typedef struct gdi_audio_endpoint_inst gdi_audio_endpoint_inst_t;
+
+struct gdi_audio_consumer_inst {
+	list_node_t gaci_link;
+	const gdi_audio_consumer_t *gaci_desc;
+	char gaci_name[GDI_AUDIO_CONSUMER_NAME_MAX];
+};
+
+struct gdi_audio_endpoint_inst {
+	list_node_t gaei_link;
+	uint64_t gaei_id;
+	gdi_provider_inst_t *gaei_provider;
+	uint32_t gaei_connector_id;
+	gdi_display_audio_desc_t gaei_desc;
+	gdi_audio_consumer_inst_t *gaei_consumer;
+	boolean_t gaei_enabled;
+	gdi_audio_config_t gaei_config;
+};
+
 static dev_info_t *gdi_dip;
 static kmutex_t gdi_lock;
 static list_t gdi_display_providers;
@@ -426,6 +447,8 @@ static list_t gdi_queues;
 static list_t gdi_display_commits;
 static list_t gdi_display_leases;
 static list_t gdi_delegations;
+static list_t gdi_audio_consumers;
+static list_t gdi_audio_endpoints;
 static kcondvar_t gdi_sync_cv;
 static uint32_t gdi_next_clone_id = 1;
 static uint32_t gdi_next_export_id = 1;
@@ -439,6 +462,7 @@ static uint32_t gdi_next_queue_id = 1;
 static uint32_t gdi_next_display_commit_id = 1;
 static uint32_t gdi_next_display_lease_id = 1;
 static uint32_t gdi_next_delegation_id = 1;
+static uint64_t gdi_next_audio_endpoint_id = 1;
 static uint32_t gdi_display_commit_count;
 static uint32_t gdi_display_lease_count;
 static uint32_t gdi_delegation_count;
@@ -519,6 +543,9 @@ static gdi_display_handle_t *gdi_display_handle_find_locked(gdi_open_t *,
     uint32_t);
 static void gdi_display_event_post_locked(gdi_provider_inst_t *, uint32_t,
     uint64_t, uint64_t, uint64_t);
+static int gdi_display_audio_refresh_locked(gdi_provider_inst_t *, uint32_t);
+static void gdi_display_audio_sync_provider_locked(gdi_provider_inst_t *);
+static void gdi_display_audio_remove_provider_locked(gdi_provider_inst_t *);
 static void gdi_display_event_pollwake_locked(gdi_provider_inst_t *);
 static int gdi_display_scanout_release_locked(gdi_provider_inst_t *,
     boolean_t);
@@ -647,6 +674,10 @@ _init(void)
 	    offsetof(gdi_display_lease_t, gdl_link));
 	list_create(&gdi_delegations, sizeof (gdi_accel_delegation_t),
 	    offsetof(gdi_accel_delegation_t, gdlg_link));
+	list_create(&gdi_audio_consumers, sizeof (gdi_audio_consumer_inst_t),
+	    offsetof(gdi_audio_consumer_inst_t, gaci_link));
+	list_create(&gdi_audio_endpoints, sizeof (gdi_audio_endpoint_inst_t),
+	    offsetof(gdi_audio_endpoint_inst_t, gaei_link));
 	cv_init(&gdi_sync_cv, NULL, CV_DEFAULT, NULL);
 
 	error = vn_make_ops("gdi_export", gdi_export_vnodeops_table,
@@ -654,6 +685,8 @@ _init(void)
 	if (error != 0) {
 		cv_destroy(&gdi_sync_cv);
 		list_destroy(&gdi_delegations);
+		list_destroy(&gdi_audio_endpoints);
+		list_destroy(&gdi_audio_consumers);
 		list_destroy(&gdi_display_leases);
 		list_destroy(&gdi_display_commits);
 		list_destroy(&gdi_queues);
@@ -675,6 +708,8 @@ _init(void)
 		vn_freevnodeops(gdi_export_vnodeops);
 		cv_destroy(&gdi_sync_cv);
 		list_destroy(&gdi_delegations);
+		list_destroy(&gdi_audio_endpoints);
+		list_destroy(&gdi_audio_consumers);
 		list_destroy(&gdi_display_leases);
 		list_destroy(&gdi_display_commits);
 		list_destroy(&gdi_queues);
@@ -709,6 +744,8 @@ _fini(void)
 	    !list_is_empty(&gdi_display_commits) ||
 	    !list_is_empty(&gdi_display_leases) ||
 	    !list_is_empty(&gdi_delegations) ||
+	    !list_is_empty(&gdi_audio_consumers) ||
+	    !list_is_empty(&gdi_audio_endpoints) ||
 	    !list_is_empty(&gdi_memory_domains) ||
 	    !list_is_empty(&gdi_display_providers) ||
 	    !list_is_empty(&gdi_accel_providers)) {
@@ -722,6 +759,8 @@ _fini(void)
 		vn_freevnodeops(gdi_export_vnodeops);
 		cv_destroy(&gdi_sync_cv);
 		list_destroy(&gdi_delegations);
+		list_destroy(&gdi_audio_endpoints);
+		list_destroy(&gdi_audio_consumers);
 		list_destroy(&gdi_display_leases);
 		list_destroy(&gdi_display_commits);
 		list_destroy(&gdi_queues);
@@ -1043,6 +1082,12 @@ gdi_display_ops_validate(const gdi_display_ops_t *ops, void *priv)
 	    ops->gdo_version != GDI_DISPLAY_OPS_VERSION ||
 	    ops->gdo_commit == NULL)
 		return (EINVAL);
+	if ((ops->gdo_audio_enable == NULL) !=
+	    (ops->gdo_audio_disable == NULL))
+		return (EINVAL);
+	if ((ops->gdo_audio_enable != NULL ||
+	    ops->gdo_audio_disable != NULL) && ops->gdo_get_audio == NULL)
+		return (EINVAL);
 	return (0);
 }
 
@@ -1167,6 +1212,8 @@ gdi_provider_register_common(gdi_provider_role_t role, const void *desc,
 
 	mutex_enter(&gdi_lock);
 	p->gpi_published = B_TRUE;
+	if (role == GDI_PROVIDER_ROLE_DISPLAY)
+		gdi_display_audio_sync_provider_locked(p);
 	mutex_exit(&gdi_lock);
 	return (0);
 
@@ -1228,6 +1275,7 @@ gdi_provider_unregister_common(gdi_provider_role_t role, const void *desc)
 				p->gpi_display_owner_gen++;
 				gdi_open_release_locked(owner);
 			}
+			gdi_display_audio_remove_provider_locked(p);
 			gdi_display_event_post_locked(p,
 			    GDI_DISPLAY_EVENT_OWNER_CHANGED,
 			    p->gpi_display_owner_gen, 0, 0);
@@ -1393,6 +1441,7 @@ gdi_display_provider_connector_changed(const gdi_display_provider_t *provider,
 	uint32_t old_status;
 	uint32_t i;
 	int error = 0;
+	int audio_error;
 
 	if (provider == NULL ||
 	    (status != GDI_DISPLAY_CONNECTOR_DISCONNECTED &&
@@ -1443,6 +1492,9 @@ gdi_display_provider_connector_changed(const gdi_display_provider_t *provider,
 		gdi_display_connector_commits_terminalize_locked(p,
 		    connector_id);
 	}
+	audio_error = gdi_display_audio_refresh_locked(p, connector_id);
+	if (error == 0 && audio_error != 0)
+		error = audio_error;
 	mutex_exit(&gdi_lock);
 	return (error);
 }
@@ -6070,6 +6122,549 @@ gdi_display_audio_validate(const gdi_display_audio_desc_t *desc)
 	return (0);
 }
 
+static gdi_audio_consumer_inst_t *
+gdi_audio_consumer_find_locked(const gdi_audio_consumer_t *consumer)
+{
+	gdi_audio_consumer_inst_t *inst;
+
+	for (inst = list_head(&gdi_audio_consumers); inst != NULL;
+	    inst = list_next(&gdi_audio_consumers, inst)) {
+		if (inst->gaci_desc == consumer)
+			return (inst);
+	}
+	return (NULL);
+}
+
+static boolean_t
+gdi_audio_consumer_name_exists_locked(const char *name)
+{
+	gdi_audio_consumer_inst_t *inst;
+
+	for (inst = list_head(&gdi_audio_consumers); inst != NULL;
+	    inst = list_next(&gdi_audio_consumers, inst)) {
+		if (strcmp(inst->gaci_name, name) == 0)
+			return (B_TRUE);
+	}
+	return (B_FALSE);
+}
+
+static gdi_audio_endpoint_inst_t *
+gdi_audio_endpoint_find_locked(gdi_provider_inst_t *provider,
+    uint32_t connector_id)
+{
+	gdi_audio_endpoint_inst_t *ep;
+
+	for (ep = list_head(&gdi_audio_endpoints); ep != NULL;
+	    ep = list_next(&gdi_audio_endpoints, ep)) {
+		if (ep->gaei_provider == provider &&
+		    ep->gaei_connector_id == connector_id)
+			return (ep);
+	}
+	return (NULL);
+}
+
+static gdi_audio_endpoint_inst_t *
+gdi_audio_endpoint_find_id_locked(uint64_t endpoint_id)
+{
+	gdi_audio_endpoint_inst_t *ep;
+
+	for (ep = list_head(&gdi_audio_endpoints); ep != NULL;
+	    ep = list_next(&gdi_audio_endpoints, ep)) {
+		if (ep->gaei_id == endpoint_id)
+			return (ep);
+	}
+	return (NULL);
+}
+
+static void
+gdi_audio_endpoint_fill(const gdi_audio_endpoint_inst_t *ep,
+    gdi_audio_endpoint_t *out)
+{
+	(void) memset(out, 0, sizeof (*out));
+	out->gae_size = sizeof (*out);
+	out->gae_version = GDI_AUDIO_ENDPOINT_VERSION;
+	out->gae_id = ep->gaei_id;
+	out->gae_connector_id = ep->gaei_connector_id;
+	(void) strlcpy(out->gae_provider, ep->gaei_provider->gpi_name,
+	    sizeof (out->gae_provider));
+	out->gae_desc = ep->gaei_desc;
+}
+
+static void
+gdi_audio_endpoint_notify_add_locked(gdi_audio_endpoint_inst_t *ep)
+{
+	gdi_audio_endpoint_t pub;
+	gdi_audio_consumer_inst_t *inst;
+
+	gdi_audio_endpoint_fill(ep, &pub);
+	for (inst = list_head(&gdi_audio_consumers); inst != NULL;
+	    inst = list_next(&gdi_audio_consumers, inst)) {
+		if (inst->gaci_desc->gac_ops->gaco_endpoint_add != NULL) {
+			inst->gaci_desc->gac_ops->gaco_endpoint_add(
+			    inst->gaci_desc->gac_priv, &pub);
+		}
+	}
+}
+
+static void
+gdi_audio_endpoint_notify_update_locked(gdi_audio_endpoint_inst_t *ep)
+{
+	gdi_audio_endpoint_t pub;
+	gdi_audio_consumer_inst_t *inst;
+
+	gdi_audio_endpoint_fill(ep, &pub);
+	for (inst = list_head(&gdi_audio_consumers); inst != NULL;
+	    inst = list_next(&gdi_audio_consumers, inst)) {
+		if (inst->gaci_desc->gac_ops->gaco_endpoint_update != NULL) {
+			inst->gaci_desc->gac_ops->gaco_endpoint_update(
+			    inst->gaci_desc->gac_priv, &pub);
+		}
+	}
+}
+
+static void
+gdi_audio_endpoint_notify_remove_locked(const gdi_audio_endpoint_t *pub)
+{
+	gdi_audio_consumer_inst_t *inst;
+
+	for (inst = list_head(&gdi_audio_consumers); inst != NULL;
+	    inst = list_next(&gdi_audio_consumers, inst)) {
+		if (inst->gaci_desc->gac_ops->gaco_endpoint_remove != NULL) {
+			inst->gaci_desc->gac_ops->gaco_endpoint_remove(
+			    inst->gaci_desc->gac_priv, pub);
+		}
+	}
+}
+
+static int
+gdi_display_audio_refresh_locked(gdi_provider_inst_t *p,
+    uint32_t connector_id)
+{
+	gdi_display_audio_desc_t desc;
+	gdi_audio_endpoint_inst_t *ep;
+	gdi_audio_endpoint_t pub;
+	boolean_t present;
+	int error;
+
+	if (p == NULL || !p->gpi_published || p->gpi_withdrawn)
+		return (0);
+	(void) memset(&desc, 0, sizeof (desc));
+	if (!p->gpi_has_display_ops ||
+	    p->gpi_display_ops.gdo_get_audio == NULL) {
+		present = B_FALSE;
+	} else {
+		error = p->gpi_display_ops.gdo_get_audio(
+		    p->gpi_display_priv, connector_id, &desc);
+		if (error != 0)
+			return (error);
+		error = gdi_display_audio_validate(&desc);
+		if (error != 0)
+			return (error);
+		present = (desc.gdad_flags &
+		    GDI_DISPLAY_AUDIO_FLAG_PRESENT) != 0;
+	}
+	ep = gdi_audio_endpoint_find_locked(p, connector_id);
+	if (!present) {
+		if (ep == NULL)
+			return (0);
+		if (ep->gaei_enabled) {
+			if (!p->gpi_has_display_ops ||
+			    p->gpi_display_ops.gdo_audio_disable == NULL)
+				return (EIO);
+			error = p->gpi_display_ops.gdo_audio_disable(
+			    p->gpi_display_priv, connector_id, 0);
+			if (error != 0)
+				return (error);
+			ep->gaei_enabled = B_FALSE;
+			(void) memset(&ep->gaei_config, 0,
+			    sizeof (ep->gaei_config));
+		}
+		ep->gaei_consumer = NULL;
+		gdi_audio_endpoint_fill(ep, &pub);
+		list_remove(&gdi_audio_endpoints, ep);
+		gdi_audio_endpoint_notify_remove_locked(&pub);
+		kmem_free(ep, sizeof (*ep));
+		return (0);
+	}
+	if (ep == NULL) {
+		ep = kmem_zalloc(sizeof (*ep), KM_SLEEP);
+		if (ep == NULL)
+			return (ENOMEM);
+		list_link_init(&ep->gaei_link);
+		ep->gaei_id = gdi_next_audio_endpoint_id++;
+		if (ep->gaei_id == 0)
+			ep->gaei_id = gdi_next_audio_endpoint_id++;
+		ep->gaei_provider = p;
+		ep->gaei_connector_id = connector_id;
+		ep->gaei_desc = desc;
+		list_insert_tail(&gdi_audio_endpoints, ep);
+		gdi_audio_endpoint_notify_add_locked(ep);
+		return (0);
+	}
+	if (memcmp(&ep->gaei_desc, &desc, sizeof (desc)) != 0) {
+		ep->gaei_desc = desc;
+		gdi_audio_endpoint_notify_update_locked(ep);
+	}
+	return (0);
+}
+
+static void
+gdi_display_audio_sync_provider_locked(gdi_provider_inst_t *p)
+{
+	uint32_t i;
+
+	if (p == NULL || !p->gpi_has_display_ops ||
+	    p->gpi_display_ops.gdo_get_audio == NULL)
+		return;
+	for (i = 0; i < p->gpi_connector_count; i++) {
+		(void) gdi_display_audio_refresh_locked(p,
+		    p->gpi_connectors[i].gdcd_id);
+	}
+}
+
+static void
+gdi_display_audio_remove_provider_locked(gdi_provider_inst_t *p)
+{
+	gdi_audio_endpoint_inst_t *ep;
+	gdi_audio_endpoint_t pub;
+
+	for (;;) {
+		ep = NULL;
+		for (ep = list_head(&gdi_audio_endpoints); ep != NULL;
+		    ep = list_next(&gdi_audio_endpoints, ep)) {
+			if (ep->gaei_provider == p)
+				break;
+		}
+		if (ep == NULL)
+			break;
+		if (ep->gaei_enabled && p->gpi_has_display_ops &&
+		    p->gpi_display_ops.gdo_audio_disable != NULL) {
+			(void) p->gpi_display_ops.gdo_audio_disable(
+			    p->gpi_display_priv, ep->gaei_connector_id, 0);
+		}
+		ep->gaei_enabled = B_FALSE;
+		ep->gaei_consumer = NULL;
+		gdi_audio_endpoint_fill(ep, &pub);
+		list_remove(&gdi_audio_endpoints, ep);
+		gdi_audio_endpoint_notify_remove_locked(&pub);
+		kmem_free(ep, sizeof (*ep));
+	}
+}
+
+static uint32_t
+gdi_audio_rate_bit(uint32_t hz)
+{
+	switch (hz) {
+	case 32000:
+		return (GDI_DISPLAY_AUDIO_RATE_32K);
+	case 44100:
+		return (GDI_DISPLAY_AUDIO_RATE_44K1);
+	case 48000:
+		return (GDI_DISPLAY_AUDIO_RATE_48K);
+	case 88200:
+		return (GDI_DISPLAY_AUDIO_RATE_88K2);
+	case 96000:
+		return (GDI_DISPLAY_AUDIO_RATE_96K);
+	case 176400:
+		return (GDI_DISPLAY_AUDIO_RATE_176K4);
+	case 192000:
+		return (GDI_DISPLAY_AUDIO_RATE_192K);
+	default:
+		return (0);
+	}
+}
+
+static int
+gdi_audio_config_validate(const gdi_audio_config_t *cfg,
+    const gdi_display_audio_desc_t *desc)
+{
+	uint32_t rate_bit;
+
+	if (cfg == NULL || cfg->gac_size != sizeof (*cfg) ||
+	    cfg->gac_version != GDI_AUDIO_CONFIG_VERSION ||
+	    cfg->gac_reserved0 != 0 || cfg->gac_reserved1 != 0 ||
+	    (cfg->gac_flags & ~GDI_AUDIO_CONFIG_FLAGS_MASK) != 0 ||
+	    cfg->gac_format != GDI_AUDIO_FORMAT_LPCM ||
+	    cfg->gac_channels == 0 ||
+	    cfg->gac_channels > GDI_DISPLAY_AUDIO_MAX_CHANNELS)
+		return (EINVAL);
+	rate_bit = gdi_audio_rate_bit(cfg->gac_sample_rate_hz);
+	if (rate_bit == 0)
+		return (EINVAL);
+	if ((desc->gdad_flags & GDI_DISPLAY_AUDIO_FLAG_ELD_VALID) == 0 ||
+	    (desc->gdad_sample_rates & rate_bit) == 0 ||
+	    (desc->gdad_formats & GDI_DISPLAY_AUDIO_FORMAT_LPCM) == 0 ||
+	    (desc->gdad_max_channels != 0 &&
+	    cfg->gac_channels > desc->gdad_max_channels))
+		return (ENOTSUP);
+	return (0);
+}
+
+static int
+gdi_audio_consumer_validate(const gdi_audio_consumer_t *consumer)
+{
+	const gdi_audio_consumer_ops_t *ops;
+
+	if (consumer == NULL || consumer->gac_size != sizeof (*consumer) ||
+	    consumer->gac_version != GDI_AUDIO_CONSUMER_VERSION ||
+	    consumer->gac_name == NULL || consumer->gac_name[0] == '\0' ||
+	    strnlen(consumer->gac_name, GDI_AUDIO_CONSUMER_NAME_MAX) >=
+	    GDI_AUDIO_CONSUMER_NAME_MAX || consumer->gac_ops == NULL)
+		return (EINVAL);
+	ops = consumer->gac_ops;
+	if (ops->gaco_size != sizeof (*ops) ||
+	    ops->gaco_version != GDI_AUDIO_CONSUMER_OPS_VERSION ||
+	    ops->gaco_endpoint_add == NULL ||
+	    ops->gaco_endpoint_remove == NULL)
+		return (EINVAL);
+	return (0);
+}
+
+int
+gdi_audio_consumer_register(const gdi_audio_consumer_t *consumer)
+{
+	gdi_audio_consumer_inst_t *inst;
+	gdi_audio_endpoint_inst_t *ep;
+	gdi_audio_endpoint_t pub;
+	int error;
+
+	error = gdi_audio_consumer_validate(consumer);
+	if (error != 0)
+		return (error);
+	inst = kmem_zalloc(sizeof (*inst), KM_SLEEP);
+	if (inst == NULL)
+		return (ENOMEM);
+	list_link_init(&inst->gaci_link);
+	inst->gaci_desc = consumer;
+	(void) strlcpy(inst->gaci_name, consumer->gac_name,
+	    sizeof (inst->gaci_name));
+
+	mutex_enter(&gdi_lock);
+	if (gdi_audio_consumer_find_locked(consumer) != NULL ||
+	    gdi_audio_consumer_name_exists_locked(inst->gaci_name)) {
+		mutex_exit(&gdi_lock);
+		kmem_free(inst, sizeof (*inst));
+		return (EEXIST);
+	}
+	list_insert_tail(&gdi_audio_consumers, inst);
+	for (ep = list_head(&gdi_audio_endpoints); ep != NULL;
+	    ep = list_next(&gdi_audio_endpoints, ep)) {
+		if (consumer->gac_ops->gaco_endpoint_add == NULL)
+			continue;
+		gdi_audio_endpoint_fill(ep, &pub);
+		consumer->gac_ops->gaco_endpoint_add(consumer->gac_priv,
+		    &pub);
+	}
+	mutex_exit(&gdi_lock);
+	return (0);
+}
+
+int
+gdi_audio_consumer_unregister(const gdi_audio_consumer_t *consumer)
+{
+	gdi_audio_consumer_inst_t *inst;
+	gdi_audio_endpoint_inst_t *ep;
+	int error;
+
+	error = gdi_audio_consumer_validate(consumer);
+	if (error != 0)
+		return (error);
+	mutex_enter(&gdi_lock);
+	inst = gdi_audio_consumer_find_locked(consumer);
+	if (inst == NULL) {
+		mutex_exit(&gdi_lock);
+		return (EINVAL);
+	}
+	for (ep = list_head(&gdi_audio_endpoints); ep != NULL;
+	    ep = list_next(&gdi_audio_endpoints, ep)) {
+		if (ep->gaei_consumer != inst || !ep->gaei_enabled)
+			continue;
+		if (!ep->gaei_provider->gpi_has_display_ops ||
+		    ep->gaei_provider->gpi_display_ops.gdo_audio_disable ==
+		    NULL) {
+			error = EIO;
+			break;
+		}
+		error = ep->gaei_provider->gpi_display_ops.gdo_audio_disable(
+		    ep->gaei_provider->gpi_display_priv,
+		    ep->gaei_connector_id, 0);
+		if (error != 0)
+			break;
+		ep->gaei_enabled = B_FALSE;
+		(void) memset(&ep->gaei_config, 0,
+		    sizeof (ep->gaei_config));
+	}
+	if (error == 0) {
+		for (ep = list_head(&gdi_audio_endpoints); ep != NULL;
+		    ep = list_next(&gdi_audio_endpoints, ep)) {
+			if (ep->gaei_consumer == inst)
+				ep->gaei_consumer = NULL;
+		}
+		list_remove(&gdi_audio_consumers, inst);
+		kmem_free(inst, sizeof (*inst));
+	}
+	mutex_exit(&gdi_lock);
+	return (error);
+}
+
+int
+gdi_audio_consumer_bind(const gdi_audio_consumer_t *consumer,
+    uint64_t endpoint_id)
+{
+	gdi_audio_consumer_inst_t *inst;
+	gdi_audio_endpoint_inst_t *ep;
+	int error;
+
+	error = gdi_audio_consumer_validate(consumer);
+	if (error != 0)
+		return (error);
+	mutex_enter(&gdi_lock);
+	inst = gdi_audio_consumer_find_locked(consumer);
+	if (inst == NULL) {
+		mutex_exit(&gdi_lock);
+		return (EINVAL);
+	}
+	ep = gdi_audio_endpoint_find_id_locked(endpoint_id);
+	if (ep == NULL)
+		error = ENOENT;
+	else if (ep->gaei_consumer != NULL && ep->gaei_consumer != inst)
+		error = EBUSY;
+	else
+		ep->gaei_consumer = inst;
+	mutex_exit(&gdi_lock);
+	return (error);
+}
+
+int
+gdi_audio_consumer_unbind(const gdi_audio_consumer_t *consumer,
+    uint64_t endpoint_id)
+{
+	gdi_audio_consumer_inst_t *inst;
+	gdi_audio_endpoint_inst_t *ep;
+	int error = 0;
+
+	error = gdi_audio_consumer_validate(consumer);
+	if (error != 0)
+		return (error);
+	mutex_enter(&gdi_lock);
+	inst = gdi_audio_consumer_find_locked(consumer);
+	if (inst == NULL) {
+		mutex_exit(&gdi_lock);
+		return (EINVAL);
+	}
+	ep = gdi_audio_endpoint_find_id_locked(endpoint_id);
+	if (ep == NULL)
+		error = ENOENT;
+	else if (ep->gaei_consumer != inst)
+		error = EINVAL;
+	else if (ep->gaei_enabled)
+		error = EBUSY;
+	else
+		ep->gaei_consumer = NULL;
+	mutex_exit(&gdi_lock);
+	return (error);
+}
+
+int
+gdi_audio_consumer_enable(const gdi_audio_consumer_t *consumer,
+    uint64_t endpoint_id, const gdi_audio_config_t *config)
+{
+	gdi_audio_consumer_inst_t *inst;
+	gdi_audio_endpoint_inst_t *ep;
+	int error;
+
+	error = gdi_audio_consumer_validate(consumer);
+	if (error != 0)
+		return (error);
+	mutex_enter(&gdi_lock);
+	inst = gdi_audio_consumer_find_locked(consumer);
+	if (inst == NULL) {
+		mutex_exit(&gdi_lock);
+		return (EINVAL);
+	}
+	ep = gdi_audio_endpoint_find_id_locked(endpoint_id);
+	if (ep == NULL) {
+		mutex_exit(&gdi_lock);
+		return (ENOENT);
+	}
+	if (ep->gaei_consumer != inst) {
+		mutex_exit(&gdi_lock);
+		return (EINVAL);
+	}
+	if (ep->gaei_enabled) {
+		mutex_exit(&gdi_lock);
+		return (EBUSY);
+	}
+	error = gdi_audio_config_validate(config, &ep->gaei_desc);
+	if (error != 0) {
+		mutex_exit(&gdi_lock);
+		return (error);
+	}
+	if (!ep->gaei_provider->gpi_has_display_ops ||
+	    ep->gaei_provider->gpi_display_ops.gdo_audio_enable == NULL) {
+		mutex_exit(&gdi_lock);
+		return (ENOTSUP);
+	}
+	error = ep->gaei_provider->gpi_display_ops.gdo_audio_enable(
+	    ep->gaei_provider->gpi_display_priv, ep->gaei_connector_id,
+	    config);
+	if (error == 0) {
+		ep->gaei_config = *config;
+		ep->gaei_enabled = B_TRUE;
+	}
+	mutex_exit(&gdi_lock);
+	return (error);
+}
+
+int
+gdi_audio_consumer_disable(const gdi_audio_consumer_t *consumer,
+    uint64_t endpoint_id, uint32_t flags)
+{
+	gdi_audio_consumer_inst_t *inst;
+	gdi_audio_endpoint_inst_t *ep;
+	int error;
+
+	error = gdi_audio_consumer_validate(consumer);
+	if (error != 0)
+		return (error);
+	if ((flags & ~GDI_AUDIO_DISABLE_FLAGS_MASK) != 0)
+		return (EINVAL);
+	mutex_enter(&gdi_lock);
+	inst = gdi_audio_consumer_find_locked(consumer);
+	if (inst == NULL) {
+		mutex_exit(&gdi_lock);
+		return (EINVAL);
+	}
+	ep = gdi_audio_endpoint_find_id_locked(endpoint_id);
+	if (ep == NULL) {
+		mutex_exit(&gdi_lock);
+		return (ENOENT);
+	}
+	if (ep->gaei_consumer != inst) {
+		mutex_exit(&gdi_lock);
+		return (EINVAL);
+	}
+	if (!ep->gaei_enabled) {
+		mutex_exit(&gdi_lock);
+		return (0);
+	}
+	if (!ep->gaei_provider->gpi_has_display_ops ||
+	    ep->gaei_provider->gpi_display_ops.gdo_audio_disable == NULL) {
+		mutex_exit(&gdi_lock);
+		return (ENOTSUP);
+	}
+	error = ep->gaei_provider->gpi_display_ops.gdo_audio_disable(
+	    ep->gaei_provider->gpi_display_priv, ep->gaei_connector_id,
+	    flags);
+	if (error == 0) {
+		ep->gaei_enabled = B_FALSE;
+		(void) memset(&ep->gaei_config, 0,
+		    sizeof (ep->gaei_config));
+	}
+	mutex_exit(&gdi_lock);
+	return (error);
+}
+
 static int
 gdi_ioc_display_audio(dev_t dev, intptr_t arg, int mode)
 {
@@ -7986,6 +8581,8 @@ gdi_core_detach(void)
 	    !list_is_empty(&gdi_display_commits) ||
 	    !list_is_empty(&gdi_display_leases) ||
 	    !list_is_empty(&gdi_delegations) ||
+	    !list_is_empty(&gdi_audio_consumers) ||
+	    !list_is_empty(&gdi_audio_endpoints) ||
 	    !list_is_empty(&gdi_memory_domains) ||
 	    !list_is_empty(&gdi_display_providers) ||
 	    !list_is_empty(&gdi_accel_providers)) {
