@@ -170,7 +170,7 @@ main(int argc, char *argv[])
 	/* Provider PTE allocation failure rolls back newly created PT. */
 	words[0] = GM_PTE_FAIL_MAGIC;
 	words[1] = 0;
-	if (expect_errno(gdi_vm_bind(render, vm, bo.gbc_handle, 0x00400000,
+	if (expect_errno(gdi_vm_bind(render, vm, bo.gbc_handle, 0x00100000,
 	    GM_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
 	    ENOMEM, "PTE fail bind") != 0 ||
 	    expect_ok(gdi_vm_query(render, vm, &vmq),
@@ -179,10 +179,10 @@ main(int argc, char *argv[])
 		goto out;
 	words[0] = 0x22222222U;
 	words[1] = 0;
-	if (expect_ok(gdi_vm_bind(render, vm, bo.gbc_handle, 0x00400000,
+	if (expect_ok(gdi_vm_bind(render, vm, bo.gbc_handle, 0x00100000,
 	    GM_BO_BYTES, GDI_VM_PROT_READ | GDI_VM_PROT_WRITE, 0, &map),
 	    "bind after PTE fail") != 0 ||
-	    expect_ok(gdi_vm_unbind(render, vm, 0x00400000, GM_BO_BYTES),
+	    expect_ok(gdi_vm_unbind(render, vm, 0x00100000, GM_BO_BYTES),
 	    "unbind after PTE fail") != 0)
 		goto out;
 
