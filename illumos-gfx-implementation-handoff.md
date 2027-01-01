@@ -488,8 +488,13 @@ Remaining work:
    implemented, statically validated, and runtime-validated for synthetic
    (`run-tests.sh --zones`), targeted hardware (`run-tests.sh
    --igfx-zones-only`) and full hardware (`run-tests.sh --igfx --zones`) paths.
-   Remaining: optional second fixed engine/render-engine work, and
-   GuC/HuC/power/suspend-resume implementation.
+   The GuC/HuC firmware first phase is implemented and statically validated:
+   pinned Kaby Lake image names/versions, CSS-header parsing, bounded
+   `firmware_open(9F)` loading, Gen9 WOPCM layout and the opt-in
+   `bringup_firmware=1` load/validate probe (no hardware writes; see
+   `docs/gfx/igfx-firmware.md`). Remaining: optional second fixed
+   engine/render-engine work; firmware DMA/WOPCM upload, GuC startup/HuC
+   authentication and recovery; and power/suspend-resume implementation.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.
 5. **Gate G:** pin external userspace integration repositories and validate a
@@ -510,6 +515,8 @@ Focused documents:
   contract and test coverage.
 - `docs/gfx/igfx-visual-handoff.md` — manual visual/console artifact and
   cross-check plan.
+- `docs/gfx/igfx-firmware.md` — GuC/HuC firmware provenance, implemented
+  parser/WOPCM probe and remaining upload/authentication work.
 - `docs/gfx/igfx-hdmi-audio-investigation.md` — audio architecture decisions.
 - `docs/gfx/igfx-hdmi-audio-audiohd-handoff.md` — remaining `audiohd` work.
 

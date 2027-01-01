@@ -29,6 +29,7 @@ PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault gate_c_baseline \
 	gate_f_igfx_recovery \
 	gate_f_igfx_modes \
 	gate_f_igfx_edid \
+	gate_f_igfx_firmware \
 	gate_f_igfx_audio \
 	gate_f_igfx_modeset \
 	gate_f_igfx_hotplug \
@@ -54,6 +55,7 @@ OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o \
 	gate_f_igfx_display_features.o \
 	gate_f_igfx_scanout.o \
 	gate_f_igfx_recovery.o gate_f_igfx_modes.o gate_f_igfx_edid.o \
+	gate_f_igfx_firmware.o \
 	gate_f_igfx_audio.o gate_f_igfx_modeset.o \
 	gate_f_igfx_hotplug.o gate_f_igfx_combined.o \
 	gate_f_igfx_visual.o
@@ -204,6 +206,12 @@ gate_f_igfx_edid: gate_f_igfx_edid.o igfx_edid_test.o
 igfx_edid_test.o: ../../../../uts/common/io/igfx/igfx_edid.c
 	$(COMPILE.c) -o $@ ../../../../uts/common/io/igfx/igfx_edid.c
 
+gate_f_igfx_firmware: gate_f_igfx_firmware.o igfx_firmware_test.o
+	$(LINK.c) -o $@ gate_f_igfx_firmware.o igfx_firmware_test.o $(LDLIBS)
+
+igfx_firmware_test.o: ../../../../uts/common/io/igfx/igfx_firmware.c
+	$(COMPILE.c) -o $@ ../../../../uts/common/io/igfx/igfx_firmware.c
+
 gate_f_igfx_audio: gate_f_igfx_audio.o
 	$(LINK.c) -o $@ gate_f_igfx_audio.o $(LDLIBS)
 
@@ -222,7 +230,7 @@ gate_f_igfx_visual: gate_f_igfx_visual.o
 install: all $(ROOTPROG)
 
 clean:
-	$(RM) $(OBJS) $(DEPFILES) igfx_edid_test.o igfx_edid_test.d .deps.mk
+	$(RM) $(OBJS) $(DEPFILES) igfx_edid_test.o igfx_edid_test.d igfx_firmware_test.o igfx_firmware_test.d .deps.mk
 
 clobber: clean
 	$(RM) $(PROG)

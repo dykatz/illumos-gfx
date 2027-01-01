@@ -328,7 +328,12 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_combined.d" \
 		    "$TESTDIR/gate_f_igfx_visual" \
 		    "$TESTDIR/gate_f_igfx_visual.o" \
-		    "$TESTDIR/gate_f_igfx_visual.d"
+		    "$TESTDIR/gate_f_igfx_visual.d" \
+		    "$TESTDIR/gate_f_igfx_firmware" \
+		    "$TESTDIR/gate_f_igfx_firmware.o" \
+		    "$TESTDIR/gate_f_igfx_firmware.d" \
+		    "$TESTDIR/igfx_firmware_test.o" \
+		    "$TESTDIR/igfx_firmware_test.d"
 	fi
 	if [ -n "$IGFX_TMPDIR" ]; then
 		rm -rf "$IGFX_TMPDIR"
@@ -849,6 +854,7 @@ run_synthetic_tests()
 	run_test "$TESTDIR/gate_e_leases" "$@"
 	run_test "$TESTDIR/gate_e_authority" "$@"
 	run_test "$TESTDIR/gate_f_igfx_edid"
+	run_test "$TESTDIR/gate_f_igfx_firmware"
 }
 
 build_devctl_helper()

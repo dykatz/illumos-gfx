@@ -332,6 +332,19 @@ header/length/SAD layout, base-only and no-audio extensions, bad checksums and
 invalid-argument rejection. It requires no kernel modules or hardware and runs
 as part of the synthetic suite.
 
+### Gate F igfx firmware parser
+
+`gate_f_igfx_firmware` compiles the in-tree `igfx_firmware.c` parser and
+WOPCM layout helper directly and exercises synthetic GuC/HuC CSS headers:
+header/component size validation, uCode/RSA/upload-size calculation, version
+and submission-version extraction, malformed/truncated/oversized rejection,
+and Gen9 WOPCM partition/limit checks. It requires no kernel modules,
+firmware files or hardware and runs as part of the synthetic suite.
+The opt-in `bringup_firmware=1` property makes `igfx_attach()` load and
+validate the pinned operator-supplied images and compute the WOPCM layout
+without hardware writes; it is not enabled by `--igfx` and is documented in
+`docs/gfx/igfx-firmware.md`.
+
 ### Gate F igfx display-audio capability query
 
 `gate_f_igfx_audio` queries `GDI_IOC_DISPLAY_AUDIO` for every connector,

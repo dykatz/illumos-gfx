@@ -25,11 +25,13 @@
  * RGB/YCbCr formats, HDMI AVI/GCP/HDR DIP programming, capability-gated
  * VRR/DP/eDP/MST/DSC paths, hotplug polling and connector display-audio/ELD
  * queries.  Visual console observation, HDMI audio playback/audiohd
- * integration and broader hardware validation remain incomplete.  Extended
- * accelerator hardening and the follow-on hostile-client, conformance and
- * soak tests are hardware-validated.  Unprivileged submission is advertised
- * only for the kernel-built blitter command path with validated BO/VM
- * mappings.
+ * integration and broader hardware validation remain incomplete.  An opt-in
+ * firmware probe validates pinned Kaby Lake GuC/HuC images and computes the
+ * Gen9 WOPCM layout without uploading firmware or writing GPU registers.
+ * Extended accelerator hardening and the follow-on hostile-client,
+ * conformance and soak tests are hardware-validated.  Unprivileged
+ * submission is advertised only for the kernel-built blitter command path
+ * with validated BO/VM mappings.
  */
 
 #include <sys/types.h>
@@ -58,6 +60,7 @@
 #include "igfx_reg.h"
 #include "igfx_vbt.h"
 #include "igfx_edid.h"
+#include "igfx_firmware.h"
 
 #define	IGFX_VENDOR_ID		0x8086
 #define	IGFX_DEVICE_ID		0x5912
@@ -370,6 +373,11 @@ struct igfx_state {
 	uint32_t	is_scanout_frame_usecs;
 	boolean_t	is_bringup_audio;
 	boolean_t	is_bringup_fault_inject;
+	boolean_t	is_bringup_firmware;
+	boolean_t	is_fw_probe_ok;
+	igfx_fw_blob_t	is_fw_guc;
+	igfx_fw_blob_t	is_fw_huc;
+	igfx_fw_wopcm_t	is_fw_wopcm;
 	boolean_t	is_fault_reset_once;
 	boolean_t	is_audio_selftest;
 	boolean_t	is_audio_selftest_done;
@@ -450,6 +458,26 @@ static const igfx_fw_domain_t igfx_fw_domains[] = {
 };
 #define	IGFX_FW_DOMAIN_COUNT	\
 	(sizeof (igfx_fw_domains) / sizeof (igfx_fw_domains[0]))
+
+/*
+ * Pinned Kaby Lake GuC/HuC firmware names and CSS versions.  The files are
+ * operator-supplied under firmware/igfx in the kernel module path; they are
+ * not vendored by this repository.
+ */
+typedef struct igfx_fw_expected {
+	igfx_fw_kind_t	ife_kind;
+	const char	*ife_name;
+	uint8_t		ife_major;
+	uint8_t		ife_minor;
+	uint8_t		ife_patch;
+} igfx_fw_expected_t;
+
+static const igfx_fw_expected_t igfx_fw_expected[] = {
+	{ IGFX_FW_KIND_GUC, "kbl_guc_70.1.1.bin", 70, 1, 1 },
+	{ IGFX_FW_KIND_HUC, "kbl_huc_4.0.0.bin", 4, 0, 0 }
+};
+#define	IGFX_FW_EXPECTED_COUNT	\
+	(sizeof (igfx_fw_expected) / sizeof (igfx_fw_expected[0]))
 
 static int igfx_accel_submit_job(void *, const gdi_accel_job_desc_t *);
 static void igfx_accel_cancel(void *, uint64_t);
@@ -1580,10 +1608,10 @@ igfx_ggtt_map(igfx_state_t *st, const uint64_t *pages, uint32_t count,
 		if ((saved[i] & IGFX_GGTT_PAGE_PRESENT) != 0) {
 			igfx_ggtt_release_locked(st, base_page, count);
 			mutex_exit(&st->is_ggtt_lock);
-			kmem_free(saved, count * sizeof (uint64_t));
 			cmn_err(CE_WARN,
 			    "igfx: ggtt busy PTE conflict page=%u pte=0x%llx",
 			    base_page + i, (u_longlong_t)saved[i]);
+			kmem_free(saved, count * sizeof (uint64_t));
 			return (-1);
 		}
 	}
@@ -2902,6 +2930,11 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_scanout_frame_usecs = 0;
 	st->is_bringup_audio = B_FALSE;
 	st->is_bringup_fault_inject = B_FALSE;
+	st->is_bringup_firmware = B_FALSE;
+	st->is_fw_probe_ok = B_FALSE;
+	(void) memset(&st->is_fw_guc, 0, sizeof (st->is_fw_guc));
+	(void) memset(&st->is_fw_huc, 0, sizeof (st->is_fw_huc));
+	(void) memset(&st->is_fw_wopcm, 0, sizeof (st->is_fw_wopcm));
 	st->is_fault_reset_once = B_FALSE;
 	st->is_audio_selftest = B_FALSE;
 	st->is_audio_selftest_done = B_FALSE;
@@ -6808,11 +6841,66 @@ igfx_register_provider(igfx_state_t *st)
 	return (0);
 }
 
+static int
+igfx_firmware_probe(igfx_state_t *st)
+{
+	const igfx_fw_expected_t *guc = &igfx_fw_expected[0];
+	const igfx_fw_expected_t *huc = &igfx_fw_expected[1];
+	int rc;
+
+	rc = igfx_fw_load(guc->ife_name, guc->ife_kind, guc->ife_major,
+	    guc->ife_minor, guc->ife_patch, &st->is_fw_guc);
+	if (rc != 0) {
+		cmn_err(CE_WARN,
+		    "igfx: firmware %s load failed rc=%d", guc->ife_name,
+		    rc);
+		return (rc);
+	}
+	rc = igfx_fw_load(huc->ife_name, huc->ife_kind, huc->ife_major,
+	    huc->ife_minor, huc->ife_patch, &st->is_fw_huc);
+	if (rc != 0) {
+		cmn_err(CE_WARN,
+		    "igfx: firmware %s load failed rc=%d", huc->ife_name,
+		    rc);
+		igfx_fw_unload(&st->is_fw_guc);
+		return (rc);
+	}
+	rc = igfx_fw_wopcm_layout(
+	    st->is_fw_guc.ifb_image.ifw_upload_size,
+	    st->is_fw_huc.ifb_image.ifw_upload_size, &st->is_fw_wopcm);
+	if (rc != 0) {
+		cmn_err(CE_WARN,
+		    "igfx: firmware WOPCM layout failed rc=%d", rc);
+		igfx_fw_unload(&st->is_fw_guc);
+		igfx_fw_unload(&st->is_fw_huc);
+		return (rc);
+	}
+	st->is_fw_probe_ok = B_TRUE;
+	cmn_err(CE_NOTE,
+	    "igfx: firmware guc=%s version=%u.%u.%u upload=0x%x "
+	    "rsa=0x%x huc=%s version=%u.%u.%u upload=0x%x "
+	    "wopcm_base=0x%x wopcm_size=0x%x",
+	    guc->ife_name, st->is_fw_guc.ifb_image.ifw_major,
+	    st->is_fw_guc.ifb_image.ifw_minor,
+	    st->is_fw_guc.ifb_image.ifw_patch,
+	    st->is_fw_guc.ifb_image.ifw_upload_size,
+	    st->is_fw_guc.ifb_image.ifw_rsa_size,
+	    huc->ife_name, st->is_fw_huc.ifb_image.ifw_major,
+	    st->is_fw_huc.ifb_image.ifw_minor,
+	    st->is_fw_huc.ifb_image.ifw_patch,
+	    st->is_fw_huc.ifb_image.ifw_upload_size,
+	    st->is_fw_wopcm.ifw_guc_base,
+	    st->is_fw_wopcm.ifw_guc_size);
+	return (0);
+}
+
 static void
 igfx_release(igfx_state_t *st)
 {
 	int i;
 
+	igfx_fw_unload(&st->is_fw_guc);
+	igfx_fw_unload(&st->is_fw_huc);
 	igfx_fw_release_all(st);
 	mutex_destroy(&st->is_fw_lock);
 
@@ -6868,7 +6956,9 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_audio", 0) != 0 ||
 	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
-	    "bringup_audio_selftest", 0) != 0)) {
+	    "bringup_audio_selftest", 0) != 0 ||
+	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "bringup_firmware", 0) != 0)) {
 		cmn_err(CE_WARN,
 		    "igfx: refusing bring-up attach during early boot");
 		return (DDI_FAILURE);
@@ -6889,6 +6979,8 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	    DDI_PROP_DONTPASS, "bringup_audio", 0) != 0;
 	st->is_bringup_fault_inject = ddi_prop_get_int(DDI_DEV_T_ANY, dip,
 	    DDI_PROP_DONTPASS, "bringup_fault_inject", 0) != 0;
+	st->is_bringup_firmware = ddi_prop_get_int(DDI_DEV_T_ANY, dip,
+	    DDI_PROP_DONTPASS, "bringup_firmware", 0) != 0;
 	st->is_audio_selftest = st->is_bringup_audio &&
 	    ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_audio_selftest", 0) != 0;
@@ -6997,6 +7089,9 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		    stolen, ggc);
 	}
 	igfx_fw_release_all(st);
+
+	if (st->is_bringup_firmware && igfx_firmware_probe(st) != 0)
+		goto fail;
 
 	if (ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
 	    "bringup_display", 0) != 0) {

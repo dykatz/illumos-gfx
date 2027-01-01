@@ -358,9 +358,11 @@ acceptance and Gate I ABI stabilization remain open.
   validated and hardware runtime-validated.
 - Accelerator conformance remains bounded to the fixed kernel-built blitter
   engine (`igfx-bcs0`, software-scheduled, no userspace command stream).
-  A second engine/render engine, GuC/HuC firmware, and independent
-  accelerator suspend/resume/power management remain deferred per
-  `docs/gfx/accelerator-hardening.md`.
+  A second engine/render engine and independent accelerator suspend/resume/
+  power management remain deferred per `docs/gfx/accelerator-hardening.md`.
+  The GuC/HuC firmware path first phase (image validation, WOPCM layout and
+  opt-in probe without hardware writes) is implemented; upload,
+  authentication and recovery remain pending (`docs/gfx/igfx-firmware.md`).
 
 ## Gate F `igfx` target and provider decisions
 
@@ -371,9 +373,13 @@ acceptance and Gate I ABI stabilization remain open.
   registering separate display and accelerator roles. It publishes no
   placeholder roles or nodes. The package installs no driver alias; loading
   and binding are explicit and temporary.
-- Accelerator bring-up assumes no GuC/HuC firmware and uses system-memory UMA
-  storage. Any later firmware requirement must pin version, provenance and
-  redistribution terms.
+- Accelerator bring-up still uses system-memory UMA storage and does not
+  require GuC/HuC firmware for the fixed blitter path. The opt-in
+  `bringup_firmware=1` probe pins Kaby Lake `kbl_guc_70.1.1.bin` and
+  `kbl_huc_4.0.0.bin`, validates CSS headers and computes the Gen9 WOPCM
+  layout without hardware writes. Firmware is operator-supplied, not vendored
+  or redistributed; DMA upload, GuC/HuC startup/authentication and recovery
+  remain pending (`docs/gfx/igfx-firmware.md`).
 - Unprivileged render submission is gated by
   `GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT` (provider descriptor version
   5) and otherwise requires `drv_priv(9F)` credentials. `igfx` opts in only

@@ -47,6 +47,7 @@ pics/
 /usr/src/test/os-tests/tests/gfx/gate_e_leases
 /usr/src/test/os-tests/tests/gfx/gate_e_authority
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_edid
+/usr/src/test/os-tests/tests/gfx/gate_f_igfx_firmware
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_isolation
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_cancel
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_gpuvm

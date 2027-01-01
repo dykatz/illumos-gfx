@@ -35,10 +35,13 @@ and accelerator operation must not depend on a display role being active.
   is packaged without a driver alias so it cannot auto-bind on boot; hardware
   runs bind it temporarily with a console recovery path and clean up host
   artifacts afterwards.
-- **Firmware:** no GPU firmware is vendored or loaded by this repository. The
-  current path avoids GuC/HuC dependencies; any later firmware requirement
-  must pin version, provenance and redistribution terms. VBT/OpRegion is
-  platform firmware data parsed at runtime.
+- **Firmware:** no GPU firmware is vendored, packaged or uploaded by this
+  repository. The fixed blitter path avoids GuC/HuC dependencies. An opt-in
+  `bringup_firmware` probe pins Kaby Lake `kbl_guc_70.1.1.bin` and
+  `kbl_huc_4.0.0.bin`, validates CSS headers and computes the Gen9 WOPCM
+  layout without hardware writes; actual DMA/WOPCM upload, GuC startup/HuC
+  authentication and recovery remain pending (`docs/gfx/igfx-firmware.md`).
+  VBT/OpRegion is platform firmware data parsed at runtime.
 - **Memory model:** UMA system memory is the only memory class. The provider
   registers explicit core memory domains with alignment, IOMMU/coherency and
   CPU-mappability capabilities; scanout addresses remain separate from GPU
@@ -124,8 +127,10 @@ and accelerator operation must not depend on a display role being active.
   handling, `/dev/sound` HDMI enumeration and real playback; optional
   test-only GDI consumer on `igfx`.
 - **Accelerator follow-on:** optional second fixed engine/render-engine work;
-  GuC/HuC, power and suspend/resume implementation (evaluated and deferred in
-  `docs/gfx/accelerator-hardening.md`).
+  GuC/HuC firmware image parser/WOPCM layout/probe implemented, with hardware
+  DMA upload, GuC startup/HuC authentication and recovery pending; power and
+  suspend/resume implementation remains deferred
+  (`docs/gfx/igfx-firmware.md`, `docs/gfx/accelerator-hardening.md`).
 - **Operational/Gate H:** zone delegation/accounting, independent suspend/
   resume, FMA/wedged reporting, console recovery, mdb diagnostics, DTrace,
   performance baselines and broader stress/hostile-client acceptance.
@@ -148,10 +153,10 @@ and accelerator operation must not depend on a display role being active.
   `docs/gfx/igfx-visual-handoff.md`.
 - **Other Gate F targets:** NVIDIA Turing, VirtualBox and ARM hardware are
   unavailable/not selected; they remain BLOCKED.
-- **Firmware and register documentation:** GuC/HuC dependencies, if later
-  needed, require pinned provenance. Gen9.5 register definitions must be
-  cross-checked against public PRM and hardware rather than copied from Linux
-  DRM.
+- **Firmware and register documentation:** GuC/HuC images are operator-supplied
+  and require pinned provenance/redistribution review. Gen9.5 register
+  definitions must be cross-checked against public PRM and hardware rather
+  than copied from Linux DRM.
 - **Reset and isolation:** failed reset must retain/quarantine storage and
   report a wedged role; unprivileged submission remains bounded to the fixed
   kernel-built blitter path.
