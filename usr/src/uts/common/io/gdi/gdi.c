@@ -4180,6 +4180,24 @@ gdi_job_terminalize_locked(gdi_job_t *job, uint32_t state)
 	    job->gjb_state == GDI_JOB_STATE_ERROR ||
 	    job->gjb_state == GDI_JOB_STATE_CANCELED)
 		return;
+	/*
+	 * Drop pending delay/timeout timer references immediately.  If a
+	 * callback is already pending on gdi_lock, untimeout returns -1 and
+	 * that callback releases its own reference after seeing the job in a
+	 * terminal state.
+	 */
+	if (job->gjb_timer_pending) {
+		if (untimeout(job->gjb_timer_id) != -1) {
+			job->gjb_timer_pending = B_FALSE;
+			gdi_job_release_locked(job);
+		}
+	}
+	if (job->gjb_timeout_pending) {
+		if (untimeout(job->gjb_timeout_id) != -1) {
+			job->gjb_timeout_pending = B_FALSE;
+			gdi_job_release_locked(job);
+		}
+	}
 	if (job->gjb_provider_active) {
 		job->gjb_provider_active = B_FALSE;
 		if (job->gjb_provider->gpi_has_ops &&

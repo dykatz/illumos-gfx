@@ -401,6 +401,59 @@ out:
 	return (rc);
 }
 
+static int
+test_timeout_timer_release(int fd)
+{
+	gdi_ioc_bo_create_t tbo;
+	gdi_ioc_job_submit_t js;
+	gdi_ioc_bo_accounting_t base;
+	gdi_ioc_bo_accounting_t acct;
+	int rc = -1;
+
+	(void) memset(&tbo, 0, sizeof (tbo));
+	(void) memset(&js, 0, sizeof (js));
+	(void) memset(&base, 0, sizeof (base));
+	(void) memset(&acct, 0, sizeof (acct));
+	if (expect_ok(gfx_bo_accounting(fd, "", &base),
+	    "timer accounting baseline") != 0)
+		return (-1);
+	if (expect_ok(gfx_bo_create(fd, (uint64_t)page_size * 2, NULL, 0,
+	    &tbo), "timer bo create") != 0)
+		return (-1);
+	if (submit_job(fd, GDI_JOB_FLAG_NONE, 0, tbo.gbc_handle, 0x120,
+	    0, ms(10000), &js) != 0 ||
+	    expect_ok(gfx_sync_wait_one(fd, js.gjs_fence_handle, 0,
+	    ms(1000)), "timer job fence") != 0)
+		goto out_job;
+	if (destroy_job(fd, &js) != 0)
+		goto out_bo;
+	if (expect_ok(gfx_bo_destroy(fd, tbo.gbc_handle),
+	    "timer bo destroy") != 0)
+		goto out_bo;
+	tbo.gbc_handle = 0;
+	if (expect_ok(gfx_bo_accounting(fd, "", &acct),
+	    "timer accounting final") != 0 ||
+	    acct.gbz_client_bytes != 0 || acct.gbz_client_handles != 0 ||
+	    acct.gbz_domain_bytes != base.gbz_domain_bytes ||
+	    acct.gbz_global_bytes != base.gbz_global_bytes) {
+		(void) fprintf(stderr,
+		    "timeout timer retained BO accounting client=%llu "
+		    "global=%llu/%llu\n",
+		    (unsigned long long)acct.gbz_client_bytes,
+		    (unsigned long long)acct.gbz_global_bytes,
+		    (unsigned long long)base.gbz_global_bytes);
+		goto out_bo;
+	}
+	rc = 0;
+out_job:
+	if (destroy_job(fd, &js) != 0)
+		rc = -1;
+out_bo:
+	if (tbo.gbc_handle != 0)
+		(void) gfx_bo_destroy(fd, tbo.gbc_handle);
+	return (rc);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -445,7 +498,8 @@ main(int argc, char *argv[])
 	    test_cancel_stuck(render, vm, bo.gbc_handle) != 0 ||
 	    test_timeouts(render, vm, bo.gbc_handle) != 0 ||
 	    test_terminal_and_invalid(render, vm, bo.gbc_handle) != 0 ||
-	    test_mapping_replace_limit(render, bo.gbc_handle) != 0) {
+	    test_mapping_replace_limit(render, bo.gbc_handle) != 0 ||
+	    test_timeout_timer_release(render) != 0) {
 		(void) fprintf(stderr, "gate-d-job-cancel subtest failed\n");
 		goto out;
 	}
