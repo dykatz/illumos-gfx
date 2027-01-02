@@ -1868,11 +1868,17 @@ run_igfx_tests()
 		print -u2 "igfx fault matrix did not log injected faults."
 		return 1
 	fi
-	iso_fault_before=$(dmesg 2>/dev/null |
-	    grep -c 'igfx: job engine fault' || true)
+	iso_fault_before=$(igfx_audio_log_count 'igfx: job engine fault')
 	run_test "$TESTDIR/gate_f_igfx_isolation" "$IGFX_RENDER_NODE"
-	iso_fault_after=$(dmesg 2>/dev/null |
-	    grep -c 'igfx: job engine fault' || true)
+	tries=0
+	while [ "$tries" -lt 20 ]; do
+		iso_fault_after=$(igfx_audio_log_count 'igfx: job engine fault')
+		if [ "$iso_fault_after" -gt "$iso_fault_before" ]; then
+			break
+		fi
+		sleep 0.1
+		tries=$((tries + 1))
+	done
 	if [ "$iso_fault_after" -le "$iso_fault_before" ]; then
 		print -u2 "igfx isolation fault injection did not log an engine fault."
 		return 1
