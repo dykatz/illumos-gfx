@@ -323,6 +323,10 @@ typedef struct igfx_job {
 	uint32_t	ij_cmd_exec_len;
 	boolean_t	ij_canceled;
 	boolean_t	ij_suspend_cancel;
+	uint32_t	ij_stage;
+	hrtime_t	ij_stage_ns;
+	hrtime_t	ij_watchdog_ns;
+	uint32_t	ij_watchdog_stage;
 	igfx_vm_t	*ij_vm;
 	igfx_vm_mapping_t *ij_mapping;
 	igfx_vm_mapping_t *ij_cmd_mapping;
@@ -636,6 +640,14 @@ struct igfx_state {
 	boolean_t	is_display_memory_registered;
 	ddi_taskq_t	*is_taskq;
 	ddi_taskq_t	*is_irq_taskq;
+	ddi_taskq_t	*is_watchdog_taskq;
+	kmutex_t	is_watchdog_lock;
+	kcondvar_t	is_watchdog_cv;
+	boolean_t	is_watchdog_stop;
+	hrtime_t	is_watchdog_log_ns;
+	hrtime_t	is_wedged_ns;
+	uint32_t	is_wedged_engine;
+	char		is_wedged_reason[64];
 	kmutex_t	is_job_lock;
 	kmutex_t	is_engine_lock[IGFX_ENGINE_COUNT];
 	kmutex_t	is_gt_lock;
@@ -809,6 +821,9 @@ static int igfx_engine_stop_locked(igfx_state_t *, uint32_t);
 static int igfx_engine_stop_gt_locked(igfx_state_t *, uint32_t,
     boolean_t);
 static void igfx_mark_wedged(igfx_state_t *, uint32_t, const char *);
+static void igfx_watchdog_start(igfx_state_t *);
+static void igfx_watchdog_stop(igfx_state_t *);
+static void igfx_job_stage(igfx_job_t *, uint32_t);
 static int igfx_display_power_wake_locked(igfx_state_t *);
 static int igfx_display_power_idle_locked(igfx_state_t *);
 static int igfx_display_power_get(igfx_state_t *);
@@ -1653,6 +1668,10 @@ igfx_mark_wedged(igfx_state_t *st, uint32_t engine, const char *reason)
 	mutex_enter(&st->is_job_lock);
 	was_wedged = st->is_wedged;
 	st->is_wedged = B_TRUE;
+	st->is_wedged_ns = gethrtime();
+	st->is_wedged_engine = engine;
+	(void) strlcpy(st->is_wedged_reason, reason,
+	    sizeof (st->is_wedged_reason));
 	if (engine < IGFX_ENGINE_COUNT)
 		st->is_engine_faulted[engine] = B_TRUE;
 	mutex_exit(&st->is_job_lock);
@@ -1799,6 +1818,296 @@ igfx_engine_stop_locked(igfx_state_t *st, uint32_t engine)
 	return (rc);
 }
 
+#define	IGFX_JOB_STAGE_NONE		0U
+#define	IGFX_JOB_STAGE_QUEUED		1U
+#define	IGFX_JOB_STAGE_ENGINE_WAIT	2U
+#define	IGFX_JOB_STAGE_STUCK_WAIT	3U
+#define	IGFX_JOB_STAGE_RUN_PREP		4U
+#define	IGFX_JOB_STAGE_SCRATCH_ALLOC	5U
+#define	IGFX_JOB_STAGE_BO_BIND		6U
+#define	IGFX_JOB_STAGE_FW_HOLD		7U
+#define	IGFX_JOB_STAGE_GGTT_MAP		8U
+#define	IGFX_JOB_STAGE_ENGINE_STOP_PRE	9U
+#define	IGFX_JOB_STAGE_RING_BUILD	10U
+#define	IGFX_JOB_STAGE_SUBMIT		11U
+#define	IGFX_JOB_STAGE_WAIT_IRQ		12U
+#define	IGFX_JOB_STAGE_WAIT_POLL	13U
+#define	IGFX_JOB_STAGE_FAULT_DETECT	14U
+#define	IGFX_JOB_STAGE_FAULT_RESET	15U
+#define	IGFX_JOB_STAGE_TIMEOUT_RESET	16U
+#define	IGFX_JOB_STAGE_ENGINE_STOP_POST	17U
+#define	IGFX_JOB_STAGE_CLEANUP		18U
+#define	IGFX_JOB_STAGE_DONE		19U
+
+static const char *
+igfx_job_stage_name(uint32_t stage)
+{
+	switch (stage) {
+	case IGFX_JOB_STAGE_QUEUED:
+		return ("queued");
+	case IGFX_JOB_STAGE_ENGINE_WAIT:
+		return ("engine-wait");
+	case IGFX_JOB_STAGE_STUCK_WAIT:
+		return ("stuck-wait");
+	case IGFX_JOB_STAGE_RUN_PREP:
+		return ("run-prep");
+	case IGFX_JOB_STAGE_SCRATCH_ALLOC:
+		return ("scratch-alloc");
+	case IGFX_JOB_STAGE_BO_BIND:
+		return ("bo-bind");
+	case IGFX_JOB_STAGE_FW_HOLD:
+		return ("fw-hold");
+	case IGFX_JOB_STAGE_GGTT_MAP:
+		return ("ggtt-map");
+	case IGFX_JOB_STAGE_ENGINE_STOP_PRE:
+		return ("engine-stop-pre");
+	case IGFX_JOB_STAGE_RING_BUILD:
+		return ("ring-build");
+	case IGFX_JOB_STAGE_SUBMIT:
+		return ("submit");
+	case IGFX_JOB_STAGE_WAIT_IRQ:
+		return ("wait-irq");
+	case IGFX_JOB_STAGE_WAIT_POLL:
+		return ("wait-poll");
+	case IGFX_JOB_STAGE_FAULT_DETECT:
+		return ("fault-detect");
+	case IGFX_JOB_STAGE_FAULT_RESET:
+		return ("fault-reset");
+	case IGFX_JOB_STAGE_TIMEOUT_RESET:
+		return ("timeout-reset");
+	case IGFX_JOB_STAGE_ENGINE_STOP_POST:
+		return ("engine-stop-post");
+	case IGFX_JOB_STAGE_CLEANUP:
+		return ("cleanup");
+	case IGFX_JOB_STAGE_DONE:
+		return ("done");
+	default:
+		return ("none");
+	}
+}
+
+static void
+igfx_job_stage(igfx_job_t *job, uint32_t stage)
+{
+	igfx_state_t *st;
+
+	if (job == NULL || job->ij_state == NULL)
+		return;
+	st = job->ij_state;
+	mutex_enter(&st->is_job_lock);
+	job->ij_stage = stage;
+	job->ij_stage_ns = gethrtime();
+	mutex_exit(&st->is_job_lock);
+}
+
+typedef struct igfx_watchdog_job {
+	uint64_t	wdj_id;
+	uint32_t	wdj_engine;
+	uint32_t	wdj_flags;
+	uint32_t	wdj_stage;
+	boolean_t	wdj_canceled;
+	boolean_t	wdj_suspend;
+	hrtime_t	wdj_stage_ns;
+} igfx_watchdog_job_t;
+
+static uint32_t
+igfx_watchdog_lock_mask(igfx_state_t *st)
+{
+	uint32_t mask = 0;
+	uint32_t e;
+
+	for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
+		if (mutex_tryenter(&st->is_engine_lock[e]))
+			mutex_exit(&st->is_engine_lock[e]);
+		else
+			mask |= 1U << e;
+	}
+	if (mutex_tryenter(&st->is_gt_lock))
+		mutex_exit(&st->is_gt_lock);
+	else
+		mask |= 1U << 4;
+	if (mutex_tryenter(&st->is_fw_lock))
+		mutex_exit(&st->is_fw_lock);
+	else
+		mask |= 1U << 5;
+	if (mutex_tryenter(&st->is_vm_lock))
+		mutex_exit(&st->is_vm_lock);
+	else
+		mask |= 1U << 6;
+	if (mutex_tryenter(&st->is_ggtt_lock))
+		mutex_exit(&st->is_ggtt_lock);
+	else
+		mask |= 1U << 7;
+	return (mask);
+}
+
+static void
+igfx_watchdog_check(igfx_state_t *st)
+{
+	igfx_watchdog_job_t jobs[8];
+	igfx_job_t *job;
+	uint32_t busy_mask = 0;
+	uint32_t irq_seq[IGFX_ENGINE_COUNT] = { 0 };
+	uint32_t fault_count = 0;
+	uint32_t reset_count = 0;
+	uint32_t wedged_engine = IGFX_ENGINE_NONE;
+	uint32_t njob = 0;
+	uint32_t locks;
+	uint32_t e;
+	boolean_t wedged = B_FALSE;
+	boolean_t suspended = B_FALSE;
+	boolean_t irq_active = B_FALSE;
+	boolean_t job_lock_busy = B_FALSE;
+	boolean_t log_wedged = B_FALSE;
+	char reason[64] = "";
+	hrtime_t now = gethrtime();
+	hrtime_t wedged_ns = 0;
+	hrtime_t log_ns = 0;
+
+	if (mutex_tryenter(&st->is_job_lock)) {
+		busy_mask = st->is_engine_busy_mask;
+		for (e = 0; e < IGFX_ENGINE_COUNT; e++)
+			irq_seq[e] = st->is_irq_seq[e];
+		fault_count = st->is_fault_count;
+		reset_count = st->is_reset_count;
+		wedged = st->is_wedged;
+		wedged_ns = st->is_wedged_ns;
+		wedged_engine = st->is_wedged_engine;
+		suspended = st->is_suspended;
+		irq_active = st->is_irq_active;
+		(void) strlcpy(reason, st->is_wedged_reason,
+		    sizeof (reason));
+		log_ns = st->is_watchdog_log_ns;
+		for (job = list_head(&st->is_jobs); job != NULL &&
+		    njob < (uint32_t)(sizeof (jobs) / sizeof (jobs[0]));
+		    job = list_next(&st->is_jobs, job)) {
+			if (job->ij_stage == IGFX_JOB_STAGE_DONE ||
+			    now - job->ij_stage_ns <
+			    (hrtime_t)3 * 1000000000LL)
+				continue;
+			if (job->ij_watchdog_stage == job->ij_stage &&
+			    now - job->ij_watchdog_ns <
+			    (hrtime_t)5 * 1000000000LL)
+				continue;
+			jobs[njob].wdj_id = job->ij_job_id;
+			jobs[njob].wdj_engine = job->ij_engine;
+			jobs[njob].wdj_flags = job->ij_flags;
+			jobs[njob].wdj_stage = job->ij_stage;
+			jobs[njob].wdj_canceled = job->ij_canceled;
+			jobs[njob].wdj_suspend = job->ij_suspend_cancel;
+			jobs[njob].wdj_stage_ns = job->ij_stage_ns;
+			njob++;
+			job->ij_watchdog_stage = job->ij_stage;
+			job->ij_watchdog_ns = now;
+		}
+		if (wedged && wedged_ns != 0 &&
+		    now - wedged_ns >= (hrtime_t)3 * 1000000000LL &&
+		    now - log_ns >= (hrtime_t)5 * 1000000000LL) {
+			st->is_watchdog_log_ns = now;
+			log_wedged = B_TRUE;
+		}
+		mutex_exit(&st->is_job_lock);
+	} else {
+		job_lock_busy = B_TRUE;
+	}
+
+	if (!job_lock_busy && njob == 0 && !log_wedged)
+		return;
+
+	locks = igfx_watchdog_lock_mask(st);
+	if (job_lock_busy) {
+		cmn_err(CE_WARN,
+		    "igfx: watchdog: job_lock busy locks=0x%x", locks);
+	}
+	if (log_wedged) {
+		cmn_err(CE_WARN,
+		    "igfx: watchdog: wedged engine=%u reason=%s busy=0x%x "
+		    "irq_seq=%u/%u/%u/%u fault=%u reset=%u suspended=%d "
+		    "irq_active=%d locks=0x%x",
+		    wedged_engine, reason, busy_mask, irq_seq[0],
+		    irq_seq[1], irq_seq[2], irq_seq[3], fault_count,
+		    reset_count, suspended, irq_active, locks);
+	}
+	for (e = 0; e < njob; e++) {
+		cmn_err(CE_WARN,
+		    "igfx: watchdog: job %llu engine=%u flags=0x%x "
+		    "stage=%s(%u) stage_ms=%llu canceled=%d suspend=%d "
+		    "busy=0x%x irq_seq=%u/%u/%u/%u wedged=%d suspended=%d "
+		    "irq_active=%d fault=%u reset=%u locks=0x%x",
+		    (u_longlong_t)jobs[e].wdj_id, jobs[e].wdj_engine,
+		    jobs[e].wdj_flags,
+		    igfx_job_stage_name(jobs[e].wdj_stage),
+		    jobs[e].wdj_stage,
+		    (u_longlong_t)((now - jobs[e].wdj_stage_ns) /
+		    1000000ULL),
+		    jobs[e].wdj_canceled, jobs[e].wdj_suspend,
+		    busy_mask, irq_seq[0], irq_seq[1], irq_seq[2],
+		    irq_seq[3], wedged, suspended, irq_active,
+		    fault_count, reset_count, locks);
+	}
+}
+
+static void
+igfx_watchdog_worker(void *arg)
+{
+	igfx_state_t *st = arg;
+
+	for (;;) {
+		mutex_enter(&st->is_watchdog_lock);
+		if (st->is_watchdog_stop) {
+			mutex_exit(&st->is_watchdog_lock);
+			break;
+		}
+		(void) cv_reltimedwait(&st->is_watchdog_cv,
+		    &st->is_watchdog_lock, drv_usectohz(2000000),
+		    TR_CLOCK_TICK);
+		if (st->is_watchdog_stop) {
+			mutex_exit(&st->is_watchdog_lock);
+			break;
+		}
+		mutex_exit(&st->is_watchdog_lock);
+		igfx_watchdog_check(st);
+	}
+}
+
+static void
+igfx_watchdog_start(igfx_state_t *st)
+{
+	char name[32];
+	int instance = ddi_get_instance(st->is_dip);
+
+	if (st->is_watchdog_taskq != NULL)
+		return;
+	(void) snprintf(name, sizeof (name), "igfx%u_watchdog", instance);
+	st->is_watchdog_stop = B_FALSE;
+	st->is_watchdog_taskq = ddi_taskq_create(st->is_dip, name, 1,
+	    TASKQ_DEFAULTPRI, 0);
+	if (st->is_watchdog_taskq == NULL) {
+		cmn_err(CE_WARN, "igfx: cannot create watchdog taskq");
+		return;
+	}
+	if (ddi_taskq_dispatch(st->is_watchdog_taskq,
+	    igfx_watchdog_worker, st, DDI_NOSLEEP) != DDI_SUCCESS) {
+		cmn_err(CE_WARN, "igfx: cannot start watchdog worker");
+		ddi_taskq_destroy(st->is_watchdog_taskq);
+		st->is_watchdog_taskq = NULL;
+	}
+}
+
+static void
+igfx_watchdog_stop(igfx_state_t *st)
+{
+	if (st->is_watchdog_taskq == NULL)
+		return;
+	mutex_enter(&st->is_watchdog_lock);
+	st->is_watchdog_stop = B_TRUE;
+	cv_signal(&st->is_watchdog_cv);
+	mutex_exit(&st->is_watchdog_lock);
+	ddi_taskq_wait(st->is_watchdog_taskq);
+	ddi_taskq_destroy(st->is_watchdog_taskq);
+	st->is_watchdog_taskq = NULL;
+}
+
 static int
 igfx_accel_reset(void *arg, uint32_t flags)
 {
@@ -1855,6 +2164,9 @@ igfx_accel_reset(void *arg, uint32_t flags)
 	}
 	mutex_enter(&st->is_job_lock);
 	st->is_wedged = B_FALSE;
+	st->is_wedged_ns = 0;
+	st->is_wedged_engine = IGFX_ENGINE_NONE;
+	st->is_wedged_reason[0] = '\0';
 	for (e = 0; e < IGFX_ENGINE_COUNT; e++)
 		st->is_engine_faulted[e] = B_FALSE;
 	st->is_reset_count++;
@@ -4581,6 +4893,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		st->is_fault_reset_once[engine] = B_TRUE;
 		st->is_fault_count++;
 		mutex_exit(&st->is_job_lock);
+		igfx_job_stage(job, IGFX_JOB_STAGE_FAULT_RESET);
 		if (igfx_engine_reset_locked(st, engine) != 0) {
 			igfx_mark_wedged(st, engine,
 			    "engine fault reset failed");
@@ -4598,6 +4911,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 	mutex_exit(&st->is_job_lock);
 	if (canceled)
 		return (-1);
+	igfx_job_stage(job, IGFX_JOB_STAGE_ENGINE_STOP_PRE);
 	if (igfx_engine_stop_locked(st, engine) != 0) {
 		igfx_mark_wedged(st, engine,
 		    "engine stop failed before submit");
@@ -4618,6 +4932,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 	}
 
 	for (attempt = 0; attempt < 2; attempt++) {
+		igfx_job_stage(job, IGFX_JOB_STAGE_RING_BUILD);
 		(void) memset(scratch->isc_vaddr, 0, scratch->isc_size);
 		batch_ggtt = scratch_ggtt + (command_job ? cmd_off :
 		    info->iei_batch_off);
@@ -4772,6 +5087,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		if (ctx_tag == 0)
 			ctx_tag = 1;
 		ccid = (ctx_tag & 0x1fffffU) << 5;
+		igfx_job_stage(job, IGFX_JOB_STAGE_SUBMIT);
 		mutex_enter(&st->is_job_lock);
 		if (job != NULL && job->ij_canceled) {
 			mutex_exit(&st->is_job_lock);
@@ -4783,6 +5099,8 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		igfx_mmio_write32(st, IGFX_RING_ELSP(base),
 		    ctx_ggtt | 0x10dU);
 		mutex_exit(&st->is_job_lock);
+		igfx_job_stage(job, use_irq ? IGFX_JOB_STAGE_WAIT_IRQ :
+		    IGFX_JOB_STAGE_WAIT_POLL);
 
 		if (use_irq) {
 			deadline = gethrtime() + 1000000000ULL;
@@ -4835,6 +5153,8 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 			}
 			esr = igfx_mmio_read32(st, IGFX_RING_ESR(base));
 			if ((esr & IGFX_RING_ESR_ERROR_MASK) != 0) {
+				igfx_job_stage(job,
+				    IGFX_JOB_STAGE_FAULT_DETECT);
 				eir = igfx_mmio_read32(st,
 				    IGFX_RING_EIR(base));
 				cmn_err(CE_WARN,
@@ -4851,6 +5171,8 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 				mutex_enter(&st->is_job_lock);
 				st->is_fault_count++;
 				mutex_exit(&st->is_job_lock);
+				igfx_job_stage(job,
+				    IGFX_JOB_STAGE_FAULT_RESET);
 				if (igfx_engine_reset_locked(st, engine) != 0) {
 					igfx_mark_wedged(st, engine,
 					    "engine fault reset failed");
@@ -4875,6 +5197,8 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 			}
 			esr = igfx_mmio_read32(st, IGFX_RING_ESR(base));
 			if ((esr & IGFX_RING_ESR_ERROR_MASK) != 0) {
+				igfx_job_stage(job,
+				    IGFX_JOB_STAGE_FAULT_DETECT);
 				eir = igfx_mmio_read32(st,
 				    IGFX_RING_EIR(base));
 				cmn_err(CE_WARN,
@@ -4891,6 +5215,8 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 				mutex_enter(&st->is_job_lock);
 				st->is_fault_count++;
 				mutex_exit(&st->is_job_lock);
+				igfx_job_stage(job,
+				    IGFX_JOB_STAGE_FAULT_RESET);
 				if (igfx_engine_reset_locked(st, engine) != 0) {
 					igfx_mark_wedged(st, engine,
 					    "engine fault reset failed");
@@ -4919,6 +5245,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		mutex_enter(&st->is_job_lock);
 		st->is_fault_count++;
 		mutex_exit(&st->is_job_lock);
+		igfx_job_stage(job, IGFX_JOB_STAGE_TIMEOUT_RESET);
 		if (igfx_engine_reset_locked(st, engine) != 0) {
 			igfx_mark_wedged(st, engine, "timeout reset failed");
 			return (-1);
@@ -4928,6 +5255,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 	}
 	if (attempt == 2)
 		return (-1);
+	igfx_job_stage(job, IGFX_JOB_STAGE_ENGINE_STOP_POST);
 	if (igfx_engine_stop_locked(st, engine) != 0) {
 		igfx_mark_wedged(st, engine,
 		    "engine stop failed after submit");
@@ -5099,6 +5427,7 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 	} else {
 		scratch_size = (size_t)info->iei_scratch_pages * PAGESIZE;
 	}
+	igfx_job_stage(job, IGFX_JOB_STAGE_SCRATCH_ALLOC);
 	if (igfx_scratch_alloc(st, scratch_size, &scratch) != 0) {
 		cmn_err(CE_WARN, "igfx: job scratch alloc failed engine=%u",
 		    job->ij_engine);
@@ -5112,6 +5441,7 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 		    info->iei_dest_off;
 		dest_dma = NULL;
 	}
+	igfx_job_stage(job, IGFX_JOB_STAGE_BO_BIND);
 	if (!use_ppgtt &&
 	    igfx_dma_bind_pages(st, job->ij_bo_kvaddr, job->ij_bo_size,
 	    &bo_map, bo_pages, &bo_page_count) != 0) {
@@ -5121,6 +5451,7 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 		goto out;
 	}
 
+	igfx_job_stage(job, IGFX_JOB_STAGE_FW_HOLD);
 	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
 		if (igfx_fw_get(st, i) != 0)
 			goto out;
@@ -5128,6 +5459,7 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 	}
 
 	if (!use_ppgtt) {
+		igfx_job_stage(job, IGFX_JOB_STAGE_GGTT_MAP);
 		if (igfx_ggtt_map(st, bo_pages, bo_page_count,
 		    &bo_ggtt_map) != 0) {
 			cmn_err(CE_WARN, "igfx: job BO GGTT map failed");
@@ -5178,6 +5510,7 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 	rc = 0;
 
 out:
+	igfx_job_stage(job, IGFX_JOB_STAGE_ENGINE_STOP_POST);
 	safe = 1;
 	if (fw_held)
 		safe = igfx_engine_stop_locked(st, job->ij_engine) == 0;
@@ -5221,9 +5554,11 @@ igfx_job_worker(void *arg)
 	mutex_enter(&st->is_job_lock);
 	st->is_engine_busy_mask |= 1U << engine;
 	mutex_exit(&st->is_job_lock);
+	igfx_job_stage(job, IGFX_JOB_STAGE_ENGINE_WAIT);
 
 	if ((job->ij_flags & GDI_JOB_FLAG_TEST_STUCK) != 0) {
 		mutex_enter(&st->is_engine_lock[engine]);
+		igfx_job_stage(job, IGFX_JOB_STAGE_STUCK_WAIT);
 		mutex_enter(&st->is_job_lock);
 		while (!job->ij_canceled)
 			cv_wait(&st->is_job_cv, &st->is_job_lock);
@@ -5240,9 +5575,12 @@ igfx_job_worker(void *arg)
 			mutex_enter(&st->is_job_lock);
 			canceled = job->ij_canceled;
 			mutex_exit(&st->is_job_lock);
-			if (!canceled)
+			if (!canceled) {
+				igfx_job_stage(job, IGFX_JOB_STAGE_RUN_PREP);
 				rc = igfx_run_job(st, job);
+			}
 			mutex_exit(&st->is_engine_lock[engine]);
+			igfx_job_stage(job, IGFX_JOB_STAGE_CLEANUP);
 			cmn_err(CE_NOTE, "igfx: job %llu worker rc=%d",
 			    (u_longlong_t)job->ij_job_id, rc);
 		}
@@ -5250,6 +5588,8 @@ igfx_job_worker(void *arg)
 
 	mutex_enter(&st->is_job_lock);
 	canceled = job->ij_canceled;
+	job->ij_stage = IGFX_JOB_STAGE_DONE;
+	job->ij_stage_ns = gethrtime();
 	list_remove(&st->is_jobs, job);
 	st->is_engine_busy_mask &= ~(1U << engine);
 	mutex_exit(&st->is_job_lock);
@@ -5516,6 +5856,8 @@ igfx_accel_submit_job(void *arg, const gdi_accel_job_desc_t *desc)
 	}
 
 	mutex_enter(&st->is_job_lock);
+	job->ij_stage = IGFX_JOB_STAGE_QUEUED;
+	job->ij_stage_ns = gethrtime();
 	list_insert_tail(&st->is_jobs, job);
 	mutex_exit(&st->is_job_lock);
 	if (ddi_taskq_dispatch(st->is_taskq, igfx_job_worker, job,
@@ -5563,6 +5905,8 @@ igfx_init_jobs(igfx_state_t *st)
 	mutex_init(&st->is_fw_lock, NULL, MUTEX_DRIVER, NULL);
 	mutex_init(&st->is_job_lock, NULL, MUTEX_DRIVER, NULL);
 	mutex_init(&st->is_gt_lock, NULL, MUTEX_DRIVER, NULL);
+	mutex_init(&st->is_watchdog_lock, NULL, MUTEX_DRIVER, NULL);
+	cv_init(&st->is_watchdog_cv, NULL, CV_DEFAULT, NULL);
 	cv_init(&st->is_job_cv, NULL, CV_DEFAULT, NULL);
 	list_create(&st->is_jobs, sizeof (igfx_job_t),
 	    offsetof(igfx_job_t, ij_link));
@@ -5575,6 +5919,12 @@ igfx_init_jobs(igfx_state_t *st)
 	    offsetof(igfx_vm_t, iv_link));
 	st->is_taskq = NULL;
 	st->is_irq_taskq = NULL;
+	st->is_watchdog_taskq = NULL;
+	st->is_watchdog_stop = B_FALSE;
+	st->is_watchdog_log_ns = 0;
+	st->is_wedged_ns = 0;
+	st->is_wedged_engine = IGFX_ENGINE_NONE;
+	st->is_wedged_reason[0] = '\0';
 	for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
 		mutex_init(&st->is_engine_lock[e], NULL, MUTEX_DRIVER, NULL);
 		st->is_engine_faulted[e] = B_FALSE;
@@ -5698,6 +6048,8 @@ igfx_cleanup_jobs(igfx_state_t *st)
 		mutex_destroy(&st->is_engine_lock[e]);
 	mutex_destroy(&st->is_gt_lock);
 	mutex_destroy(&st->is_job_lock);
+	cv_destroy(&st->is_watchdog_cv);
+	mutex_destroy(&st->is_watchdog_lock);
 	mutex_enter(&st->is_vm_lock);
 	while ((vm = list_head(&st->is_vms)) != NULL) {
 		list_remove(&st->is_vms, vm);
@@ -9573,6 +9925,7 @@ igfx_display_shutdown(igfx_state_t *st)
 static void
 igfx_cleanup_registration(igfx_state_t *st)
 {
+	igfx_watchdog_stop(st);
 	igfx_display_shutdown(st);
 	if (st->is_display_registered) {
 		(void) gdi_display_provider_unregister(
@@ -10402,6 +10755,7 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 			    "igfx: accelerator provider registration failed");
 			goto fail;
 		}
+		igfx_watchdog_start(st);
 		cmn_err(CE_NOTE,
 		    "igfx: accelerator provider registered; restricted "
 		    "core BO job execution enabled");

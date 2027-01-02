@@ -218,6 +218,13 @@ then `is_gt_lock`, then leaf locks (`is_job_lock`, `is_fw_lock`, `is_vm_lock`,
 `is_ggtt_lock`); no path takes an engine lock while holding `is_gt_lock`.
 The conformance tests cover engine/queue/job path behavior within this
 boundary, including GGTT and persistent PPGTT execution on each engine.
+A diagnostic watchdog taskq checks provider state every 2 seconds and logs
+`igfx: watchdog:` records when a job remains in a non-terminal stage for
+more than 3 seconds or the provider remains wedged for more than 3 seconds.
+Records include the job stage (engine wait, submit, wait, fault detect/reset,
+stop, cleanup), engine, flags, busy mask, interrupt sequence counters,
+wedged reason and a non-blocking lock-held mask.  The watchdog is diagnostic
+only and does not reset, cancel or change admission state.
 
 The following remain deferred rather than implemented here:
 - **Video codec functionality:** VCS/VECS are fixed execution engines only.
