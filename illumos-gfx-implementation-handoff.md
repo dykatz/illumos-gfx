@@ -526,9 +526,10 @@ Remaining work:
    (`igfx-vcs0`) and video enhancement (`igfx-vecs0`) engine paths are
    implemented, statically validated and hardware runtime-validated (fixed
    engine execution only, no codec command streams or video UAPI).
-   Concurrent multi-engine execution is implemented and statically validated
-   (per-engine locks, shared GT lock, four-thread job taskq, per-engine
-   interrupt/reset isolation); hardware validation is pending.  Standard user
+   Concurrent multi-engine execution is implemented, statically validated and
+   hardware runtime-validated (per-engine locks, shared GT lock, four-thread
+   job taskq, per-engine interrupt/reset isolation; `gate-f-igfx-concurrent:
+   ok active cancel timeout fault reset command`).  Standard user
    command-buffer submission
    (`GDI_JOB_VERSION 4`, `GDI_ENGINE_CAP_USER_COMMAND`,
    `GDI_ACCEL_PROVIDER_VERSION 6`, `GDI_ACCEL_JOB_DESC_VERSION 4`,
@@ -538,9 +539,8 @@ Remaining work:
    `./run-tests.sh --igfx` run (`rc=0`; `gate-f-igfx-command: ok bcs rcs vcs
    vecs store reject readonly unmapped`), including all existing
    display/accelerator/combined cycles and clean host teardown
-   (`docs/gfx/igfx-command-submission.md`).  Remaining: hardware validation
-   of concurrent multi-engine execution (`gate_d_multi_engine`,
-   `gate_f_igfx_concurrent`), deciding whether GuC scheduling/logging or HuC
+   (`docs/gfx/igfx-command-submission.md`).  Remaining: deeper concurrent
+   stress/withdrawal coverage, deciding whether GuC scheduling/logging or HuC
    media use the firmware, optional RPS/GuC power features, RC6/DC5 follow-up,
    suspend/resume hardware validation, video codec command streams/UAPI, and
    broader command-stream instruction/relocation coverage.

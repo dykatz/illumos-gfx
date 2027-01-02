@@ -154,11 +154,12 @@ unvalidated GPU command streams remain outside the security boundary.  See
   - `gate_d_multi_engine` (synthetic): four-engine simultaneous active
     dispatch, independent progress/cancellation, per-engine queue depth
     admission and cross-engine dependency behavior.
-  - `gate_f_igfx_concurrent` (hardware): all four engines active
-    simultaneously, per-engine cancel/timeout/fault-reset isolation while
-    another engine remains active, provider-wide reset and close/reopen reset
-    with four active jobs, and concurrent validated command jobs on all four
-    engines.
+  - `gate_f_igfx_concurrent` (hardware, runtime-validated): all four engines
+    active simultaneously, per-engine cancel/timeout/fault-reset isolation
+    while another engine remains active, provider-wide reset and close/reopen
+    reset with four active jobs, and concurrent validated command jobs on all
+    four engines (`gate-f-igfx-concurrent: ok active cancel timeout fault
+    reset command`).
   - `gate_d_command` (synthetic): command capability, valid command job,
     token retry, descriptor/mapping validation, provider rejection and
     dependency/cancel lifecycle.
@@ -281,9 +282,17 @@ The concurrent four-engine execution implementation (`is_engine_lock[]`,
 `is_gt_lock`, four-thread job taskq, per-engine interrupt/reset isolation,
 `gate_d_multi_engine` and `gate_f_igfx_concurrent`) passed static validation
 (`cstyle`, `smatch`, kernel install, `vgfx`/`vgfxd`/`vgfxa` and test builds
-with `-Werror`, `ksh93 -n run-tests.sh`, `git diff --check`).  Hardware
-validation is pending explicit approval; until then concurrent execution is
-implemented and statically validated but not claimed as hardware evidence.
+with `-Werror`, `ksh93 -n run-tests.sh`, `git diff --check`) and an approved
+full `./run-tests.sh --igfx` hardware validation run (`rc=0`).  Evidence:
+`gate-d-multi-engine: ok engines=4 active cancel depth dependency`,
+`gate-f-igfx-concurrent: ok active cancel timeout fault reset command`,
+`gate-d-job-cancel: ok cancel timeout replace`, plus all existing synthetic
+and hardware tests, repeated-full and display-only cycles, and clean host
+teardown.  Validation also drove fixes for GT interrupt clear/dispatch races
+(bounded IIR re-read loop, clear-before-dispatch, all IRQ-driven jobs wait for
+their interrupt), fault-injection ESR polling, core `gdi` job timer
+cancellation on terminalization, and added the job-stage watchdog diagnostics
+and timeout IRQ-state logging.
 
 The four-engine extension (`igfx-vcs0` + `igfx-vecs0`) passed static
 validation (`cstyle`, `smatch`, kernel install, test builds with `-Werror`,

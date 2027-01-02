@@ -579,8 +579,8 @@ and cross-engine dependencies. `gate_f_igfx_concurrent` covers all four
 engines active simultaneously, per-engine cancel/timeout/fault-reset
 isolation while another engine remains active, provider-wide reset and
 close/reopen reset with four active jobs, and concurrent validated command
-jobs; both concurrency tests are implemented and statically validated with
-hardware validation pending.
+jobs; both concurrency tests are hardware runtime-validated
+(`gate-f-igfx-concurrent: ok active cancel timeout fault reset command`).
 `gate_d_command` covers the synthetic command-submission contract
 (capability, valid command job, token retry, descriptor/mapping validation,
 provider rejection and dependency/cancel lifecycle).

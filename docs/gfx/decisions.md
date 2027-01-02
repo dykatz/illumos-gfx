@@ -386,8 +386,9 @@ acceptance and Gate I ABI stabilization remain open.
   for `GDRST`/interrupt/RC6/firmware-health state and per-engine interrupt
   and reset isolation; provider-wide reset/suspend still acquire all engine
   locks in fixed order.  The concurrency tests (`gate_d_multi_engine`,
-  `gate_f_igfx_concurrent`) are statically validated; hardware validation is
-  pending explicit approval per `docs/gfx/accelerator-hardening.md`.
+  `gate_f_igfx_concurrent`) are statically validated and hardware
+  runtime-validated in a full `./run-tests.sh --igfx` run (`rc=0`); validation
+  also added the job-stage watchdog diagnostics and timeout IRQ-state logging.
   Opt-in power management
   (`bringup_power=1`) is implemented and `./run-tests.sh --igfx-power` passed
   (`rc=0`): power-state probe, DMC/DC5/power-well management, illumos
@@ -599,7 +600,7 @@ and hardware runtime-validated. The standard user command-buffer contract and
 all four engines. The state/error matrix and test coverage are maintained in
 `docs/gfx/accelerator-hardening.md` and
 `docs/gfx/igfx-command-submission.md`; concurrent multi-engine execution is
-implemented and statically validated with hardware validation pending, while
+implemented, statically validated and hardware runtime-validated, while
 broader instruction allowlists, relocations/multi-buffer commands, cross-zone
 hostile hardening and Gate H operational work remain in the handoff
 remaining-work list.
