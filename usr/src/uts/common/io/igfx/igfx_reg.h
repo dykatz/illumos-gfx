@@ -88,6 +88,7 @@
 #define	IGFX_ENGINE_VCS			2U
 #define	IGFX_ENGINE_VECS		3U
 #define	IGFX_ENGINE_COUNT		4U
+#define	IGFX_ENGINE_NONE		0xffffffffU
 #define	IGFX_RING_CONTEXT_CONTROL(base)	((base) + 0x244)
 #define	IGFX_RING_RPCS(base)		((base) + 0xc8)
 #define	IGFX_RING_TAIL(base)		((base) + 0x30)

@@ -41,6 +41,7 @@ pics/
 /usr/src/test/os-tests/tests/gfx/gate_d_job_cancel
 /usr/src/test/os-tests/tests/gfx/gate_d_command
 /usr/src/test/os-tests/tests/gfx/gate_d_sched
+/usr/src/test/os-tests/tests/gfx/gate_d_multi_engine
 /usr/src/test/os-tests/tests/gfx/gate_d_race
 /usr/src/test/os-tests/tests/gfx/gate_e_display
 /usr/src/test/os-tests/tests/gfx/gate_e_display_full
@@ -69,6 +70,7 @@ pics/
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_security
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_conformance
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_engines
+/usr/src/test/os-tests/tests/gfx/gate_f_igfx_concurrent
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_command
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_soak
 /usr/src/test/os-tests/tests/gfx/gate_e_zone

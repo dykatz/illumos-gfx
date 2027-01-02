@@ -637,10 +637,13 @@ struct igfx_state {
 	ddi_taskq_t	*is_taskq;
 	ddi_taskq_t	*is_irq_taskq;
 	kmutex_t	is_job_lock;
-	kmutex_t	is_engine_lock;
+	kmutex_t	is_engine_lock[IGFX_ENGINE_COUNT];
+	kmutex_t	is_gt_lock;
 	kcondvar_t	is_job_cv;
 	list_t		is_jobs;
 	boolean_t	is_wedged;
+	boolean_t	is_engine_faulted[IGFX_ENGINE_COUNT];
+	uint32_t	is_engine_busy_mask;
 	uint32_t	is_fault_count;
 	uint32_t	is_reset_count;
 	kmutex_t	is_vm_lock;
@@ -792,8 +795,20 @@ static int igfx_power_init_display(igfx_state_t *);
 static void igfx_power_enable_rc6(igfx_state_t *);
 static void igfx_power_shutdown_hw(igfx_state_t *);
 static void igfx_power_fini(igfx_state_t *);
+static void igfx_rc6_disarm(igfx_state_t *);
 static void igfx_rc6_disarm_locked(igfx_state_t *);
 static int igfx_rc6_arm_locked(igfx_state_t *);
+static int igfx_fw_hold_all(igfx_state_t *);
+static void igfx_irq_mask_engine(igfx_state_t *, uint32_t);
+static void igfx_irq_mask_gt(igfx_state_t *);
+static void igfx_gt_irq_clear_engine(igfx_state_t *, uint32_t);
+static int igfx_engine_reset_locked(igfx_state_t *, uint32_t);
+static int igfx_engine_reset_gt_locked(igfx_state_t *, uint32_t,
+    boolean_t);
+static int igfx_engine_stop_locked(igfx_state_t *, uint32_t);
+static int igfx_engine_stop_gt_locked(igfx_state_t *, uint32_t,
+    boolean_t);
+static void igfx_mark_wedged(igfx_state_t *, uint32_t, const char *);
 static int igfx_display_power_wake_locked(igfx_state_t *);
 static int igfx_display_power_idle_locked(igfx_state_t *);
 static int igfx_display_power_get(igfx_state_t *);
@@ -1143,7 +1158,7 @@ igfx_intr_handler(caddr_t arg1, caddr_t arg2)
 }
 
 static void
-igfx_gt_irq_configure(igfx_state_t *st, boolean_t enable)
+igfx_gt_irq_configure_locked(igfx_state_t *st, boolean_t enable)
 {
 	uint32_t bank;
 	uint32_t mask;
@@ -1167,11 +1182,109 @@ igfx_gt_irq_configure(igfx_state_t *st, boolean_t enable)
 	}
 }
 
+/*
+ * Configure interrupt delivery for one engine.  Requires is_gt_lock and
+ * forcewake to be held.  Only the target engine's bit is changed so another
+ * engine sharing the same GT interrupt bank (BCS and RCS share bank 0) keeps
+ * its pending and enabled state intact.
+ */
+static void
+igfx_gt_irq_engine_locked(igfx_state_t *st, uint32_t engine,
+    boolean_t enable)
+{
+	const igfx_engine_info_t *info = igfx_engine_info(engine);
+	uint32_t bank;
+	uint32_t bit;
+	uint32_t ier;
+	uint32_t imr;
+	uint32_t iir;
+
+	if (info == NULL)
+		return;
+	bank = info->iei_irq_bank;
+	bit = info->iei_irq_bit;
+	ier = igfx_mmio_read32(st, IGFX_GEN8_GT_IER(bank));
+	imr = igfx_mmio_read32(st, IGFX_GEN8_GT_IMR(bank));
+	iir = igfx_mmio_read32(st, IGFX_GEN8_GT_IIR(bank));
+	if (enable) {
+		if ((iir & bit) != 0)
+			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR(bank),
+			    iir & bit);
+		igfx_mmio_write32(st, IGFX_GEN8_GT_IER(bank), ier | bit);
+		igfx_mmio_write32(st, IGFX_GEN8_GT_IMR(bank), imr & ~bit);
+	} else {
+		igfx_mmio_write32(st, IGFX_GEN8_GT_IER(bank), ier & ~bit);
+		igfx_mmio_write32(st, IGFX_GEN8_GT_IMR(bank), imr | bit);
+		if ((iir & bit) != 0)
+			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR(bank),
+			    iir & bit);
+	}
+	igfx_mmio_write32(st, IGFX_RING_IMR(info->iei_mmio_base),
+	    enable ? ~bit : 0xffffffffU);
+}
+
+/*
+ * Clear the pending GT interrupt bit for one engine.  Requires is_gt_lock
+ * and forcewake to be held.
+ */
+static void
+igfx_gt_irq_clear_engine_locked(igfx_state_t *st, uint32_t engine)
+{
+	const igfx_engine_info_t *info = igfx_engine_info(engine);
+	uint32_t iir;
+
+	if (info == NULL)
+		return;
+	iir = igfx_mmio_read32(st, IGFX_GEN8_GT_IIR(info->iei_irq_bank));
+	if ((iir & info->iei_irq_bit) != 0) {
+		igfx_mmio_write32(st, IGFX_GEN8_GT_IIR(info->iei_irq_bank),
+		    iir & info->iei_irq_bit);
+	}
+}
+
+static void
+igfx_gt_irq_clear_engine(igfx_state_t *st, uint32_t engine)
+{
+	mutex_enter(&st->is_gt_lock);
+	if (igfx_fw_hold_all(st) != 0) {
+		mutex_exit(&st->is_gt_lock);
+		return;
+	}
+	igfx_gt_irq_clear_engine_locked(st, engine);
+	igfx_fw_release_all(st);
+	mutex_exit(&st->is_gt_lock);
+}
+
+/* Requires is_gt_lock and forcewake to be held. */
+static void
+igfx_irq_unmask_gt_locked(igfx_state_t *st)
+{
+	int i;
+	uint32_t bank;
+
+	if (st->is_intr_handle == NULL)
+		return;
+	for (i = 0; i < (int)IGFX_ENGINE_COUNT; i++) {
+		const igfx_engine_info_t *info =
+		    &igfx_engine_info_table[i];
+
+		igfx_mmio_write32(st, IGFX_RING_IMR(info->iei_mmio_base),
+		    ~info->iei_irq_bit);
+	}
+	igfx_gt_irq_configure_locked(st, B_TRUE);
+	igfx_mmio_write32(st, IGFX_GEN8_MASTER_IRQ,
+	    IGFX_GEN8_MASTER_IRQ_CONTROL);
+	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
+		if (igfx_gt_irq_bank_mask(bank) != 0)
+			(void) igfx_mmio_read32(st,
+			    IGFX_GEN8_GT_IIR(bank));
+	}
+}
+
 static int
 igfx_irq_hw_enable(igfx_state_t *st)
 {
 	int i;
-	uint32_t bank;
 
 	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
 		if (igfx_fw_get(st, i) != 0) {
@@ -1191,23 +1304,26 @@ igfx_irq_hw_enable(igfx_state_t *st)
 	igfx_mmio_write32(st, IGFX_SDEIMR, 0xffffffffU);
 	igfx_mmio_write32(st, IGFX_SDEIIR, 0xffffffffU);
 	igfx_mmio_write32(st, IGFX_SDEIER, 0);
-	for (i = 0; i < (int)IGFX_ENGINE_COUNT; i++) {
-		const igfx_engine_info_t *info =
-		    &igfx_engine_info_table[i];
-
-		igfx_mmio_write32(st, IGFX_RING_IMR(info->iei_mmio_base),
-		    ~info->iei_irq_bit);
-	}
-	igfx_gt_irq_configure(st, B_TRUE);
-	igfx_mmio_write32(st, IGFX_GEN8_MASTER_IRQ,
-	    IGFX_GEN8_MASTER_IRQ_CONTROL);
-	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
-		if (igfx_gt_irq_bank_mask(bank) != 0)
-			(void) igfx_mmio_read32(st,
-			    IGFX_GEN8_GT_IIR(bank));
-	}
+	mutex_enter(&st->is_gt_lock);
+	igfx_irq_unmask_gt_locked(st);
+	mutex_exit(&st->is_gt_lock);
 	igfx_fw_release_all(st);
 	return (0);
+}
+
+static void
+igfx_irq_mask_engine(igfx_state_t *st, uint32_t engine)
+{
+	if (st->is_intr_handle == NULL)
+		return;
+	mutex_enter(&st->is_gt_lock);
+	if (igfx_fw_hold_all(st) != 0) {
+		mutex_exit(&st->is_gt_lock);
+		return;
+	}
+	igfx_gt_irq_engine_locked(st, engine, B_FALSE);
+	igfx_fw_release_all(st);
+	mutex_exit(&st->is_gt_lock);
 }
 
 static void
@@ -1217,11 +1333,10 @@ igfx_irq_mask_gt(igfx_state_t *st)
 
 	if (st->is_intr_handle == NULL)
 		return;
-	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
-		if (igfx_fw_get(st, i) != 0) {
-			igfx_fw_release_all(st);
-			return;
-		}
+	mutex_enter(&st->is_gt_lock);
+	if (igfx_fw_hold_all(st) != 0) {
+		mutex_exit(&st->is_gt_lock);
+		return;
 	}
 	for (i = 0; i < (int)IGFX_ENGINE_COUNT; i++) {
 		const igfx_engine_info_t *info =
@@ -1230,40 +1345,9 @@ igfx_irq_mask_gt(igfx_state_t *st)
 		igfx_mmio_write32(st, IGFX_RING_IMR(info->iei_mmio_base),
 		    0xffffffffU);
 	}
-	igfx_gt_irq_configure(st, B_FALSE);
+	igfx_gt_irq_configure_locked(st, B_FALSE);
 	igfx_fw_release_all(st);
-}
-
-static void
-igfx_irq_unmask_gt(igfx_state_t *st)
-{
-	int i;
-	uint32_t bank;
-
-	if (st->is_intr_handle == NULL)
-		return;
-	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
-		if (igfx_fw_get(st, i) != 0) {
-			igfx_fw_release_all(st);
-			return;
-		}
-	}
-	for (i = 0; i < (int)IGFX_ENGINE_COUNT; i++) {
-		const igfx_engine_info_t *info =
-		    &igfx_engine_info_table[i];
-
-		igfx_mmio_write32(st, IGFX_RING_IMR(info->iei_mmio_base),
-		    ~info->iei_irq_bit);
-	}
-	igfx_gt_irq_configure(st, B_TRUE);
-	igfx_mmio_write32(st, IGFX_GEN8_MASTER_IRQ,
-	    IGFX_GEN8_MASTER_IRQ_CONTROL);
-	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
-		if (igfx_gt_irq_bank_mask(bank) != 0)
-			(void) igfx_mmio_read32(st,
-			    IGFX_GEN8_GT_IIR(bank));
-	}
-	igfx_fw_release_all(st);
+	mutex_exit(&st->is_gt_lock);
 }
 
 static void
@@ -1277,6 +1361,7 @@ igfx_irq_hw_disable(igfx_state_t *st)
 			return;
 		}
 	}
+	mutex_enter(&st->is_gt_lock);
 	for (i = 0; i < (int)IGFX_ENGINE_COUNT; i++) {
 		const igfx_engine_info_t *info =
 		    &igfx_engine_info_table[i];
@@ -1284,7 +1369,8 @@ igfx_irq_hw_disable(igfx_state_t *st)
 		igfx_mmio_write32(st, IGFX_RING_IMR(info->iei_mmio_base),
 		    0xffffffffU);
 	}
-	igfx_gt_irq_configure(st, B_FALSE);
+	igfx_gt_irq_configure_locked(st, B_FALSE);
+	mutex_exit(&st->is_gt_lock);
 	igfx_mmio_write32(st, IGFX_DEIMR, 0xffffffffU);
 	igfx_mmio_write32(st, IGFX_DEIIR, 0xffffffffU);
 	igfx_mmio_write32(st, IGFX_DEIER, 0);
@@ -1547,34 +1633,64 @@ igfx_ggtt_invalidate(igfx_state_t *st)
 	(void) igfx_mmio_read32(st, IGFX_GGTT_FLUSH);
 }
 
+static boolean_t
+igfx_other_engine_busy(igfx_state_t *st, uint32_t engine)
+{
+	boolean_t busy;
+
+	mutex_enter(&st->is_job_lock);
+	busy = (st->is_engine_busy_mask & ~(1U << engine)) != 0;
+	mutex_exit(&st->is_job_lock);
+	return (busy);
+}
+
 static void
-igfx_mark_wedged(igfx_state_t *st, const char *reason)
+igfx_mark_wedged(igfx_state_t *st, uint32_t engine, const char *reason)
 {
 	boolean_t was_wedged;
+	boolean_t other_busy = B_FALSE;
 
 	mutex_enter(&st->is_job_lock);
 	was_wedged = st->is_wedged;
 	st->is_wedged = B_TRUE;
+	if (engine < IGFX_ENGINE_COUNT)
+		st->is_engine_faulted[engine] = B_TRUE;
 	mutex_exit(&st->is_job_lock);
-	if (!was_wedged) {
+
+	if (engine < IGFX_ENGINE_COUNT) {
+		other_busy = igfx_other_engine_busy(st, engine);
 		/*
-		 * Mask GT interrupts while wedged so a stuck engine fault
+		 * Mask only the failed engine's interrupt source so healthy
+		 * engines sharing the GT interrupt controller can continue to
+		 * complete their active jobs.  Leave RC6 alone while another
+		 * engine is active; the provider-wide reset path handles it.
+		 */
+		igfx_irq_mask_engine(st, engine);
+		if (!other_busy)
+			igfx_rc6_disarm(st);
+	} else {
+		/*
+		 * Provider-wide failure: mask all engine interrupts so a stuck
 		 * source cannot storm the MSI vector during cleanup/recovery,
 		 * and disarm RC6 so a wedged engine is not power-gated.
 		 */
 		igfx_irq_mask_gt(st);
-		igfx_rc6_disarm_locked(st);
-		cmn_err(CE_WARN, "igfx: accelerator wedged: %s", reason);
+		igfx_rc6_disarm(st);
 	}
+	if (!was_wedged)
+		cmn_err(CE_WARN, "igfx: accelerator wedged: %s", reason);
 }
 
+/* Requires is_gt_lock and forcewake to be held. */
 static int
-igfx_engine_reset(igfx_state_t *st, uint32_t engine)
+igfx_engine_reset_gt_locked(igfx_state_t *st, uint32_t engine,
+    boolean_t global)
 {
 	const igfx_engine_info_t *info = igfx_engine_info(engine);
 	uint32_t base;
 	uint32_t val;
 	boolean_t fail_once;
+	boolean_t other_busy;
 	int i;
 
 	if (info == NULL)
@@ -1584,13 +1700,15 @@ igfx_engine_reset(igfx_state_t *st, uint32_t engine)
 	fail_once = st->is_fault_reset_once[engine];
 	if (fail_once)
 		st->is_fault_reset_once[engine] = B_FALSE;
+	other_busy = !global &&
+	    ((st->is_engine_busy_mask & ~(1U << engine)) != 0);
 	mutex_exit(&st->is_job_lock);
 	if (fail_once) {
 		cmn_err(CE_WARN, "igfx: injected %s reset failure",
 		    info->iei_label);
 		return (-1);
 	}
-	if (st->is_rc6_armed)
+	if (st->is_rc6_armed && !other_busy)
 		igfx_rc6_disarm_locked(st);
 	igfx_mmio_write32(st, IGFX_GEN6_GDRST, info->iei_reset_bit);
 	for (i = 0; i < 1000; i++) {
@@ -1600,8 +1718,8 @@ igfx_engine_reset(igfx_state_t *st, uint32_t engine)
 			    0xffffffffU);
 			igfx_mmio_write32(st, IGFX_RING_EMR(base),
 			    ~(uint32_t)1);
-			igfx_gt_irq_clear_bank(st, info->iei_irq_bank);
-			if (st->is_rc6_enabled)
+			igfx_gt_irq_clear_engine_locked(st, engine);
+			if (st->is_rc6_enabled && !other_busy)
 				(void) igfx_rc6_arm_locked(st);
 			(void) igfx_firmware_health(st);
 			return (0);
@@ -1613,8 +1731,27 @@ igfx_engine_reset(igfx_state_t *st, uint32_t engine)
 	return (-1);
 }
 
+/* Requires the target engine lock to be held. */
 static int
-igfx_engine_stop(igfx_state_t *st, uint32_t engine)
+igfx_engine_reset_locked(igfx_state_t *st, uint32_t engine)
+{
+	int rc;
+
+	mutex_enter(&st->is_gt_lock);
+	if (igfx_fw_hold_all(st) != 0) {
+		mutex_exit(&st->is_gt_lock);
+		return (-1);
+	}
+	rc = igfx_engine_reset_gt_locked(st, engine, B_FALSE);
+	igfx_fw_release_all(st);
+	mutex_exit(&st->is_gt_lock);
+	return (rc);
+}
+
+/* Requires the target engine lock, is_gt_lock and forcewake. */
+static int
+igfx_engine_stop_gt_locked(igfx_state_t *st, uint32_t engine,
+    boolean_t global)
 {
 	const igfx_engine_info_t *info = igfx_engine_info(engine);
 	uint32_t base;
@@ -1637,7 +1774,7 @@ igfx_engine_stop(igfx_state_t *st, uint32_t engine)
 	    igfx_mmio_read32(st, IGFX_RING_MI_MODE(base)),
 	    igfx_mmio_read32(st, IGFX_RING_HEAD(base)),
 	    igfx_mmio_read32(st, IGFX_RING_TAIL(base)));
-	if (igfx_engine_reset(st, engine) == 0) {
+	if (igfx_engine_reset_gt_locked(st, engine, global) == 0) {
 		cmn_err(CE_WARN, "igfx: %s reset recovered engine",
 		    info->iei_label);
 		return (0);
@@ -1645,12 +1782,29 @@ igfx_engine_stop(igfx_state_t *st, uint32_t engine)
 	return (-1);
 }
 
+/* Requires the target engine lock to be held. */
+static int
+igfx_engine_stop_locked(igfx_state_t *st, uint32_t engine)
+{
+	int rc;
+
+	mutex_enter(&st->is_gt_lock);
+	if (igfx_fw_hold_all(st) != 0) {
+		mutex_exit(&st->is_gt_lock);
+		return (-1);
+	}
+	rc = igfx_engine_stop_gt_locked(st, engine, B_FALSE);
+	igfx_fw_release_all(st);
+	mutex_exit(&st->is_gt_lock);
+	return (rc);
+}
+
 static int
 igfx_accel_reset(void *arg, uint32_t flags)
 {
 	igfx_state_t *st = arg;
 	igfx_job_t *job;
-	uint32_t i;
+	uint32_t e;
 	int rc;
 
 	if (st == NULL || (flags & ~GDI_RESET_FLAGS_MASK) != 0)
@@ -1663,43 +1817,46 @@ igfx_accel_reset(void *arg, uint32_t flags)
 	cv_broadcast(&st->is_job_cv);
 	mutex_exit(&st->is_job_lock);
 	if ((flags & GDI_RESET_FLAG_TEST_FAIL) != 0) {
-		igfx_mark_wedged(st, "test reset failure");
+		igfx_mark_wedged(st, IGFX_ENGINE_NONE, "test reset failure");
 		return (EIO);
 	}
 	/*
-	 * Serialize reset against the job worker.  Cancellation above wakes
-	 * an active blitter wait so the worker releases is_engine_lock before
-	 * this reset touches the engine.
+	 * Serialize reset against all job workers.  Cancellation above wakes
+	 * active waits so each worker releases its engine lock before this
+	 * reset touches the engines.  Acquire engine locks in fixed order.
 	 */
-	mutex_enter(&st->is_engine_lock);
-	for (i = 0; i < (uint32_t)IGFX_FW_DOMAIN_COUNT; i++) {
-		if (igfx_fw_get(st, (int)i) != 0) {
-			while (i > 0) {
-				i--;
-				igfx_fw_put(st, (int)i);
-			}
-			mutex_exit(&st->is_engine_lock);
-			igfx_mark_wedged(st, "forcewake failed during reset");
-			return (EIO);
-		}
+	for (e = 0; e < IGFX_ENGINE_COUNT; e++)
+		mutex_enter(&st->is_engine_lock[e]);
+	mutex_enter(&st->is_gt_lock);
+	if (igfx_fw_hold_all(st) != 0) {
+		mutex_exit(&st->is_gt_lock);
+		for (e = IGFX_ENGINE_COUNT; e > 0; e--)
+			mutex_exit(&st->is_engine_lock[e - 1]);
+		igfx_mark_wedged(st, IGFX_ENGINE_NONE,
+		    "forcewake failed during reset");
+		return (EIO);
 	}
 	rc = 0;
-	for (i = 0; i < IGFX_ENGINE_COUNT; i++) {
-		rc = igfx_engine_reset(st, i);
+	for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
+		rc = igfx_engine_reset_gt_locked(st, e, B_TRUE);
 		if (rc != 0)
 			break;
 	}
 	if (rc == 0)
-		igfx_irq_unmask_gt(st);
-	for (i = 0; i < (uint32_t)IGFX_FW_DOMAIN_COUNT; i++)
-		igfx_fw_put(st, (int)i);
-	mutex_exit(&st->is_engine_lock);
+		igfx_irq_unmask_gt_locked(st);
+	igfx_fw_release_all(st);
+	mutex_exit(&st->is_gt_lock);
+	for (e = IGFX_ENGINE_COUNT; e > 0; e--)
+		mutex_exit(&st->is_engine_lock[e - 1]);
 	if (rc != 0) {
-		igfx_mark_wedged(st, "engine reset failed");
+		igfx_mark_wedged(st, IGFX_ENGINE_NONE,
+		    "engine reset failed");
 		return (EIO);
 	}
 	mutex_enter(&st->is_job_lock);
 	st->is_wedged = B_FALSE;
+	for (e = 0; e < IGFX_ENGINE_COUNT; e++)
+		st->is_engine_faulted[e] = B_FALSE;
 	st->is_reset_count++;
 	cmn_err(CE_NOTE, "igfx: accelerator reset ok count=%u faults=%u",
 	    st->is_reset_count, st->is_fault_count);
@@ -3336,6 +3493,7 @@ igfx_power_load_firmware(igfx_state_t *st)
 	return (0);
 }
 
+/* Requires is_gt_lock to be held. */
 static int
 igfx_rc6_arm_locked(igfx_state_t *st)
 {
@@ -3375,6 +3533,7 @@ igfx_rc6_arm_locked(igfx_state_t *st)
 	return (0);
 }
 
+/* Requires is_gt_lock to be held. */
 static void
 igfx_rc6_disarm_locked(igfx_state_t *st)
 {
@@ -3388,6 +3547,14 @@ igfx_rc6_disarm_locked(igfx_state_t *st)
 		igfx_fw_release_all(st);
 	}
 	st->is_rc6_armed = B_FALSE;
+}
+
+static void
+igfx_rc6_disarm(igfx_state_t *st)
+{
+	mutex_enter(&st->is_gt_lock);
+	igfx_rc6_disarm_locked(st);
+	mutex_exit(&st->is_gt_lock);
 }
 
 static int
@@ -3440,6 +3607,7 @@ igfx_power_enable_rc6(igfx_state_t *st)
 {
 	if (!st->is_bringup_power || !st->is_power_probe_ok)
 		return;
+	mutex_enter(&st->is_gt_lock);
 	st->is_rc6_enabled = B_TRUE;
 	if (igfx_rc6_arm_locked(st) != 0) {
 		st->is_rc6_enabled = B_FALSE;
@@ -3449,6 +3617,7 @@ igfx_power_enable_rc6(igfx_state_t *st)
 		cmn_err(CE_NOTE, "igfx: RC6 control set control=0x%x",
 		    igfx_mmio_read32(st, IGFX_GEN6_RC_CONTROL));
 	}
+	mutex_exit(&st->is_gt_lock);
 }
 
 static void
@@ -3459,6 +3628,7 @@ igfx_power_shutdown_hw(igfx_state_t *st)
 	if (st->is_display_power_ready)
 		igfx_power_well_restore_bios(st);
 	st->is_dmc_loaded = B_FALSE;
+	mutex_enter(&st->is_gt_lock);
 	if (st->is_rc6_enabled || st->is_rc6_armed) {
 		if (igfx_fw_hold_all(st) == 0) {
 			rc6_res = igfx_mmio_read32(st, IGFX_GEN6_GT_GFX_RC6);
@@ -3469,6 +3639,7 @@ igfx_power_shutdown_hw(igfx_state_t *st)
 		cmn_err(CE_NOTE, "igfx: RC6 disabled residency=0x%x",
 		    rc6_res);
 	}
+	mutex_exit(&st->is_gt_lock);
 }
 
 static void
@@ -3647,14 +3818,14 @@ igfx_power(dev_info_t *dip, int component, int level)
 			}
 			mutex_exit(&st->is_job_lock);
 		}
-		mutex_enter(&st->is_engine_lock);
+		mutex_enter(&st->is_gt_lock);
 		if (st->is_rc6_enabled && !st->is_rc6_armed) {
 			if (igfx_rc6_arm_locked(st) != 0) {
-				mutex_exit(&st->is_engine_lock);
+				mutex_exit(&st->is_gt_lock);
 				return (DDI_FAILURE);
 			}
 		}
-		mutex_exit(&st->is_engine_lock);
+		mutex_exit(&st->is_gt_lock);
 		cmn_err(CE_NOTE, "igfx: power accelerator %s",
 		    level != 0 ? "on" : "off");
 		return (DDI_SUCCESS);
@@ -4410,14 +4581,16 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		st->is_fault_reset_once[engine] = B_TRUE;
 		st->is_fault_count++;
 		mutex_exit(&st->is_job_lock);
-		if (igfx_engine_reset(st, engine) != 0) {
-			igfx_mark_wedged(st, "engine fault reset failed");
+		if (igfx_engine_reset_locked(st, engine) != 0) {
+			igfx_mark_wedged(st, engine,
+			    "engine fault reset failed");
 			return (-1);
 		}
 	}
 	if (job != NULL && st->is_bringup_fault_inject &&
 	    pattern == IGFX_JOB_STOP_FAIL_MAGIC) {
-		igfx_mark_wedged(st, "injected engine stop failure");
+		igfx_mark_wedged(st, engine,
+		    "injected engine stop failure");
 		return (-1);
 	}
 	mutex_enter(&st->is_job_lock);
@@ -4425,8 +4598,9 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 	mutex_exit(&st->is_job_lock);
 	if (canceled)
 		return (-1);
-	if (igfx_engine_stop(st, engine) != 0) {
-		igfx_mark_wedged(st, "engine stop failed before submit");
+	if (igfx_engine_stop_locked(st, engine) != 0) {
+		igfx_mark_wedged(st, engine,
+		    "engine stop failed before submit");
 		return (-1);
 	}
 	esr = igfx_mmio_read32(st, IGFX_RING_ESR(base));
@@ -4436,8 +4610,9 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		mutex_enter(&st->is_job_lock);
 		st->is_fault_count++;
 		mutex_exit(&st->is_job_lock);
-		if (igfx_engine_reset(st, engine) != 0) {
-			igfx_mark_wedged(st, "stale fault reset failed");
+		if (igfx_engine_reset_locked(st, engine) != 0) {
+			igfx_mark_wedged(st, engine,
+			    "stale fault reset failed");
 			return (-1);
 		}
 	}
@@ -4563,7 +4738,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		igfx_mmio_write32(st, IGFX_RING_EMR(base), ~(uint32_t)1);
 		use_irq = st->is_irq_active;
 		if (use_irq) {
-			igfx_gt_irq_clear_bank(st, info->iei_irq_bank);
+			igfx_gt_irq_clear_engine(st, engine);
 			mutex_enter(&st->is_job_lock);
 			irq_seq = st->is_irq_seq[engine];
 			mutex_exit(&st->is_job_lock);
@@ -4663,8 +4838,8 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 				mutex_enter(&st->is_job_lock);
 				st->is_fault_count++;
 				mutex_exit(&st->is_job_lock);
-				if (igfx_engine_reset(st, engine) != 0) {
-					igfx_mark_wedged(st,
+				if (igfx_engine_reset_locked(st, engine) != 0) {
+					igfx_mark_wedged(st, engine,
 					    "engine fault reset failed");
 					return (-1);
 				}
@@ -4699,8 +4874,8 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 				mutex_enter(&st->is_job_lock);
 				st->is_fault_count++;
 				mutex_exit(&st->is_job_lock);
-				if (igfx_engine_reset(st, engine) != 0) {
-					igfx_mark_wedged(st,
+				if (igfx_engine_reset_locked(st, engine) != 0) {
+					igfx_mark_wedged(st, engine,
 					    "engine fault reset failed");
 					return (-1);
 				}
@@ -4727,8 +4902,8 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		mutex_enter(&st->is_job_lock);
 		st->is_fault_count++;
 		mutex_exit(&st->is_job_lock);
-		if (igfx_engine_reset(st, engine) != 0) {
-			igfx_mark_wedged(st, "timeout reset failed");
+		if (igfx_engine_reset_locked(st, engine) != 0) {
+			igfx_mark_wedged(st, engine, "timeout reset failed");
 			return (-1);
 		}
 		if (command_job)
@@ -4736,8 +4911,9 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 	}
 	if (attempt == 2)
 		return (-1);
-	if (igfx_engine_stop(st, engine) != 0) {
-		igfx_mark_wedged(st, "engine stop failed after submit");
+	if (igfx_engine_stop_locked(st, engine) != 0) {
+		igfx_mark_wedged(st, engine,
+		    "engine stop failed after submit");
 		return (-1);
 	}
 	/*
@@ -4746,7 +4922,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 	 * user interrupt is delivered; leaving that status pending would keep
 	 * the master IRQ indication asserted and prevent later MSI edges.
 	 */
-	igfx_gt_irq_clear_bank(st, info->iei_irq_bank);
+	igfx_gt_irq_clear_engine(st, engine);
 	return (0);
 }
 
@@ -4759,6 +4935,7 @@ igfx_selftest(igfx_state_t *st)
 	uint32_t i;
 	int fw_held = 0;
 	int stopped = 0;
+	boolean_t locked = B_FALSE;
 	int rc = -1;
 
 	(void) memset(&scratch, 0, sizeof (scratch));
@@ -4771,6 +4948,8 @@ igfx_selftest(igfx_state_t *st)
 		fw_held = 1;
 	}
 
+	mutex_enter(&st->is_engine_lock[IGFX_ENGINE_BCS]);
+	locked = B_TRUE;
 	dest_ggtt = scratch.isc_ggtt.igm_base + IGFX_SELFTEST_DEST_OFF;
 	dest = (volatile uint32_t *)(scratch.isc_vaddr +
 	    IGFX_SELFTEST_DEST_OFF);
@@ -4786,7 +4965,8 @@ igfx_selftest(igfx_state_t *st)
 	rc = 0;
 
 out:
-	if (fw_held && igfx_engine_stop(st, IGFX_ENGINE_BCS) == 0)
+	if (fw_held && locked &&
+	    igfx_engine_stop_locked(st, IGFX_ENGINE_BCS) == 0)
 		stopped = 1;
 	if (fw_held) {
 		for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++)
@@ -4799,6 +4979,8 @@ out:
 		    "igfx: leaving selftest mappings pinned; "
 		    "engine stop failed");
 	}
+	if (locked)
+		mutex_exit(&st->is_engine_lock[IGFX_ENGINE_BCS]);
 	return (rc);
 }
 
@@ -4981,7 +5163,7 @@ igfx_run_job(igfx_state_t *st, igfx_job_t *job)
 out:
 	safe = 1;
 	if (fw_held)
-		safe = igfx_engine_stop(st, job->ij_engine) == 0;
+		safe = igfx_engine_stop_locked(st, job->ij_engine) == 0;
 	if (safe) {
 		if (bo_ggtt_map.igm_mapped)
 			igfx_ggtt_unmap(st, &bo_ggtt_map);
@@ -4992,7 +5174,8 @@ out:
 			igfx_fw_put(st, i);
 	}
 	if (!safe) {
-		igfx_mark_wedged(st, "engine stop failed after job");
+		igfx_mark_wedged(st, job->ij_engine,
+		    "engine stop failed after job");
 		cmn_err(CE_WARN,
 		    "igfx: leaving job mappings pinned; engine stop failed");
 		return (-2);
@@ -5014,14 +5197,21 @@ igfx_job_worker(void *arg)
 {
 	igfx_job_t *job = arg;
 	igfx_state_t *st = job->ij_state;
+	uint32_t engine = job->ij_engine;
 	boolean_t canceled;
 	int rc = -1;
 
+	mutex_enter(&st->is_job_lock);
+	st->is_engine_busy_mask |= 1U << engine;
+	mutex_exit(&st->is_job_lock);
+
 	if ((job->ij_flags & GDI_JOB_FLAG_TEST_STUCK) != 0) {
+		mutex_enter(&st->is_engine_lock[engine]);
 		mutex_enter(&st->is_job_lock);
 		while (!job->ij_canceled)
 			cv_wait(&st->is_job_cv, &st->is_job_lock);
 		mutex_exit(&st->is_job_lock);
+		mutex_exit(&st->is_engine_lock[engine]);
 		canceled = B_TRUE;
 		rc = -1;
 	} else {
@@ -5029,9 +5219,13 @@ igfx_job_worker(void *arg)
 		canceled = job->ij_canceled;
 		mutex_exit(&st->is_job_lock);
 		if (!canceled) {
-			mutex_enter(&st->is_engine_lock);
-			rc = igfx_run_job(st, job);
-			mutex_exit(&st->is_engine_lock);
+			mutex_enter(&st->is_engine_lock[engine]);
+			mutex_enter(&st->is_job_lock);
+			canceled = job->ij_canceled;
+			mutex_exit(&st->is_job_lock);
+			if (!canceled)
+				rc = igfx_run_job(st, job);
+			mutex_exit(&st->is_engine_lock[engine]);
 			cmn_err(CE_NOTE, "igfx: job %llu worker rc=%d",
 			    (u_longlong_t)job->ij_job_id, rc);
 		}
@@ -5040,6 +5234,7 @@ igfx_job_worker(void *arg)
 	mutex_enter(&st->is_job_lock);
 	canceled = job->ij_canceled;
 	list_remove(&st->is_jobs, job);
+	st->is_engine_busy_mask &= ~(1U << engine);
 	mutex_exit(&st->is_job_lock);
 
 	if (job->ij_vm != NULL) {
@@ -5350,11 +5545,12 @@ igfx_init_jobs(igfx_state_t *st)
 
 	mutex_init(&st->is_fw_lock, NULL, MUTEX_DRIVER, NULL);
 	mutex_init(&st->is_job_lock, NULL, MUTEX_DRIVER, NULL);
-	mutex_init(&st->is_engine_lock, NULL, MUTEX_DRIVER, NULL);
+	mutex_init(&st->is_gt_lock, NULL, MUTEX_DRIVER, NULL);
 	cv_init(&st->is_job_cv, NULL, CV_DEFAULT, NULL);
 	list_create(&st->is_jobs, sizeof (igfx_job_t),
 	    offsetof(igfx_job_t, ij_link));
 	st->is_wedged = B_FALSE;
+	st->is_engine_busy_mask = 0;
 	st->is_fault_count = 0;
 	st->is_reset_count = 0;
 	mutex_init(&st->is_vm_lock, NULL, MUTEX_DRIVER, NULL);
@@ -5363,6 +5559,8 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_taskq = NULL;
 	st->is_irq_taskq = NULL;
 	for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
+		mutex_init(&st->is_engine_lock[e], NULL, MUTEX_DRIVER, NULL);
+		st->is_engine_faulted[e] = B_FALSE;
 		st->is_fault_reset_once[e] = B_FALSE;
 		st->is_irq_seq[e] = 0;
 		st->is_irq_work[e].iiw_state = st;
@@ -5462,6 +5660,7 @@ igfx_cleanup_jobs(igfx_state_t *st)
 {
 	igfx_job_t *job;
 	igfx_vm_t *vm;
+	uint32_t e;
 
 	mutex_enter(&st->is_job_lock);
 	while ((job = list_head(&st->is_jobs)) != NULL) {
@@ -5478,7 +5677,9 @@ igfx_cleanup_jobs(igfx_state_t *st)
 	mutex_exit(&st->is_job_lock);
 	list_destroy(&st->is_jobs);
 	cv_destroy(&st->is_job_cv);
-	mutex_destroy(&st->is_engine_lock);
+	for (e = 0; e < IGFX_ENGINE_COUNT; e++)
+		mutex_destroy(&st->is_engine_lock[e]);
+	mutex_destroy(&st->is_gt_lock);
 	mutex_destroy(&st->is_job_lock);
 	mutex_enter(&st->is_vm_lock);
 	while ((vm = list_head(&st->is_vms)) != NULL) {
@@ -9715,20 +9916,26 @@ igfx_suspend(dev_info_t *dip)
 		ddi_taskq_wait(st->is_taskq);
 
 	if (st->is_provider_registered) {
-		for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
-			if (igfx_fw_get(st, i) != 0) {
-				igfx_fw_release_all(st);
-				goto fail;
+		uint32_t e;
+
+		for (e = 0; e < IGFX_ENGINE_COUNT; e++)
+			mutex_enter(&st->is_engine_lock[e]);
+		mutex_enter(&st->is_gt_lock);
+		if (igfx_fw_hold_all(st) != 0) {
+			rc = -1;
+		} else {
+			rc = 0;
+			for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
+				rc = igfx_engine_stop_gt_locked(st, e,
+				    B_TRUE);
+				if (rc != 0)
+					break;
 			}
+			igfx_fw_release_all(st);
 		}
-		rc = 0;
-		for (i = 0; i < (int)IGFX_ENGINE_COUNT; i++) {
-			rc = igfx_engine_stop(st, (uint32_t)i);
-			if (rc != 0)
-				break;
-		}
-		for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++)
-			igfx_fw_put(st, i);
+		mutex_exit(&st->is_gt_lock);
+		for (e = IGFX_ENGINE_COUNT; e > 0; e--)
+			mutex_exit(&st->is_engine_lock[e - 1]);
 		if (rc != 0) {
 			cmn_err(CE_WARN,
 			    "igfx: suspend engine stop failed");
@@ -10155,8 +10362,8 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 
 		(void) snprintf(tqname, sizeof (tqname), "igfx%u_jobs",
 		    instance);
-		st->is_taskq = ddi_taskq_create(dip, tqname, 1,
-		    TASKQ_DEFAULTPRI, 0);
+		st->is_taskq = ddi_taskq_create(dip, tqname,
+		    IGFX_ENGINE_COUNT, TASKQ_DEFAULTPRI, 0);
 		if (st->is_taskq == NULL) {
 			cmn_err(CE_WARN, "igfx: cannot create job taskq");
 			goto fail;

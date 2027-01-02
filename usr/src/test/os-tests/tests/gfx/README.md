@@ -112,6 +112,7 @@ make
 ./gate_d_vm /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_job /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_command /dev/gfx/display0 /dev/gfx/render0
+./gate_d_multi_engine /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_hostile /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_soak /dev/gfx/display0 /dev/gfx/render0
 ./gate_d_sched /dev/gfx/display0 /dev/gfx/render0
@@ -151,6 +152,7 @@ display node explicitly:
 ./gate_f_igfx_isolation /dev/gfx/render0
 ./gate_f_igfx_lifecycle /dev/gfx/render0
 ./gate_f_igfx_conformance /dev/gfx/render0
+./gate_f_igfx_concurrent /dev/gfx/render0
 ./gate_f_igfx_command /dev/gfx/render0
 ./gate_f_igfx_security /dev/gfx/display0 /dev/gfx/render0
 ./gate_f_igfx_soak /dev/gfx/render0 24
@@ -571,7 +573,14 @@ creation/query, GGTT and PPGTT jobs on every engine, and per-engine
 cancel/timeout/fault reset recovery with normal execution afterwards; all
 four engines are hardware runtime-validated
 (`gate-f-igfx-engines: ok bcs rcs vcs vecs queue ggtt ppgtt cancel timeout
-fault reset`).
+fault reset`). `gate_d_multi_engine` covers simultaneous four-engine active
+dispatch, independent progress/cancellation, per-engine queue depth admission
+and cross-engine dependencies. `gate_f_igfx_concurrent` covers all four
+engines active simultaneously, per-engine cancel/timeout/fault-reset
+isolation while another engine remains active, provider-wide reset and
+close/reopen reset with four active jobs, and concurrent validated command
+jobs; both concurrency tests are implemented and statically validated with
+hardware validation pending.
 `gate_d_command` covers the synthetic command-submission contract
 (capability, valid command job, token retry, descriptor/mapping validation,
 provider rejection and dependency/cancel lifecycle).

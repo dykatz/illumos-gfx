@@ -1,6 +1,6 @@
 PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault gate_c_baseline \
 	gate_d_sync gate_d_withdraw gate_d_vm gate_d_job gate_d_job_cancel gate_d_command gate_d_limits \
-	gate_d_lifecycle gate_d_hostile gate_d_soak gate_d_sched \
+	gate_d_lifecycle gate_d_hostile gate_d_soak gate_d_sched gate_d_multi_engine \
 	gate_d_race \
 	gate_e_display \
 	gate_e_display_full \
@@ -18,6 +18,7 @@ PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault gate_c_baseline \
 	gate_f_igfx_security \
 	gate_f_igfx_conformance \
 	gate_f_igfx_engines \
+	gate_f_igfx_concurrent \
 	gate_f_igfx_command \
 	gate_f_igfx_soak \
 	gate_f_igfx_fault_scanout \
@@ -41,6 +42,7 @@ OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o \
 	gate_c_baseline.o gate_d_sync.o gate_d_withdraw.o gate_d_vm.o \
 	gate_d_job.o gate_d_job_cancel.o gate_d_command.o gate_d_limits.o \
 	gate_d_lifecycle.o gate_d_hostile.o gate_d_soak.o gate_d_sched.o \
+	gate_d_multi_engine.o \
 	gate_d_race.o \
 	gate_e_display.o gate_e_display_full.o gate_e_split.o \
 	gate_e_leases.o \
@@ -49,6 +51,7 @@ OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o \
 	gate_f_igfx_gpuvm_matrix.o gate_f_igfx_fault_matrix.o \
 	gate_f_igfx_lifecycle.o gate_f_igfx_security.o \
 	gate_f_igfx_conformance.o gate_f_igfx_engines.o \
+	gate_f_igfx_concurrent.o \
 	gate_f_igfx_command.o gate_f_igfx_soak.o \
 	gate_f_igfx_fault_scanout.o \
 	gate_f_igfx_reset_stress.o \
@@ -125,6 +128,9 @@ gate_d_soak: gate_d_soak.o
 gate_d_sched: gate_d_sched.o
 	$(LINK.c) -o $@ gate_d_sched.o $(LDLIBS)
 
+gate_d_multi_engine: gate_d_multi_engine.o
+	$(LINK.c) -o $@ gate_d_multi_engine.o $(LDLIBS)
+
 gate_d_race: gate_d_race.o
 	$(LINK.c) -o $@ gate_d_race.o $(LDLIBS)
 
@@ -175,6 +181,9 @@ gate_f_igfx_conformance: gate_f_igfx_conformance.o
 
 gate_f_igfx_engines: gate_f_igfx_engines.o
 	$(LINK.c) -o $@ gate_f_igfx_engines.o $(LDLIBS)
+
+gate_f_igfx_concurrent: gate_f_igfx_concurrent.o
+	$(LINK.c) -o $@ gate_f_igfx_concurrent.o $(LDLIBS)
 
 gate_f_igfx_command: gate_f_igfx_command.o
 	$(LINK.c) -o $@ gate_f_igfx_command.o $(LDLIBS)

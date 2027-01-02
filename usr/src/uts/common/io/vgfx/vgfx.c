@@ -47,6 +47,7 @@ typedef struct vgfx_extra_domain {
 } vgfx_extra_domain_t;
 
 #define	VGFX_MAX_COMPLETIONS	GDI_JOB_MAX_GLOBAL
+#define	VGFX_ENGINE_COUNT	4U
 
 #define	VGFX_SLOT_FREE		0U
 #define	VGFX_SLOT_PENDING	1U
@@ -91,7 +92,7 @@ typedef struct vgfx_state {
 	char vs_accel_mem_name[GDI_MEMORY_DOMAIN_NAME_MAX];
 	gdi_display_provider_t vs_display_provider;
 	gdi_accel_provider_t vs_accel_provider;
-	gdi_engine_desc_t vs_engine;
+	gdi_engine_desc_t vs_engines[VGFX_ENGINE_COUNT];
 	gdi_memory_domain_t vs_core_memory;
 	gdi_memory_domain_t vs_display_memory;
 	gdi_memory_domain_t vs_accel_memory;
@@ -866,7 +867,12 @@ vgfx_init_domain(gdi_memory_domain_t *domain, const char *name,
 static void
 vgfx_init_descriptors(vgfx_state_t *st, int instance)
 {
+	static const char *const engine_names[VGFX_ENGINE_COUNT] = {
+		"vgfx-engine0", "vgfx-engine1",
+		"vgfx-engine2", "vgfx-engine3"
+	};
 	vgfx_extra_domain_t *extra;
+	uint32_t e;
 
 	if (instance == 0) {
 		(void) strlcpy(st->vs_name, VGFX_PROVIDER_PREFIX,
@@ -1068,17 +1074,20 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	    GDI_DISPLAY_CAP_12BIT | GDI_DISPLAY_CAP_COLOR_MGMT |
 	    GDI_DISPLAY_CAP_COMPLEX_TOPOLOGY;
 
-	(void) memset(&st->vs_engine, 0, sizeof (st->vs_engine));
-	st->vs_engine.ged_size = sizeof (gdi_engine_desc_t);
-	st->vs_engine.ged_version = GDI_ENGINE_DESC_VERSION;
-	st->vs_engine.ged_id = 0;
-	st->vs_engine.ged_capabilities = GDI_ENGINE_CAP_SOFTWARE_SCHED |
-	    GDI_ENGINE_CAP_USER_COMMAND;
-	st->vs_engine.ged_priorities = 4;
-	st->vs_engine.ged_max_queue_depth = 16;
-	st->vs_engine.ged_max_active = 1;
-	(void) strlcpy(st->vs_engine.ged_name, "vgfx-engine0",
-	    sizeof (st->vs_engine.ged_name));
+	(void) memset(st->vs_engines, 0, sizeof (st->vs_engines));
+	for (e = 0; e < VGFX_ENGINE_COUNT; e++) {
+		st->vs_engines[e].ged_size = sizeof (gdi_engine_desc_t);
+		st->vs_engines[e].ged_version = GDI_ENGINE_DESC_VERSION;
+		st->vs_engines[e].ged_id = e;
+		st->vs_engines[e].ged_capabilities =
+		    GDI_ENGINE_CAP_SOFTWARE_SCHED |
+		    GDI_ENGINE_CAP_USER_COMMAND;
+		st->vs_engines[e].ged_priorities = 4;
+		st->vs_engines[e].ged_max_queue_depth = 16;
+		st->vs_engines[e].ged_max_active = 1;
+		(void) strlcpy(st->vs_engines[e].ged_name,
+		    engine_names[e], sizeof (st->vs_engines[e].ged_name));
+	}
 
 	(void) memset(&st->vs_ops, 0, sizeof (st->vs_ops));
 	st->vs_ops.gao_size = sizeof (gdi_accel_ops_t);
@@ -1094,8 +1103,8 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_accel_provider.gac_flags =
 	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_SUBMIT |
 	    GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_COMMAND;
-	st->vs_accel_provider.gac_engine_count = 1;
-	st->vs_accel_provider.gac_engines = &st->vs_engine;
+	st->vs_accel_provider.gac_engine_count = VGFX_ENGINE_COUNT;
+	st->vs_accel_provider.gac_engines = st->vs_engines;
 	st->vs_accel_provider.gac_ops = &st->vs_ops;
 	st->vs_accel_provider.gac_priv = st;
 

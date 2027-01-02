@@ -97,8 +97,8 @@ Four distinct mechanisms are often conflated and must stay separate:
   `pm_raise_power()` from `gdo_*` callbacks.  Hardware power references for
   callback paths must be acquired outside the core lock (or kept busy while
   the role is active) and the provider must avoid lock-order inversion
-  between `gdi_lock`, `is_display_lock`, `is_job_lock`, `is_engine_lock` and
-  the PM framework.
+  between `gdi_lock`, `is_display_lock`, `is_job_lock`, `is_engine_lock[]`,
+  `is_gt_lock` and the PM framework.
 - **System suspend/resume:** `detach(DDI_SUSPEND)` must quiesce the device
   (stop interrupts, block requests, make threads/timeouts quiescent) and
   save hardware state; it may be called with outstanding opens.  Matching
@@ -318,7 +318,8 @@ approval and a tested recovery path (console/SSH, ability to power-cycle).
   power is on.
 - PM callbacks may sleep/re-enter; calling `pm_raise_power` under `gdi_lock`
   or provider locks risks deadlock.  Lock ordering with `gdi_lock`,
-  `is_display_lock`, `is_job_lock`, `is_engine_lock` and the PM framework
+  `is_display_lock`, `is_job_lock`, `is_engine_lock[]`, `is_gt_lock` and the
+  PM framework
   must be designed explicitly.
 - Adding `pm-components` with host `autoS3 default` may make the system
   attempt automatic suspend when idle; validation must not modify host

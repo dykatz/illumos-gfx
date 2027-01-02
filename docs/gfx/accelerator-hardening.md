@@ -151,6 +151,14 @@ unvalidated GPU command streams remain outside the security boundary.  See
     (`igfx-bcs0`, `igfx-rcs0`, `igfx-vcs0` and `igfx-vecs0`), per-engine queue
     creation/query, GGTT and PPGTT execution on each engine, and per-engine
     cancel/timeout/fault reset recovery with normal execution afterwards.
+  - `gate_d_multi_engine` (synthetic): four-engine simultaneous active
+    dispatch, independent progress/cancellation, per-engine queue depth
+    admission and cross-engine dependency behavior.
+  - `gate_f_igfx_concurrent` (hardware): all four engines active
+    simultaneously, per-engine cancel/timeout/fault-reset isolation while
+    another engine remains active, provider-wide reset and close/reopen reset
+    with four active jobs, and concurrent validated command jobs on all four
+    engines.
   - `gate_d_command` (synthetic): command capability, valid command job,
     token retry, descriptor/mapping validation, provider rejection and
     dependency/cancel lifecycle.
@@ -194,18 +202,24 @@ media use or a video UAPI.  VCS/VECS are implemented, statically validated
 and hardware runtime-validated for the fixed-engine and validated
 command-buffer paths.
 
-Core schedules queues independently per engine; the provider currently
-serializes hardware execution across all engines through its existing engine
-lock and single job taskq, so parallel execution across engines is not
-claimed.  The conformance tests cover engine/queue/job path behavior within
-this boundary, including GGTT and persistent PPGTT execution on each engine.
+Core schedules queues independently per engine, and the provider now allows
+up to four engines to execute concurrently.  Each engine has its own
+`is_engine_lock[e]` and active-job marker; the job taskq has four threads.
+Shared GT state (`GDRST`, GT interrupt registers, RC6/PG state, forcewake
+sequencing and firmware health) is serialized by `is_gt_lock`, with per-engine
+interrupt enable/mask/clear preserving other engines sharing a bank (BCS and
+RCS share bank 0; VCS uses bank 1; VECS uses bank 3).  A single-engine fault
+resets and masks only the affected engine when reset succeeds; provider-wide
+reset, suspend and withdrawal acquire all four engine locks in fixed order and
+act on every engine.  Global wedged admission rejects new submissions while
+already-active jobs on healthy engines may finish unless a provider-wide
+operation is requested.  Lock ordering is engine lock(s) in ascending order,
+then `is_gt_lock`, then leaf locks (`is_job_lock`, `is_fw_lock`, `is_vm_lock`,
+`is_ggtt_lock`); no path takes an engine lock while holding `is_gt_lock`.
+The conformance tests cover engine/queue/job path behavior within this
+boundary, including GGTT and persistent PPGTT execution on each engine.
 
 The following remain deferred rather than implemented here:
-
-- **Concurrent multi-engine execution:** all four fixed engine paths and
-  `gate_f_igfx_engines` are hardware runtime-validated, but concurrent
-  execution across engines (multiple job taskq threads and per-engine
-  locking) is not implemented; the provider serializes execution.
 - **Video codec functionality:** VCS/VECS are fixed execution engines only.
   Codec command streams, decode/encode/enhancement surfaces and bitstreams,
   HuC media use and a video UAPI remain deferred.
@@ -255,6 +269,14 @@ The following remain deferred rather than implemented here:
 
 Static validation passed (`cstyle`, `smatch`, kernel install, `libgfx` install,
 test builds, `ksh93 -n run-tests.sh`, UAPI 32/64 layout check).
+
+The concurrent four-engine execution implementation (`is_engine_lock[]`,
+`is_gt_lock`, four-thread job taskq, per-engine interrupt/reset isolation,
+`gate_d_multi_engine` and `gate_f_igfx_concurrent`) passed static validation
+(`cstyle`, `smatch`, kernel install, `vgfx`/`vgfxd`/`vgfxa` and test builds
+with `-Werror`, `ksh93 -n run-tests.sh`, `git diff --check`).  Hardware
+validation is pending explicit approval; until then concurrent execution is
+implemented and statically validated but not claimed as hardware evidence.
 
 The four-engine extension (`igfx-vcs0` + `igfx-vecs0`) passed static
 validation (`cstyle`, `smatch`, kernel install, test builds with `-Werror`,

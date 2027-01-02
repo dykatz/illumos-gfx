@@ -379,11 +379,15 @@ acceptance and Gate I ABI stabilization remain open.
   bases, GT interrupt banks 1 and 3 and `GRDOM_MEDIA`/`GRDOM_VECS` reset;
   both are implemented, statically validated and hardware runtime-validated
   for fixed-engine execution and the validated command-buffer allowlist.
-  Provider execution is serialized across engines through the existing
-  engine lock/job taskq.  All four engines and `gate_f_igfx_engines` are
-  hardware runtime-validated (`gate-f-igfx-engines: ok bcs rcs vcs vecs
-  queue ggtt ppgtt cancel timeout fault reset`).  Parallel execution across
-  engines remains deferred per `docs/gfx/accelerator-hardening.md`.
+  All four engines and `gate_f_igfx_engines` are hardware runtime-validated
+  (`gate-f-igfx-engines: ok bcs rcs vcs vecs queue ggtt ppgtt cancel timeout
+  fault reset`).  Concurrent multi-engine execution is implemented with
+  per-engine locks/active state, a four-thread job taskq, a shared GT lock
+  for `GDRST`/interrupt/RC6/firmware-health state and per-engine interrupt
+  and reset isolation; provider-wide reset/suspend still acquire all engine
+  locks in fixed order.  The concurrency tests (`gate_d_multi_engine`,
+  `gate_f_igfx_concurrent`) are statically validated; hardware validation is
+  pending explicit approval per `docs/gfx/accelerator-hardening.md`.
   Opt-in power management
   (`bringup_power=1`) is implemented and `./run-tests.sh --igfx-power` passed
   (`rc=0`): power-state probe, DMC/DC5/power-well management, illumos
@@ -591,10 +595,11 @@ admission limits, `GDI_JOB_FLAG_TEST_SUBMIT_FAIL`, provider VM DMA/PTE
 allocation-failure and engine-stop/lost-interrupt/reset failure magic hooks,
 and GPUVM boundary/lifecycle stress coverage; these are statically validated
 and hardware runtime-validated. The standard user command-buffer contract and
-`igfx` allowlist adapter are implemented and statically validated; hardware
-runtime validation is pending. The state/error matrix and test coverage are
-maintained in `docs/gfx/accelerator-hardening.md` and
-`docs/gfx/igfx-command-submission.md`; broader instruction allowlists,
-relocations/multi-buffer commands, concurrent engines, cross-zone/hostile
-hardening and Gate H operational work remain in the handoff remaining-work
-list.
+`igfx` allowlist adapter are implemented and hardware runtime-validated for
+all four engines. The state/error matrix and test coverage are maintained in
+`docs/gfx/accelerator-hardening.md` and
+`docs/gfx/igfx-command-submission.md`; concurrent multi-engine execution is
+implemented and statically validated with hardware validation pending, while
+broader instruction allowlists, relocations/multi-buffer commands, cross-zone
+hostile hardening and Gate H operational work remain in the handoff
+remaining-work list.
