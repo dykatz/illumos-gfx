@@ -165,6 +165,12 @@ with `-v`; no command writes kernel memory.  Approved runs passed with
 `gate-h-mdb: ok gdi dcmds walkers` / `gate-h-mdb: ok igfx dcmds walkers` in
 the `--igfx` hardware cycle.
 
+`gate_h_perf` is the Gate H performance measurement harness, run by
+`run-tests.sh --perf` (synthetic `vgfx`) or `run-tests.sh --igfx-perf` (live
+`igfx`).  It emits per-metric latency/throughput/CPU lines and a memory/event/
+queue summary; `GFX_PERF_ITERS` controls iterations.  Synthetic and hardware
+results are recorded separately in `docs/gfx/performance-baselines.md`.
+
 `gate_h_zone` runs in the temporary non-global zone created by
 `run-tests.sh --zones` or `--igfx --zones`.  It verifies role-aware
 `GDI_IOC_ZONE_ACCOUNTING`, total/display/accel byte/count quotas, cross-role

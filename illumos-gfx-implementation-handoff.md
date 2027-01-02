@@ -560,8 +560,10 @@ Remaining work:
    `igfx` mdb/kmdb walkers/dcmds (implemented, statically validated and
    synthetic/hardware runtime-validated); Phase 6 adds role-aware per-zone
    BO accounting/quotas and zone-bound delegation quotas/binding (implemented,
-   statically validated and synthetic/hardware runtime-validated); remaining
-   work is independent suspend/resume, performance baselines and broader
+   statically validated and synthetic/hardware runtime-validated); Phase 7
+   adds the `gate_h_perf` harness and `--perf`/`--igfx-perf` modes (implemented
+   and statically validated, baseline runs pending approval); remaining work
+   is independent suspend/resume, baseline recording/budgets and broader
    stress/hostile-client acceptance.
 7. **Gate I:** stabilize interfaces incrementally as evidence and consumers
    support it; publish supported matrices and recovery instructions.

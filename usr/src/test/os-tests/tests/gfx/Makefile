@@ -10,6 +10,7 @@ PROG = gate_a_fd gate_c_bo gate_c_withdraw gate_c_fault gate_c_baseline \
 	gate_e_zone \
 	gate_h_role_state \
 	gate_h_zone \
+	gate_h_perf \
 	gate_h_console \
 	gate_h_console_fault \
 	gate_f_igfx_provider \
@@ -52,7 +53,7 @@ OBJS = gate_a_fd.o gate_c_bo.o gate_c_withdraw.o gate_c_fault.o \
 	gate_e_display.o gate_e_display_full.o gate_e_split.o \
 	gate_e_leases.o \
 	gate_e_authority.o gate_e_zone.o gate_h_role_state.o \
-	gate_h_zone.o gate_h_console.o gate_h_console_fault.o \
+	gate_h_zone.o gate_h_perf.o gate_h_console.o gate_h_console_fault.o \
 	gate_f_igfx_provider.o \
 	gate_f_igfx_job.o gate_f_igfx_cancel.o gate_f_igfx_gpuvm.o \
 	gate_f_igfx_gpuvm_matrix.o gate_f_igfx_fault_matrix.o \
@@ -164,6 +165,9 @@ gate_h_role_state: gate_h_role_state.o
 
 gate_h_zone: gate_h_zone.o
 	$(LINK.c) -o $@ gate_h_zone.o $(LDLIBS) -lcontract
+
+gate_h_perf: gate_h_perf.o
+	$(LINK.c) -o $@ gate_h_perf.o $(LDLIBS) -lkstat
 
 gate_h_console: gate_h_console.o
 	$(LINK.c) -o $@ gate_h_console.o $(LDLIBS)

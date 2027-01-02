@@ -68,6 +68,10 @@ IGFX_HOTPLUG_WAIT=0
 IGFX_HOTPLUG_TIMEOUT=120
 IGFX_VISUAL=0
 IGFX_CONSOLE_FAULT_ONLY=0
+PERF_ONLY=0
+IGFX_PERF_ONLY=0
+GFX_PERF_ITERS=${GFX_PERF_ITERS:-100}
+export GFX_PERF_ITERS
 IGFX_ZONE_ONLY=0
 IGFX_FIRMWARE_ONLY=0
 IGFX_FIRMWARE_INSTALLED=0
@@ -110,6 +114,10 @@ usage()
 	print ""
 	print "With --igfx-zones-only, attach igfx and run only the temporary"
 	print "non-global-zone cross-zone test."
+	print ""
+	print "With --perf, run the synthetic performance measurement harness."
+	print "With --igfx-perf, attach igfx and run the hardware performance harness."
+	print "  GFX_PERF_ITERS    measurement iterations (default $GFX_PERF_ITERS)"
 	print ""
 	print "With --igfx-firmware, install the vendored firmware temporarily,"
 	print "attach igfx with bringup_firmware=1 only, verify firmware load,"
@@ -418,6 +426,9 @@ cleanup()
 		    "$TESTDIR/gate_e_zone.o" \
 		    "$TESTDIR/gate_e_zone.d"
 	fi
+	rm -f "$TESTDIR/gate_h_perf" \
+	    "$TESTDIR/gate_h_perf.o" \
+	    "$TESTDIR/gate_h_perf.d"
 	if [ -n "$TMPENV" ]; then
 		rm -f "$TMPENV"
 	fi
@@ -2117,6 +2128,15 @@ while [ "$#" -gt 0 ]; do
 		IGFX_ZONE_ONLY=1
 		shift
 		;;
+	--perf)
+		PERF_ONLY=1
+		shift
+		;;
+	--igfx-perf)
+		IGFX_MODE=1
+		IGFX_PERF_ONLY=1
+		shift
+		;;
 	--igfx-firmware)
 		IGFX_MODE=1
 		IGFX_FIRMWARE_ONLY=1
@@ -2177,6 +2197,18 @@ elif [ "$IGFX_HOTPLUG_WAIT" -eq 1 ]; then
 	igfx_setup display-only
 	run_test "$TESTDIR/gate_f_igfx_hotplug" "$IGFX_DISPLAY_NODE" --wait \
 	    "$IGFX_HOTPLUG_TIMEOUT"
+	igfx_cleanup
+elif [ "$PERF_ONLY" -eq 1 ]; then
+	run_test "$TESTDIR/gate_h_perf" /dev/gfx/display0 \
+	    /dev/gfx/render0 synthetic
+elif [ "$IGFX_PERF_ONLY" -eq 1 ]; then
+	if [ "$HAVE_PRIV" -ne 1 ]; then
+		print -u2 "Root or pfexec authority is required for --igfx-perf."
+		exit 1
+	fi
+	igfx_setup
+	run_test "$TESTDIR/gate_h_perf" "$IGFX_DISPLAY_NODE" \
+	    "$IGFX_RENDER_NODE" igfx
 	igfx_cleanup
 elif [ "$IGFX_ZONE_ONLY" -eq 1 ]; then
 	if [ "$HAVE_PRIV" -ne 1 ]; then
