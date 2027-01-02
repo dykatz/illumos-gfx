@@ -4865,11 +4865,11 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 				break;
 		} else {
 			for (i = 0; i < 100000; i++) {
-				if (*dest_cpu == pattern)
-					break;
 				if ((i & 0xf) == 0 &&
 				    (igfx_mmio_read32(st, IGFX_RING_ESR(base)) &
 				    IGFX_RING_ESR_ERROR_MASK) != 0)
+					break;
+				if (!fault_inject && *dest_cpu == pattern)
 					break;
 				drv_usecwait(10);
 			}
@@ -4900,7 +4900,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 					return (-1);
 				continue;
 			}
-			if (*dest_cpu == pattern)
+			if (!fault_inject && *dest_cpu == pattern)
 				break;
 		}
 		cmn_err(CE_WARN,
