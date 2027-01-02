@@ -1738,16 +1738,13 @@ igfx_fm_post(igfx_state_t *st, uint32_t role, uint32_t type,
     uint32_t state, uint32_t reason, uint32_t engine)
 {
 	const char *class;
-	uint8_t vers = FM_EREPORT_VERS0;
 	uint32_t role32 = role;
 	uint32_t instance = (uint32_t)ddi_get_instance(st->is_dip);
 	uint32_t reason32 = reason;
 	uint32_t engine32 = engine;
-	uint32_t reset_count = st->is_reset_count;
-	uint32_t fault_count = st->is_fault_count;
+	uint64_t reset64 = st->is_reset_count;
+	uint64_t fault64 = st->is_fault_count;
 	uint64_t seq;
-	uint64_t reset64 = reset_count;
-	uint64_t fault64 = fault_count;
 	boolean_t degraded = B_FALSE;
 	boolean_t lost = B_FALSE;
 
@@ -1787,16 +1784,16 @@ igfx_fm_post(igfx_state_t *st, uint32_t role, uint32_t type,
 		return;
 	}
 	seq = ++st->is_fm_event_seq;
-	ddi_fm_ereport_post(st->is_dip, class, 0, KM_SLEEP,
-	    FM_VERSION, DATA_TYPE_UINT8, &vers,
-	    "gfx-provider-role", DATA_TYPE_UINT32, &role32,
+	ddi_fm_ereport_post(st->is_dip, class, 0, DDI_NOSLEEP,
+	    FM_VERSION, DATA_TYPE_UINT8, FM_EREPORT_VERS0,
+	    "gfx-provider-role", DATA_TYPE_UINT32, role32,
 	    "gfx-provider-name", DATA_TYPE_STRING, st->is_name,
-	    "gfx-provider-instance", DATA_TYPE_UINT32, &instance,
-	    "gfx-reason", DATA_TYPE_UINT32, &reason32,
-	    "gfx-engine", DATA_TYPE_UINT32, &engine32,
-	    "gfx-reset-count", DATA_TYPE_UINT64, &reset64,
-	    "gfx-fault-count", DATA_TYPE_UINT64, &fault64,
-	    "gfx-event-sequence", DATA_TYPE_UINT64, &seq,
+	    "gfx-provider-instance", DATA_TYPE_UINT32, instance,
+	    "gfx-reason", DATA_TYPE_UINT32, reason32,
+	    "gfx-engine", DATA_TYPE_UINT32, engine32,
+	    "gfx-reset-count", DATA_TYPE_UINT64, reset64,
+	    "gfx-fault-count", DATA_TYPE_UINT64, fault64,
+	    "gfx-event-sequence", DATA_TYPE_UINT64, seq,
 	    NULL);
 	if (degraded || lost) {
 		st->is_fm_service_degraded = B_TRUE;
