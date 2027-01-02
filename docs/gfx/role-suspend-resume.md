@@ -77,7 +77,19 @@ role quiescence while the other role remains online:
   attaches `igfx` combined and display-only, verifies the same contracts and
   checks `ENOTSUP` for the unsupported both-suspended shared-power
   combination.
-- Runtime evidence and any residual limitations are recorded in
-  `docs/gfx/gate-h-acceptance.md` after approved runs.  The physical system
-  suspend/resume path remains separate from role suspend/resume and requires
-  its own approved validation with console/SSH recovery access.
+- Approved runtime runs passed (`rc=0`):
+  - `./run-tests.sh` (synthetic) reported
+    `gate-h-suspend: ok vgfx display accel independent` and
+    `gate-h-suspend: ok vgfx-split display accel independent`.
+  - `./run-tests.sh --igfx` (full hardware regression) passed (`rc=0`).
+  - `./run-tests.sh --igfx-suspend` (dedicated hardware) reported
+    `gate-h-suspend: ok igfx display accel independent` and
+    `gate-h-suspend: ok igfx-display display independent`; the kernel log
+    recorded `igfx: display role suspended/resumed` and
+    `igfx: accelerator role suspended/resumed` for the combined attach.
+- Residual limitations: the role API intentionally rejects suspending both
+  `igfx` roles together with `ENOTSUP` (shared power-down/up ordering belongs
+  to system suspend); full DDI `DDI_SUSPEND`/`DDI_RESUME` hardware validation
+  remains a separate approved test with console/SSH recovery access; visual
+  console/panel observation is not established by the SSH-only automated
+  run.  Evidence is tracked in `docs/gfx/gate-h-acceptance.md`.

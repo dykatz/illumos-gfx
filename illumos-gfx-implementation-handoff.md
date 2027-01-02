@@ -568,9 +568,11 @@ Remaining work:
    suspend/resume (`GDI_IOC_ROLE_SUSPEND`/`RESUME`, `GDI_ROLE_STATE_RESUMING`,
    optional provider callbacks, `igfx` independent role quiescence and
    `ENOTSUP` for unsupported shared-power combinations, `gate_h_suspend` and
-   `--igfx-suspend`; implemented and statically validated, runtime validation
-   pending approval).  Remaining work is broader stress/hostile-client
-   acceptance and runtime evidence recording.
+   `--igfx-suspend`; implemented, statically validated and synthetic/hardware
+   runtime-validated via approved `./run-tests.sh`, `./run-tests.sh --igfx`
+   and dedicated `./run-tests.sh --igfx-suspend` runs).  Remaining work is
+   broader stress/hostile-client acceptance and the residual limitations
+   recorded in `docs/gfx/gate-h-acceptance.md`.
 7. **Gate I:** stabilize interfaces incrementally as evidence and consumers
    support it; publish supported matrices and recovery instructions.
 

@@ -347,7 +347,9 @@ paired provider callbacks `gao_suspend`/`gao_resume` and
 roles through the role API with `ENOTSUP` (shared power-down/up remains a
 system suspend operation); display-only and accelerator-online/display-online
 combinations are supported.  The implementation and `gate_h_suspend` test are
-implemented and statically validated; runtime evidence is tracked in
+implemented, statically validated and synthetic/hardware runtime-validated
+via `./run-tests.sh`, `./run-tests.sh --igfx` and the dedicated
+`./run-tests.sh --igfx-suspend` run; runtime evidence is tracked in
 `docs/gfx/gate-h-acceptance.md`.
 
 ## Render delegation, privileged controls and FD zones (Gate E)
