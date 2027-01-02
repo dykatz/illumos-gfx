@@ -7862,7 +7862,8 @@ igfx_display_restore_state_locked(igfx_state_t *st)
 	cmn_err(CE_WARN,
 	    "igfx: display restore failed count=%u attempts=%u "
 	    "role=display reason=%u console_lost=%u",
-	    st->is_display_restore_fail_count, attempt,
+	    st->is_display_restore_fail_count,
+	    IGFX_CONSOLE_RESTORE_ATTEMPTS,
 	    GDI_ROLE_REASON_CONSOLE_RESTORE_FAILED,
 	    st->is_console_lost ? 1U : 0U);
 	st->is_console_fault_inject = B_FALSE;
