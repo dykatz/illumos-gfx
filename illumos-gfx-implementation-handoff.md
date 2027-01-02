@@ -557,8 +557,8 @@ Remaining work:
    manual); Phase 4 adds scalar SDT probes, core/provider kstats and bounded
    storage/denial counters (implemented, statically validated and
    synthetic/hardware runtime-validated); Phase 5 adds read-only `gdi` and
-   `igfx` mdb/kmdb walkers/dcmds (implemented and statically validated,
-   runtime validation pending); remaining work is zone
+   `igfx` mdb/kmdb walkers/dcmds (implemented, statically validated and
+   synthetic/hardware runtime-validated); remaining work is zone
    delegation/accounting, independent suspend/resume, performance baselines
    and broader stress/hostile-client acceptance.
 7. **Gate I:** stabilize interfaces incrementally as evidence and consumers

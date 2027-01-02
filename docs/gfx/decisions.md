@@ -327,7 +327,8 @@ synthetic/hardware runtime-validated (probe/kstat checks and scalar trace
 fired in approved runs).  Gate H Phase 5 adds read-only core `gdi` and
 provider `igfx` mdb/kmdb modules sharing private layout headers with the
 kernel implementations; they print stable IDs/states and expose raw addresses
-only with `-v`.  Zone accounting/delegation policy, performance baselines and
+only with `-v`; synthetic gdi and live igfx dcmd/walker checks passed in
+approved runtime runs.  Zone accounting/delegation policy, performance baselines and
 independent suspend/resume remain phased per `docs/gfx/gate-h-acceptance.md`
 and the focused documents in `docs/gfx/`.
 

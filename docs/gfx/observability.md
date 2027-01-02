@@ -152,8 +152,11 @@ write target memory.  Dcmds print stable IDs, states and counters by default
 and treat raw addresses as optional `-v` output.  They tolerate withdrawn or
 quarantined objects and report missing modules/instances gracefully.
 `gate_h_mdb.sh check gdi|igfx` verifies every dcmd and walker against the live
-kernel using the proto-area mdb module path.  Runtime validation is pending an
-approved test run.
+kernel using the proto-area mdb module path.  Approved runtime runs passed:
+synthetic `./run-tests.sh` (`rc=0`) reported `gate-h-mdb: ok gdi dcmds
+walkers`; hardware `./run-tests.sh --igfx` (`rc=0`) reported `gate-h-mdb: ok
+gdi dcmds walkers` and `gate-h-mdb: ok igfx dcmds walkers` while igfx was
+attached.
 
 ## kstats and bounded storage
 

@@ -160,7 +160,10 @@ probe argument carries a pointer, string, BO contents or command stream.
 proto area and runs every dcmd and walker against the live kernel.  The gdi
 check runs during the synthetic cycle; the igfx check runs while igfx is
 attached.  Dcmds print stable IDs/states by default and raw addresses only
-with `-v`; no command writes kernel memory.
+with `-v`; no command writes kernel memory.  Approved runs passed with
+`gate-h-mdb: ok gdi dcmds walkers` in the synthetic cycle and
+`gate-h-mdb: ok gdi dcmds walkers` / `gate-h-mdb: ok igfx dcmds walkers` in
+the `--igfx` hardware cycle.
 Approved runs passed with `gate-h-dtrace: ok gdi probes kstats`,
 `gate-h-dtrace: ok gdi trace fired`, `gate-h-dtrace: ok igfx probes kstats`
 and `gate-h-dtrace: ok igfx trace fired`.
