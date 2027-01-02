@@ -4736,7 +4736,13 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 
 		igfx_mmio_write32(st, IGFX_RING_EIR(base), 0xffffffffU);
 		igfx_mmio_write32(st, IGFX_RING_EMR(base), ~(uint32_t)1);
-		use_irq = st->is_irq_active;
+		/*
+		 * Controlled fault-injection jobs deliberately execute an
+		 * invalid batch.  Poll ESR instead of waiting for a ring
+		 * interrupt so a faulted engine cannot hold an interrupt source
+		 * asserted for the full completion timeout before reset.
+		 */
+		use_irq = st->is_irq_active && !fault_inject;
 		if (use_irq) {
 			igfx_gt_irq_clear_engine(st, engine);
 			mutex_enter(&st->is_job_lock);
@@ -4793,6 +4799,11 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 				mutex_exit(&st->is_job_lock);
 			} else {
 				for (;;) {
+					esr = igfx_mmio_read32(st,
+					    IGFX_RING_ESR(base));
+					if ((esr &
+					    IGFX_RING_ESR_ERROR_MASK) != 0)
+						break;
 					mutex_enter(&st->is_job_lock);
 					if (st->is_irq_seq[engine] != irq_seq) {
 						got_irq = B_TRUE;
@@ -4855,6 +4866,10 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		} else {
 			for (i = 0; i < 100000; i++) {
 				if (*dest_cpu == pattern)
+					break;
+				if ((i & 0xf) == 0 &&
+				    (igfx_mmio_read32(st, IGFX_RING_ESR(base)) &
+				    IGFX_RING_ESR_ERROR_MASK) != 0)
 					break;
 				drv_usecwait(10);
 			}
