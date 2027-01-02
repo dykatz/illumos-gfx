@@ -568,19 +568,18 @@ queue validation/depth admission, GGTT and PPGTT job paths, token
 idempotency, terminal cancel, missing-BO/unmapped-VM failures, malformed
 descriptors and stale handles. `gate_f_igfx_engines` covers per-engine queue
 creation/query, GGTT and PPGTT jobs on every engine, and per-engine
-cancel/timeout/fault reset recovery with normal execution afterwards. The
-BCS/RCS paths were hardware runtime-validated (`gate-f-igfx-engines: ok bcs
-rcs queue ggtt ppgtt cancel timeout fault reset`); the VCS/VECS paths are
-implemented and statically validated with hardware validation pending.
+cancel/timeout/fault reset recovery with normal execution afterwards; all
+four engines are hardware runtime-validated
+(`gate-f-igfx-engines: ok bcs rcs vcs vecs queue ggtt ppgtt cancel timeout
+fault reset`).
 `gate_d_command` covers the synthetic command-submission contract
 (capability, valid command job, token retry, descriptor/mapping validation,
 provider rejection and dependency/cancel lifecycle).
 `gate_f_igfx_command` covers all four engines executing a validated command
 buffer store into the caller's VM and fail-closed rejection of invalid,
-out-of-VM, read-only and unmapped command submissions; BCS/RCS passed
-hardware runtime validation (`gate-f-igfx-command: ok bcs rcs store reject
-readonly unmapped`), while VCS/VECS coverage is statically validated with
-hardware validation pending.
+out-of-VM, read-only and unmapped command submissions; it passed hardware
+runtime validation (`gate-f-igfx-command: ok bcs rcs vcs vecs store reject
+readonly unmapped`).
 `gate_f_igfx_soak` runs a configurable
 mix of normal jobs, injected faults, timeouts, cancels, explicit resets and VM
 mapping churn.

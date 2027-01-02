@@ -335,7 +335,8 @@ Implemented and hardware-validated for `igfx`:
   submission (`GDI_JOB_VERSION 4`, `GDI_JOB_FLAG_COMMAND`,
   `GDI_ENGINE_CAP_USER_COMMAND`, `libgfx` `gfx_job_submit_command()`) and the
   `igfx` validated allowlist adapter are implemented and hardware
-  runtime-validated (`gate-f-igfx-command: ok bcs rcs store reject readonly
+  runtime-validated for all four fixed engines
+  (`gate-f-igfx-command: ok bcs rcs vcs vecs store reject readonly
   unmapped`; `docs/gfx/igfx-command-submission.md`). Contract and error
   matrix:
   `docs/gfx/accelerator-hardening.md`.
@@ -523,20 +524,18 @@ Remaining work:
    run).  A fixed render engine (`igfx-rcs0`) path is implemented and
    hardware-validated with `gate_f_igfx_engines`; fixed video decode
    (`igfx-vcs0`) and video enhancement (`igfx-vecs0`) engine paths are
-   implemented and statically validated (hardware validation pending; fixed
+   implemented, statically validated and hardware runtime-validated (fixed
    engine execution only, no codec command streams or video UAPI).  Execution
    across engines is serialized.  Standard user command-buffer submission
    (`GDI_JOB_VERSION 4`, `GDI_ENGINE_CAP_USER_COMMAND`,
    `GDI_ACCEL_PROVIDER_VERSION 6`, `GDI_ACCEL_JOB_DESC_VERSION 4`,
    `libgfx` `gfx_job_submit_command()`) and the `igfx` validated allowlist
-   adapter are implemented and hardware runtime-validated for BCS/RCS;
-   `gate_d_command` and `gate_f_igfx_command` passed in an approved
-   `./run-tests.sh --igfx` run (`rc=0`; `gate-f-igfx-command: ok bcs rcs
-   store reject readonly unmapped`), including all existing
+   adapter are implemented and hardware runtime-validated for all four
+   engines; `gate_d_command` and `gate_f_igfx_command` passed in an approved
+   `./run-tests.sh --igfx` run (`rc=0`; `gate-f-igfx-command: ok bcs rcs vcs
+   vecs store reject readonly unmapped`), including all existing
    display/accelerator/combined cycles and clean host teardown
-   (`docs/gfx/igfx-command-submission.md`).  The updated command test now
-   covers VCS/VECS too; hardware validation of those paths is pending.
-   Remaining: hardware validation of VCS/VECS fixed engines, deciding whether
+   (`docs/gfx/igfx-command-submission.md`).  Remaining: deciding whether
    GuC scheduling/logging or HuC media use the firmware, optional concurrent
    multi-engine execution, optional RPS/GuC power features, RC6/DC5 follow-up,
    suspend/resume hardware validation, video codec command streams/UAPI, and

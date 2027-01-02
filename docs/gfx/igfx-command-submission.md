@@ -23,13 +23,12 @@ Implemented, statically validated and hardware runtime-validated for the
 Runtime validation: an approved `./run-tests.sh --igfx` run passed (`rc=0`),
 including the synthetic `gate-d-command: ok capability store reject
 validation pending retry` test, the hardware
-`gate-f-igfx-command: ok bcs rcs store reject readonly unmapped` test, the
-full display/accelerator/combined/repeated-full/display-only cycles, and clean
-host teardown.  Both `igfx-bcs0` and `igfx-rcs0` executed validated
-command-buffer stores into the caller's VM and rejected invalid, out-of-VM,
-read-only and unmapped command submissions.  The command test now covers
-`igfx-vcs0` and `igfx-vecs0` as well; those two engines are implemented and
-statically validated, with hardware validation pending.
+`gate-f-igfx-command: ok bcs rcs vcs vecs store reject readonly unmapped`
+test, the full display/accelerator/combined/repeated-full/display-only cycles,
+and clean host teardown.  All four engines (`igfx-bcs0`, `igfx-rcs0`,
+`igfx-vcs0`, `igfx-vecs0`) executed validated command-buffer stores into the
+caller's VM and rejected invalid, out-of-VM, read-only and unmapped command
+submissions.
 
 ## UAPI
 
@@ -140,13 +139,11 @@ validation policy and tests rather than bypassing it.
 - `gate_d_command` (synthetic): engine command capability, valid command job
   completion, token retry, command descriptor/mapping validation, provider
   rejection, dependency/cancel lifecycle and libgfx helper.
-- `gate_f_igfx_command` (hardware): all four engines execute a
-  command-buffer store into the caller's VM, invalid/out-of-VM/read-only
-  stores fail closed without modifying memory, and unmapped command VA/flag
-  validation is rejected.  BCS/RCS were hardware runtime-validated
-  (`gate-f-igfx-command: ok bcs rcs store reject readonly unmapped`);
-  VCS/VECS coverage is implemented and statically validated with hardware
-  validation pending.
+- `gate_f_igfx_command` (hardware, runtime-validated): all four engines
+  execute a command-buffer store into the caller's VM, invalid/out-of-VM/
+  read-only stores fail closed without modifying memory, and unmapped
+  command VA/flag validation is rejected (`gate-f-igfx-command: ok bcs rcs
+  vcs vecs store reject readonly unmapped`).
 
 ## Deferred
 

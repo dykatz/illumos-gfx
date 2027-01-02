@@ -137,12 +137,13 @@ and accelerator operation must not depend on a display role being active.
   implemented and hardware-validated (22-page Gen9 RCS context, RCS
   interrupt/reset, GGTT/PPGTT jobs, `gate_f_igfx_engines`); fixed video
   decode (`igfx-vcs0`) and video enhancement (`igfx-vecs0`) engine paths
-  implemented and statically validated (Gen9 XCS context, per-engine MMIO,
-  GT interrupt banks and reset bits; hardware validation pending); standard
-  user command-buffer submission and `igfx` allowlist adapter are implemented
-  and hardware runtime-validated for BCS/RCS, with VCS/VECS coverage pending
-  hardware validation (`docs/gfx/igfx-command-submission.md`); provider
-  serializes execution across engines and concurrent execution remains open;
+  implemented, statically validated and hardware runtime-validated (Gen9 XCS
+  context, per-engine MMIO, GT interrupt banks and reset bits; fixed-engine
+  execution only, no codec command streams or video UAPI); standard user
+  command-buffer submission and `igfx` allowlist adapter are implemented and
+  hardware runtime-validated for all four engines
+  (`docs/gfx/igfx-command-submission.md`); provider serializes execution
+  across engines and concurrent execution remains open;
   video codec command streams/surfaces and a video UAPI remain deferred;
   GuC/HuC firmware loading path implemented, statically validated and
   hardware-validated for load/startup/HuC authentication via the targeted

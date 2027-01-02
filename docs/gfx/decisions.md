@@ -369,19 +369,21 @@ acceptance and Gate I ABI stabilization remain open.
   mapping and passes command metadata to the provider; `igfx` validates a
   narrow allowlist and executes a copy in kernel-owned GGTT scratch with the
   caller's PPGTT active.  The full contract is in
-  `docs/gfx/igfx-command-submission.md`; `gate_f_igfx_command` was hardware
-  runtime-validated for BCS/RCS and fail-closed command rejection, and now
-  also covers VCS/VECS with hardware validation pending.
+  `docs/gfx/igfx-command-submission.md`; `gate_f_igfx_command` is hardware
+  runtime-validated for all four engines and fail-closed command rejection
+  (`gate-f-igfx-command: ok bcs rcs vcs vecs store reject readonly
+  unmapped`).
   RCS uses a 22-page Gen9 render context image, Gen9 render register-state
   initialization, GT2 RPCS state, RCS user interrupt and `GRDOM_RENDER`
   reset.  VCS/VECS use Gen9 two-page XCS contexts, their per-engine MMIO
   bases, GT interrupt banks 1 and 3 and `GRDOM_MEDIA`/`GRDOM_VECS` reset;
-  both are implemented and statically validated with hardware validation
-  pending.  Provider execution is serialized across engines through the
-  existing engine lock/job taskq.  The RCS path and `gate_f_igfx_engines`
-  were hardware runtime-validated for BCS/RCS (`gate-f-igfx-engines: ok bcs
-  rcs queue ggtt ppgtt cancel timeout fault reset`).  Parallel execution
-  across engines remains deferred per `docs/gfx/accelerator-hardening.md`.
+  both are implemented, statically validated and hardware runtime-validated
+  for fixed-engine execution and the validated command-buffer allowlist.
+  Provider execution is serialized across engines through the existing
+  engine lock/job taskq.  All four engines and `gate_f_igfx_engines` are
+  hardware runtime-validated (`gate-f-igfx-engines: ok bcs rcs vcs vecs
+  queue ggtt ppgtt cancel timeout fault reset`).  Parallel execution across
+  engines remains deferred per `docs/gfx/accelerator-hardening.md`.
   Opt-in power management
   (`bringup_power=1`) is implemented and `./run-tests.sh --igfx-power` passed
   (`rc=0`): power-state probe, DMC/DC5/power-well management, illumos
