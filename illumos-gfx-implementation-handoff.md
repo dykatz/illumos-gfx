@@ -549,7 +549,7 @@ Remaining work:
 5. **Gate G:** pin external userspace integration repositories and validate a
    real consumer path.
 6. **Gate H:** core provider role states and `GDI_IOC_PROVIDER_STATUS`
-   are implemented and statically validated (runtime pending approval);
+   are implemented, statically validated and synthetic runtime-validated;
    remaining work is zone delegation/accounting, independent suspend/resume,
    FMA/wedged reporting, console recovery, mdb diagnostics, DTrace,
    performance baselines and broader stress/hostile-client acceptance.

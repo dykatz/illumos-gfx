@@ -128,8 +128,8 @@ make
 synthetic providers: independent display and accelerator role states, status
 ioctl validation, wedged-role job/commit admission failure, failed-reset
 wedging, successful-reset recovery counters and split-provider role isolation.
-It is implemented and statically validated; runtime validation requires
-explicit approval.
+It is implemented, statically validated and synthetic runtime-validated
+(`gate-h-role-state: ok online wedged reset recovered admission split`).
 
 The cross-zone test is driven by `run-tests.sh --zones` (or `--igfx --zones`)
 because it requires a temporary non-global zone and zone-visible device nodes.
