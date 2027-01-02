@@ -4609,26 +4609,29 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 					canceled = B_TRUE;
 				mutex_exit(&st->is_job_lock);
 			} else {
-				mutex_enter(&st->is_job_lock);
-				while (st->is_irq_seq[engine] == irq_seq) {
-					if (job != NULL && job->ij_canceled) {
+				for (;;) {
+					mutex_enter(&st->is_job_lock);
+					if (st->is_irq_seq[engine] != irq_seq) {
+						got_irq = B_TRUE;
+						irq_seq =
+						    st->is_irq_seq[engine];
+					}
+					if (job != NULL &&
+					    job->ij_canceled)
 						canceled = B_TRUE;
+					if (canceled || *dest_cpu == pattern ||
+					    ticks <= 0) {
+						mutex_exit(&st->is_job_lock);
 						break;
 					}
-					if (ticks <= 0)
-						break;
 					ticks = cv_reltimedwait(
 					    &st->is_job_cv,
 					    &st->is_job_lock, ticks,
 					    TR_CLOCK_TICK);
+					mutex_exit(&st->is_job_lock);
 					if (ticks < 0)
-						break;
+						ticks = 0;
 				}
-				if (st->is_irq_seq[engine] != irq_seq)
-					got_irq = B_TRUE;
-				if (job != NULL && job->ij_canceled)
-					canceled = B_TRUE;
-				mutex_exit(&st->is_job_lock);
 			}
 			if (canceled)
 				return (-1);
