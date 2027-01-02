@@ -29,6 +29,11 @@
 # With --igfx-visual, attach igfx in display-only mode and run the
 # operator-driven visual/console observation test, then clean up.
 #
+# With --igfx-console-fault, attach igfx display-only with fault injection,
+# run the dedicated negative console-restore test, verify the FMA ereport and
+# recovery, then clean up.  This test requires explicit approval, SSH/serial
+# recovery access and visual console observation; it is never run by --igfx.
+#
 # With --igfx-firmware, install the vendored firmware temporarily, exercise
 # negative-image attach failures (missing, truncated, wrong-version, oversized
 # and malformed images) and two positive attach/detach cycles.
@@ -41,6 +46,7 @@
 #   ./run-tests.sh --igfx [--] [/dev/gfx/displayN /dev/gfx/renderN]
 #   ./run-tests.sh --igfx-hotplug-wait [seconds]
 #   ./run-tests.sh --igfx-visual
+#   ./run-tests.sh --igfx-console-fault
 #   ./run-tests.sh --igfx-firmware
 #   ./run-tests.sh --igfx-zones-only
 #
@@ -61,6 +67,7 @@ IGFX_MODE=0
 IGFX_HOTPLUG_WAIT=0
 IGFX_HOTPLUG_TIMEOUT=120
 IGFX_VISUAL=0
+IGFX_CONSOLE_FAULT_ONLY=0
 IGFX_ZONE_ONLY=0
 IGFX_FIRMWARE_ONLY=0
 IGFX_FIRMWARE_INSTALLED=0
@@ -87,6 +94,7 @@ usage()
 	print "Usage: $0 [--igfx] [--zones] [--help] [/dev/gfx/displayN /dev/gfx/renderN]"
 	print "       $0 --igfx-hotplug-wait [seconds]"
 	print "       $0 --igfx-visual"
+	print "       $0 --igfx-console-fault"
 	print "       $0 --igfx-firmware"
 	print "       $0 --igfx-power"
 	print ""
@@ -113,6 +121,11 @@ usage()
 	print ""
 	print "With --igfx-hotplug-wait, bind igfx display-only and run the"
 	print "operator physical disconnect/reconnect hotplug test."
+	print ""
+	print "With --igfx-console-fault, bind igfx display-only with fault"
+	print "injection and run the dedicated negative console-restore test."
+	print "Requires explicit approval, recovery access and visual console"
+	print "observation; it is not run by --igfx."
 	print ""
 	print "Environment overrides:"
 	print "  IGFX_DEV_PATH     device path (default $IGFX_DEV_PATH)"
@@ -282,6 +295,12 @@ cleanup()
 		    "$TESTDIR/gate_h_role_state" \
 		    "$TESTDIR/gate_h_role_state.o" \
 		    "$TESTDIR/gate_h_role_state.d" \
+		    "$TESTDIR/gate_h_console" \
+		    "$TESTDIR/gate_h_console.o" \
+		    "$TESTDIR/gate_h_console.d" \
+		    "$TESTDIR/gate_h_console_fault" \
+		    "$TESTDIR/gate_h_console_fault.o" \
+		    "$TESTDIR/gate_h_console_fault.d" \
 		    "$TESTDIR/gate_d_limits" \
 		    "$TESTDIR/gate_d_limits.o" \
 		    "$TESTDIR/gate_d_limits.d" \
@@ -1067,7 +1086,9 @@ igfx_setup()
 		    [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
 			igfx_install_firmware || return 1
 		fi
-		if [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
+		if [ "$IGFX_CONSOLE_FAULT_ONLY" -eq 1 ]; then
+			$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_fault_inject=1;\n" > /kernel/drv/igfx.conf'
+		elif [ "${IGFX_BRINGUP_FIRMWARE:-0}" -eq 1 ]; then
 			if [ "$IGFX_BRINGUP_POWER" -eq 1 ]; then
 				$PRIV sh -c 'printf "bringup_display=1;\nbringup_hotplug=1;\nbringup_audio=1;\nbringup_audio_selftest=1;\nbringup_firmware=1;\nbringup_power=1;\n" > /kernel/drv/igfx.conf'
 			else
@@ -1914,6 +1935,34 @@ run_igfx_tests()
 	run_test "$TESTDIR/gate_f_igfx_display_full" "$IGFX_DISPLAY_NODE"
 	run_test "$TESTDIR/gate_f_igfx_display_features" "$IGFX_DISPLAY_NODE"
 	run_test "$TESTDIR/gate_f_igfx_display_stress" "$IGFX_DISPLAY_NODE"
+	restore_ok_before=$(igfx_audio_log_count \
+	    'igfx: display restore ok count=')
+	restore_fail_before=$(igfx_audio_log_count \
+	    'igfx: (display restore failed|display restore mismatch|console restore failed)')
+	run_test "$TESTDIR/gate_h_console" "$IGFX_DISPLAY_NODE"
+	tries=0
+	restore_ok_after=0
+	while [ "$tries" -lt 20 ]; do
+		restore_ok_after=$(igfx_audio_log_count \
+		    'igfx: display restore ok count=')
+		restore_fail_after=$(igfx_audio_log_count \
+		    'igfx: (display restore failed|display restore mismatch|console restore failed)')
+		if [ "$restore_ok_after" -gt "$restore_ok_before" ] &&
+		    [ "$restore_fail_after" -le "$restore_fail_before" ]; then
+			break
+		fi
+		sleep 0.1
+		tries=$((tries + 1))
+	done
+	if [ "$restore_ok_after" -le "$restore_ok_before" ]; then
+		print -u2 "igfx console test did not log display restore success."
+		return 1
+	fi
+	if [ "$restore_fail_after" -gt "$restore_fail_before" ]; then
+		print -u2 "igfx console test logged a display restore failure."
+		return 1
+	fi
+	print "igfx console-fault negative test not run; use --igfx-console-fault with approval."
 	run_test "$TESTDIR/gate_f_igfx_modes" "$IGFX_DISPLAY_NODE"
 	run_test "$TESTDIR/gate_f_igfx_audio" "$IGFX_DISPLAY_NODE"
 	run_test "$TESTDIR/gate_f_igfx_modeset" "$IGFX_DISPLAY_NODE"
@@ -2042,6 +2091,11 @@ while [ "$#" -gt 0 ]; do
 		IGFX_VISUAL=1
 		shift
 		;;
+	--igfx-console-fault)
+		IGFX_MODE=1
+		IGFX_CONSOLE_FAULT_ONLY=1
+		shift
+		;;
 	--igfx-zones-only)
 		IGFX_MODE=1
 		CROSS_ZONE=1
@@ -2116,6 +2170,49 @@ elif [ "$IGFX_ZONE_ONLY" -eq 1 ]; then
 	fi
 	igfx_setup
 	if ! run_cross_zone_tests full; then
+		igfx_cleanup
+		exit 1
+	fi
+	igfx_cleanup
+elif [ "$IGFX_CONSOLE_FAULT_ONLY" -eq 1 ]; then
+	if [ "$HAVE_PRIV" -ne 1 ]; then
+		print -u2 "Root or pfexec authority is required for --igfx-console-fault."
+		exit 1
+	fi
+	igfx_setup display-only
+	fail_before=$(igfx_audio_log_count 'igfx: display restore failed')
+	ok_before=$(igfx_audio_log_count 'igfx: display restore ok count=')
+	fma_before=$(/usr/sbin/fmdump -e -V -n gfx-provider-name=igfx \
+	    2>/dev/null | grep -c 'gfx-reason = 0x6' || true)
+	run_test "$TESTDIR/gate_h_console_fault" "$IGFX_DISPLAY_NODE"
+	tries=0
+	fma_after=0
+	while [ "$tries" -lt 20 ]; do
+		fail_after=$(igfx_audio_log_count 'igfx: display restore failed')
+		ok_after=$(igfx_audio_log_count 'igfx: display restore ok count=')
+		fma_after=$(/usr/sbin/fmdump -e -V \
+		    -n gfx-provider-name=igfx 2>/dev/null | \
+		    grep -c 'gfx-reason = 0x6' || true)
+		if [ "$fail_after" -gt "$fail_before" ] &&
+		    [ "$ok_after" -gt "$ok_before" ] &&
+		    [ "$fma_after" -gt "$fma_before" ]; then
+			break
+		fi
+		sleep 0.1
+		tries=$((tries + 1))
+	done
+	if [ "$fail_after" -le "$fail_before" ]; then
+		print -u2 "igfx console-fault test did not log restore failure."
+		igfx_cleanup
+		exit 1
+	fi
+	if [ "$ok_after" -le "$ok_before" ]; then
+		print -u2 "igfx console-fault test did not log recovery restore."
+		igfx_cleanup
+		exit 1
+	fi
+	if [ "$fma_after" -le "$fma_before" ]; then
+		print -u2 "igfx console-fault test did not post console FMA ereport."
 		igfx_cleanup
 		exit 1
 	fi

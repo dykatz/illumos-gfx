@@ -315,9 +315,13 @@ without provider locks held.  The synthetic role-state test and existing
 synthetic suite passed in an approved runtime run; `igfx` provider event
 queue and FMA/wedged reporting are implemented, statically validated and
 hardware runtime-validated (`gate-f-igfx-status` plus `fmdump` ereport
-verification).  Console recovery, DTrace, mdb, zone accounting, performance
-baselines and independent suspend/resume remain phased per
-`docs/gfx/gate-h-acceptance.md` and the focused documents in `docs/gfx/`.
+verification).  Console recovery is implemented and statically validated
+(pre-write fixed-size snapshot, explicit console GGTT reservation, bounded
+readback restore, fail-closed WEDGED/FMA handling, detach preflight and
+fault-injection hooks), with runtime validation pending approved runs.  DTrace,
+mdb, zone accounting, performance baselines and independent suspend/resume
+remain phased per `docs/gfx/gate-h-acceptance.md` and the focused documents in
+`docs/gfx/`.
 
 ## Render delegation, privileged controls and FD zones (Gate E)
 

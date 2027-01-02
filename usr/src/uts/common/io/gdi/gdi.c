@@ -8916,9 +8916,15 @@ gdi_ioc_display_reset(dev_t dev, intptr_t arg, int mode)
 	if (p->gpi_has_display_ops &&
 	    p->gpi_display_ops.gdo_reset != NULL &&
 	    p->gpi_display_ops.gdo_reset(p->gpi_display_priv) != 0) {
+		/*
+		 * Display reset failure is a console-restoration failure:
+		 * the provider must not claim quiescence, and the display
+		 * role fails closed with the console-restore reason.
+		 */
 		(void) gdi_provider_role_event_locked(p,
 		    GDI_PROVIDER_EVENT_RESET, GDI_ROLE_STATE_WEDGED,
-		    GDI_ROLE_REASON_RESET_FAILED, GDI_ROLE_ENGINE_NONE);
+		    GDI_ROLE_REASON_CONSOLE_RESTORE_FAILED,
+		    GDI_ROLE_ENGINE_NONE);
 		mutex_exit(&gdi_lock);
 		return (EIO);
 	}

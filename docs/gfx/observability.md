@@ -64,7 +64,8 @@ Physical providers with a `dev_info_t` (currently `igfx`) initialize FMA with
 - `device.no_response`: failed engine reset or wedged engine that did not
   quiesce;
 - `device.stall`: timeout/stall without successful reset;
-- `device.inval_state`: invalid state or repeated-reset threshold;
+- `device.inval_state`: invalid state, repeated-reset threshold, or display
+  console-restore failure (`GDI_ROLE_REASON_CONSOLE_RESTORE_FAILED`);
 - `device.fw_mismatch`: firmware health mismatch/degradation.
 
 Each ereport carries the mandatory FMA version tuple plus fixed nvpair fields:

@@ -111,6 +111,11 @@
 #define	IGFX_JOB_RESET_FAIL_MAGIC	0x1f2e3d4fU
 #define	IGFX_VM_FAIL_DMA_MAGIC	0x1f2e3d50U
 #define	IGFX_VM_FAIL_PTE_MAGIC	0x1f2e3d51U
+#define	IGFX_DISPLAY_RESTORE_FAIL_MAGIC	0x1f2e3d52U
+#define	IGFX_DISPLAY_RESTORE_PTE_FAIL_MAGIC	0x1f2e3d53U
+#define	IGFX_CONSOLE_MAX_DDI	6U
+#define	IGFX_CONSOLE_MAX_PLL	3U
+#define	IGFX_CONSOLE_RESTORE_ATTEMPTS	3U
 #define	IGFX_COMMAND_MAX_BYTES	GDI_COMMAND_MAX_LENGTH
 #define	IGFX_COMMAND_PATTERN		0x434d4401U
 #define	IGFX_COMMAND_TAIL_DWORDS	6U
@@ -482,6 +487,46 @@ typedef struct igfx_active_head {
 	boolean_t	iah_saved_valid;
 } igfx_active_head_t;
 
+typedef struct igfx_console_state {
+	igfx_plane_regs_t ics_planes[IGFX_DISPLAY_MAX_PIPES][3];
+	uint32_t	ics_pipe_pipeconf[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_pipesrc[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_htotal[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_hblank[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_hsync[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_vtotal[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_vblank[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_vsync[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_gamma[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_dspcntr[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_dspstride[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_dspsize[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_dsppos[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_dspoffset[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_dspaddr[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_pipe_dspsurf[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_trans_clk_sel[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_trans_ddi_func[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_trans_chicken[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_dip_ctl[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_dip_avi[IGFX_DISPLAY_MAX_PIPES]
+	    [IGFX_HDMI_DIP_FIELDS];
+	uint32_t	ics_dip_gcp[IGFX_DISPLAY_MAX_PIPES];
+	uint32_t	ics_ddi_buf[IGFX_CONSOLE_MAX_DDI];
+	uint32_t	ics_ddi_trans_lo[IGFX_CONSOLE_MAX_DDI];
+	uint32_t	ics_ddi_trans_hi[IGFX_CONSOLE_MAX_DDI];
+	uint32_t	ics_dpll_ctrl1;
+	uint32_t	ics_dpll_ctrl2;
+	uint32_t	ics_lcpll2;
+	uint32_t	ics_dpll_cfgcr1[IGFX_CONSOLE_MAX_PLL];
+	uint32_t	ics_dpll_cfgcr2[IGFX_CONSOLE_MAX_PLL];
+	uint32_t	ics_balance_leg;
+	uint32_t	ics_aud_cfg;
+	uint32_t	ics_aud_m_cts;
+	uint32_t	ics_aud_pin_eld;
+	boolean_t	ics_audio_valid;
+} igfx_console_state_t;
+
 struct igfx_state {
 	dev_info_t	*is_dip;
 	ddi_acc_handle_t is_cfg;
@@ -571,6 +616,16 @@ struct igfx_state {
 	uint32_t	is_display_aud_m_cts;
 	uint32_t	is_display_aud_pin_eld;
 	uint64_t	*is_display_orig_ptes;
+	igfx_console_state_t is_console;
+	boolean_t	is_console_state_captured;
+	boolean_t	is_console_touched;
+	boolean_t	is_console_dirty;
+	boolean_t	is_console_lost;
+	boolean_t	is_console_reset_in_progress;
+	boolean_t	is_console_fault_inject;
+	boolean_t	is_console_fault_inject_pte;
+	uint64_t	is_console_epoch;
+	uint32_t	is_console_restore_attempt_count;
 	kmutex_t	is_display_lock;
 	boolean_t	is_scanout_active;
 	uint64_t	is_scanout_commit;
@@ -847,9 +902,16 @@ static void igfx_event_start(igfx_state_t *);
 static void igfx_event_stop(igfx_state_t *);
 static void igfx_event_enqueue(igfx_state_t *, uint32_t, uint32_t,
     uint32_t, uint32_t, uint32_t, uint32_t);
+static void igfx_event_enqueue_ex(igfx_state_t *, uint32_t, uint32_t,
+    uint32_t, uint32_t, uint32_t, uint32_t, uint64_t);
 static void igfx_job_stage(igfx_job_t *, uint32_t);
 static int igfx_display_power_wake_locked(igfx_state_t *);
 static int igfx_display_power_idle_locked(igfx_state_t *);
+static void igfx_console_capture(igfx_state_t *);
+static int igfx_display_restore_state_locked(igfx_state_t *);
+static int igfx_display_disable_locked(igfx_state_t *, boolean_t);
+static int igfx_display_preflight_restore(igfx_state_t *);
+static int igfx_hotplug_taskq_start(igfx_state_t *);
 static int igfx_display_power_get(igfx_state_t *);
 static void igfx_display_power_put(igfx_state_t *);
 static int igfx_power(dev_info_t *, int, int);
@@ -1856,6 +1918,15 @@ igfx_event_worker(void *arg)
 		    IGFX_EVENT_QUEUE_MAX;
 		st->is_event_count--;
 		mutex_exit(&st->is_event_lock);
+		if (ev.gpe_type == GDI_PROVIDER_EVENT_CONSOLE_RESTORE_FAILED) {
+			boolean_t stale;
+
+			mutex_enter(&st->is_display_lock);
+			stale = ev.gpe_object_id != st->is_console_epoch;
+			mutex_exit(&st->is_display_lock);
+			if (stale)
+				continue;
+		}
 		igfx_event_deliver(st, &ev);
 	}
 }
@@ -1886,8 +1957,9 @@ igfx_event_stop(igfx_state_t *st)
 }
 
 static void
-igfx_event_enqueue(igfx_state_t *st, uint32_t type, uint32_t role,
-    uint32_t state, uint32_t reason, uint32_t engine, uint32_t flags)
+igfx_event_enqueue_ex(igfx_state_t *st, uint32_t type, uint32_t role,
+    uint32_t state, uint32_t reason, uint32_t engine, uint32_t flags,
+    uint64_t object_id)
 {
 	gdi_provider_event_t ev;
 	boolean_t dispatch = B_FALSE;
@@ -1901,6 +1973,7 @@ igfx_event_enqueue(igfx_state_t *st, uint32_t type, uint32_t role,
 	ev.gpe_reason = reason;
 	ev.gpe_engine = engine;
 	ev.gpe_flags = flags;
+	ev.gpe_object_id = object_id;
 	mutex_enter(&st->is_event_lock);
 	if (st->is_event_taskq == NULL ||
 	    st->is_event_count >= IGFX_EVENT_QUEUE_MAX) {
@@ -1924,6 +1997,13 @@ igfx_event_enqueue(igfx_state_t *st, uint32_t type, uint32_t role,
 		st->is_event_dropped++;
 		mutex_exit(&st->is_event_lock);
 	}
+}
+
+static void
+igfx_event_enqueue(igfx_state_t *st, uint32_t type, uint32_t role,
+    uint32_t state, uint32_t reason, uint32_t engine, uint32_t flags)
+{
+	igfx_event_enqueue_ex(st, type, role, state, reason, engine, flags, 0);
 }
 
 static void
@@ -2595,6 +2675,21 @@ igfx_ggtt_total_pages(igfx_state_t *st)
 }
 
 static boolean_t
+igfx_ggtt_console_reserved(igfx_state_t *st, uint32_t page)
+{
+	uint32_t base;
+	uint32_t pages;
+
+	if (!st->is_console_state_captured || st->is_display_surf_pages == 0)
+		return (B_FALSE);
+	base = st->is_display_surf / PAGESIZE;
+	pages = st->is_display_surf_pages;
+	if (base >= st->is_ggtt_pages || pages > st->is_ggtt_pages - base)
+		return (B_FALSE);
+	return (page >= base && page < base + pages);
+}
+
+static boolean_t
 igfx_ggtt_page_used(const uint8_t *used, uint32_t page)
 {
 	return ((used[page >> 3] & (1U << (page & 7))) != 0);
@@ -2662,6 +2757,21 @@ igfx_ggtt_scan(igfx_state_t *st, uint8_t *used, uint32_t total,
 			if (igfx_ggtt_page_used(used, i)) {
 				igfx_ggtt_clear_used(used, i);
 				count--;
+			}
+		}
+	}
+	if (st->is_console_state_captured && st->is_display_surf_pages != 0) {
+		uint32_t base = st->is_display_surf / PAGESIZE;
+		uint32_t end = base + st->is_display_surf_pages;
+
+		if (base < total && end > base) {
+			if (end > total)
+				end = total;
+			for (i = base; i < end; i++) {
+				if (!igfx_ggtt_page_used(used, i)) {
+					igfx_ggtt_set_used(used, i);
+					count++;
+				}
 			}
 		}
 	}
@@ -2737,7 +2847,8 @@ igfx_ggtt_alloc_locked(igfx_state_t *st, uint32_t count, uint32_t *base_out)
 	for (i = start; i < end; i++) {
 		uint32_t j;
 
-		if (igfx_ggtt_page_used(st->is_ggtt_used, i)) {
+		if (igfx_ggtt_page_used(st->is_ggtt_used, i) ||
+		    igfx_ggtt_console_reserved(st, i)) {
 			run = 0;
 			continue;
 		}
@@ -4289,6 +4400,8 @@ igfx_display_power_wake_locked(igfx_state_t *st)
 		return (0);
 	if (st->is_display_power_awake)
 		return (0);
+	st->is_console_touched = B_TRUE;
+	st->is_console_dirty = B_TRUE;
 	v = igfx_mmio_read32(st, IGFX_DC_STATE_EN);
 	if ((v & IGFX_DC_STATE_EN_MASK) != 0) {
 		v &= ~IGFX_DC_STATE_EN_MASK;
@@ -4334,6 +4447,8 @@ igfx_display_power_idle_locked(igfx_state_t *st)
 	if ((igfx_mmio_read32(st, igfx_pipe_pipeconf(0)) &
 	    IGFX_PIPECONF_ENABLE) != 0)
 		return (0);
+	st->is_console_touched = B_TRUE;
+	st->is_console_dirty = B_TRUE;
 	v = igfx_mmio_read32(st, IGFX_DC_STATE_EN);
 	if ((v & IGFX_DC_STATE_EN_MASK) != 0) {
 		v &= ~IGFX_DC_STATE_EN_MASK;
@@ -6342,6 +6457,16 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_display_restore_count = 0;
 	st->is_display_restore_fail_count = 0;
 	st->is_display_orig_ptes = NULL;
+	(void) memset(&st->is_console, 0, sizeof (st->is_console));
+	st->is_console_state_captured = B_FALSE;
+	st->is_console_touched = B_FALSE;
+	st->is_console_dirty = B_FALSE;
+	st->is_console_lost = B_FALSE;
+	st->is_console_reset_in_progress = B_FALSE;
+	st->is_console_fault_inject = B_FALSE;
+	st->is_console_fault_inject_pte = B_FALSE;
+	st->is_console_epoch = 0;
+	st->is_console_restore_attempt_count = 0;
 	st->is_display_pending = NULL;
 	st->is_display_taskq = NULL;
 	st->is_hotplug_taskq = NULL;
@@ -6768,6 +6893,8 @@ igfx_display_audio_enable_locked(igfx_state_t *st,
 	if (st->is_audio_enabled)
 		return (EBUSY);
 	st->is_audio_regs_dirty = B_TRUE;
+	st->is_console_touched = B_TRUE;
+	st->is_console_dirty = B_TRUE;
 	/* Enable audio presence detect. */
 	pin = igfx_mmio_read32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD);
 	pin |= IGFX_AUDIO_OUTPUT_ENABLE(IGFX_AUDIO_TRANS_A);
@@ -6828,6 +6955,8 @@ igfx_display_audio_disable_locked(igfx_state_t *st, boolean_t wait)
 		return (ENOTSUP);
 	if (!st->is_audio_enabled)
 		return (0);
+	st->is_console_touched = B_TRUE;
+	st->is_console_dirty = B_TRUE;
 	igfx_display_audio_quiesce(st, wait);
 	pin = igfx_mmio_read32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD);
 	if (pin == 0xffffffffU ||
@@ -6860,6 +6989,10 @@ igfx_display_audio_enable(void *priv, uint32_t connector_id,
 		mutex_exit(&st->is_display_lock);
 		return (EIO);
 	}
+	if (st->is_console_lost) {
+		mutex_exit(&st->is_display_lock);
+		return (EIO);
+	}
 	if (!st->is_bringup_audio) {
 		mutex_exit(&st->is_display_lock);
 		return (ENOTSUP);
@@ -6889,6 +7022,10 @@ igfx_display_audio_disable(void *priv, uint32_t connector_id, uint32_t flags)
 		return (EINVAL);
 	mutex_enter(&st->is_display_lock);
 	if (st->is_suspended) {
+		mutex_exit(&st->is_display_lock);
+		return (EIO);
+	}
+	if (st->is_console_lost) {
 		mutex_exit(&st->is_display_lock);
 		return (EIO);
 	}
@@ -7104,6 +7241,277 @@ igfx_plane_regs_write(igfx_state_t *st, uint32_t pipe, uint32_t hw_plane,
 	(void) igfx_mmio_read32(st, IGFX_PLANE_CTL(pipe, hw_plane));
 }
 
+static void
+igfx_console_capture(igfx_state_t *st)
+{
+	igfx_console_state_t *cs = &st->is_console;
+	uint32_t pipe;
+	uint32_t ddi;
+	uint32_t hw_plane;
+	uint32_t i;
+	uint32_t pipeconf;
+	uint32_t pipesrc;
+	uint32_t htotal;
+	uint32_t hblank;
+	uint32_t hsync;
+	uint32_t vtotal;
+	uint32_t vblank;
+	uint32_t vsync;
+	uint32_t trans_a;
+	uint32_t ddi_buf;
+	uint32_t port_clk;
+	uint32_t dspcntr;
+	uint32_t dspstride;
+	uint32_t dspsize;
+	uint32_t dsppos;
+	uint32_t dspoffset;
+	uint32_t dspaddr;
+	uint32_t dspsurf;
+	uint32_t surf_pages;
+	uint32_t total_pages;
+	uint32_t base_page;
+	uint32_t width;
+	uint32_t height;
+	uint64_t *orig_ptes = NULL;
+
+	if (st == NULL)
+		return;
+	(void) memset(cs, 0, sizeof (*cs));
+	for (pipe = 0; pipe < IGFX_DISPLAY_MAX_PIPES; pipe++) {
+		cs->ics_pipe_pipeconf[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_pipeconf(pipe));
+		cs->ics_pipe_pipesrc[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_pipesrc(pipe));
+		cs->ics_pipe_htotal[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_htotal(pipe));
+		cs->ics_pipe_hblank[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_hblank(pipe));
+		cs->ics_pipe_hsync[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_hsync(pipe));
+		cs->ics_pipe_vtotal[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_vtotal(pipe));
+		cs->ics_pipe_vblank[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_vblank(pipe));
+		cs->ics_pipe_vsync[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_vsync(pipe));
+		cs->ics_pipe_gamma[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_gamma(pipe));
+		cs->ics_pipe_dspcntr[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_dspcntr(pipe));
+		cs->ics_pipe_dspstride[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_dspstride(pipe));
+		cs->ics_pipe_dspsize[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_dspsize(pipe));
+		cs->ics_pipe_dsppos[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_dsppos(pipe));
+		cs->ics_pipe_dspoffset[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_dspoffset(pipe));
+		cs->ics_pipe_dspaddr[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_dspaddr(pipe));
+		cs->ics_pipe_dspsurf[pipe] =
+		    igfx_mmio_read32(st, igfx_pipe_dspsurf(pipe));
+		cs->ics_trans_clk_sel[pipe] =
+		    igfx_mmio_read32(st, IGFX_TRANS_CLK_SEL(pipe));
+		cs->ics_trans_ddi_func[pipe] =
+		    igfx_mmio_read32(st, IGFX_TRANS_DDI_FUNC_CTL(pipe));
+		cs->ics_trans_chicken[pipe] =
+		    igfx_mmio_read32(st, IGFX_CHICKEN_TRANS(pipe));
+		cs->ics_dip_ctl[pipe] =
+		    igfx_mmio_read32(st, IGFX_HSW_VIDEO_DIP_CTL(pipe));
+		for (i = 0; i < IGFX_HDMI_DIP_FIELDS; i++) {
+			cs->ics_dip_avi[pipe][i] = igfx_mmio_read32(st,
+			    IGFX_HSW_VIDEO_DIP_AVI_DATA(pipe) + i * 4U);
+		}
+		cs->ics_dip_gcp[pipe] =
+		    igfx_mmio_read32(st, IGFX_HSW_VIDEO_DIP_GCP(pipe));
+		for (hw_plane = 0; hw_plane < 3U; hw_plane++)
+			igfx_plane_regs_read(st, pipe, hw_plane,
+			    &cs->ics_planes[pipe][hw_plane]);
+	}
+	for (ddi = 0; ddi < IGFX_CONSOLE_MAX_DDI; ddi++) {
+		cs->ics_ddi_buf[ddi] =
+		    igfx_mmio_read32(st, IGFX_DDI_BUF_CTL(ddi));
+		cs->ics_ddi_trans_lo[ddi] =
+		    igfx_mmio_read32(st, IGFX_DDI_BUF_TRANS_LO(ddi, 9));
+		cs->ics_ddi_trans_hi[ddi] =
+		    igfx_mmio_read32(st, IGFX_DDI_BUF_TRANS_HI(ddi, 9));
+	}
+	cs->ics_dpll_ctrl1 = igfx_mmio_read32(st, IGFX_DPLL_CTRL1);
+	cs->ics_dpll_ctrl2 = igfx_mmio_read32(st, IGFX_DPLL_CTRL2);
+	cs->ics_lcpll2 = igfx_mmio_read32(st, IGFX_LCPLL2_CTL);
+	for (i = 0; i < IGFX_CONSOLE_MAX_PLL; i++) {
+		cs->ics_dpll_cfgcr1[i] =
+		    igfx_mmio_read32(st, IGFX_DPLL_CFGCR1(i + 1U));
+		cs->ics_dpll_cfgcr2[i] =
+		    igfx_mmio_read32(st, IGFX_DPLL_CFGCR2(i + 1U));
+	}
+	cs->ics_balance_leg = igfx_mmio_read32(st,
+	    IGFX_DISPIO_CR_TX_BMU_CR0);
+	cs->ics_aud_cfg = igfx_mmio_read32(st, IGFX_HSW_AUD_CFG_A);
+	cs->ics_aud_m_cts = igfx_mmio_read32(st,
+	    IGFX_HSW_AUD_M_CTS_ENABLE_A);
+	cs->ics_aud_pin_eld = igfx_mmio_read32(st,
+	    IGFX_HSW_AUD_PIN_ELD_CP_VLD);
+	cs->ics_audio_valid = B_TRUE;
+
+	/*
+	 * Capture the firmware/console surface mapping before any display
+	 * write.  The original PTEs are restored on every console restore.
+	 */
+	pipeconf = igfx_mmio_read32(st, IGFX_PIPE_A_PIPECONF);
+	pipesrc = igfx_mmio_read32(st, IGFX_PIPE_A_PIPESRC);
+	htotal = igfx_mmio_read32(st, IGFX_PIPE_A_HTOTAL);
+	hblank = igfx_mmio_read32(st, IGFX_PIPE_A_HBLANK);
+	hsync = igfx_mmio_read32(st, IGFX_PIPE_A_HSYNC);
+	vtotal = igfx_mmio_read32(st, IGFX_PIPE_A_VTOTAL);
+	vblank = igfx_mmio_read32(st, IGFX_PIPE_A_VBLANK);
+	vsync = igfx_mmio_read32(st, IGFX_PIPE_A_VSYNC);
+	trans_a = igfx_mmio_read32(st, IGFX_TRANS_DDI_FUNC_CTL_A);
+	ddi_buf = igfx_mmio_read32(st, IGFX_DDI_BUF_CTL(1));
+	port_clk = igfx_mmio_read32(st, IGFX_PORT_CLK_SEL_B);
+	dspcntr = igfx_mmio_read32(st, IGFX_DSPCNTR_A);
+	dspstride = igfx_mmio_read32(st, IGFX_DSPSTRIDE_A);
+	dspsize = igfx_mmio_read32(st, IGFX_DSPSIZE_A);
+	dsppos = igfx_mmio_read32(st, IGFX_DSPPOS_A);
+	dspoffset = igfx_mmio_read32(st, IGFX_DSPOFFSET_A);
+	dspaddr = igfx_mmio_read32(st, IGFX_DSPADDR_A);
+	dspsurf = igfx_mmio_read32(st, IGFX_DSPSURF_A);
+	width = ((pipesrc >> 16) & 0xffffU) + 1U;
+	height = (pipesrc & 0xffffU) + 1U;
+	if (pipesrc == 0 || pipesrc == 0xffffffffU) {
+		width = 0;
+		height = 0;
+	}
+	st->is_display_width = width;
+	st->is_display_height = height;
+	st->is_display_htotal = htotal;
+	st->is_display_hblank = hblank;
+	st->is_display_hsync = hsync;
+	st->is_display_vtotal = vtotal;
+	st->is_display_vblank = vblank;
+	st->is_display_vsync = vsync;
+	st->is_display_pipesrc = pipesrc;
+	st->is_display_pipeconf = pipeconf;
+	st->is_display_dspcntr = dspcntr;
+	st->is_display_ddi_buf = ddi_buf;
+	st->is_display_port_clk_sel = port_clk;
+	st->is_display_gamma_mode = igfx_mmio_read32(st, IGFX_GAMMA_MODE_A);
+	st->is_display_trans_clk_sel = igfx_mmio_read32(st,
+	    IGFX_TRANS_CLK_SEL_A);
+	st->is_display_trans_ddi = trans_a;
+	st->is_display_dsp_stride = dspstride;
+	st->is_display_dsp_size = dspsize;
+	st->is_display_dsp_pos = dsppos;
+	st->is_display_dsp_offset = dspoffset;
+	st->is_display_dsp_addr = dspaddr;
+	st->is_display_dpll_ctrl1 = cs->ics_dpll_ctrl1;
+	st->is_display_dpll_ctrl2 = cs->ics_dpll_ctrl2;
+	st->is_display_lcpll2 = cs->ics_lcpll2;
+	st->is_display_dpll1_cfgcr1 = cs->ics_dpll_cfgcr1[0];
+	st->is_display_dpll1_cfgcr2 = cs->ics_dpll_cfgcr2[0];
+	st->is_display_chicken_trans = cs->ics_trans_chicken[0];
+	st->is_display_ddi_trans_lo = cs->ics_ddi_trans_lo[1];
+	st->is_display_ddi_trans_hi = cs->ics_ddi_trans_hi[1];
+	st->is_display_balance_leg = cs->ics_balance_leg;
+	st->is_display_dip_ctl = cs->ics_dip_ctl[0];
+	for (i = 0; i < IGFX_HDMI_DIP_FIELDS; i++)
+		st->is_display_dip_avi[i] = cs->ics_dip_avi[0][i];
+	st->is_display_dip_gcp = cs->ics_dip_gcp[0];
+	st->is_display_aud_cfg = cs->ics_aud_cfg;
+	st->is_display_aud_m_cts = cs->ics_aud_m_cts;
+	st->is_display_aud_pin_eld = cs->ics_aud_pin_eld;
+
+	surf_pages = 0;
+	total_pages = igfx_ggtt_total_pages(st);
+	if (height > 0 && dspstride != 0 &&
+	    dspstride <= 0xffffffffU / 64U) {
+		uint32_t stride_bytes = dspstride << IGFX_DSPSTRIDE_SHIFT;
+
+		if ((stride_bytes & 63U) == 0 &&
+		    stride_bytes <= 0xffffffffU / height) {
+			surf_pages = (uint32_t)(((uint64_t)stride_bytes *
+			    height + PAGESIZE - 1) / PAGESIZE);
+		}
+	}
+	if ((dspcntr & IGFX_DSPCNTR_ENABLE) == 0 && width > 0 &&
+	    width <= 4096 && height > 0 && height <= 2160 &&
+	    width <= 0xffffffffU / 4U) {
+		uint32_t min_stride = (width * 4U + 63U) & ~63U;
+
+		if (min_stride != 0 &&
+		    min_stride <= 0xffffffffU / height) {
+			uint32_t min_pages = (uint32_t)(((uint64_t)
+			    min_stride * height + PAGESIZE - 1) / PAGESIZE);
+
+			if (surf_pages == 0 ||
+			    surf_pages > IGFX_DISPLAY_MAX_PAGES) {
+				surf_pages = min_pages;
+				dspstride = min_stride >>
+				    IGFX_DSPSTRIDE_SHIFT;
+				cmn_err(CE_NOTE,
+				    "igfx: display plane disabled; "
+				    "using minimum stride=0x%x", min_stride);
+			}
+		}
+	}
+	if ((pipeconf & IGFX_PIPECONF_ENABLE) != 0 &&
+	    (trans_a & IGFX_TRANS_DDI_FUNC_ENABLE) != 0 &&
+	    (trans_a & IGFX_TRANS_DDI_PORT_MASK) ==
+	    IGFX_TRANS_DDI_SELECT_PORT(1) &&
+	    ((trans_a & IGFX_TRANS_DDI_MODE_SELECT_MASK) ==
+	    IGFX_TRANS_DDI_MODE_SELECT_HDMI ||
+	    (trans_a & IGFX_TRANS_DDI_MODE_SELECT_MASK) ==
+	    IGFX_TRANS_DDI_MODE_SELECT_DVI) &&
+	    (ddi_buf & IGFX_DDI_BUF_CTL_ENABLE) != 0 &&
+	    ddi_buf != 0xffffffffU && width >= 1 && width <= 4096 &&
+	    height >= 1 && height <= 2160 && htotal != 0 &&
+	    vtotal != 0 &&
+	    (port_clk & IGFX_PORT_CLK_SEL_MASK) !=
+	    IGFX_PORT_CLK_SEL_NONE &&
+	    dspsurf != 0xffffffffU &&
+	    (dspsurf & (PAGESIZE - 1)) == 0 &&
+	    surf_pages > 0 && surf_pages <= IGFX_DISPLAY_MAX_PAGES &&
+	    total_pages > surf_pages) {
+		base_page = dspsurf / PAGESIZE;
+		if (base_page <= total_pages - surf_pages) {
+			orig_ptes = kmem_alloc(surf_pages *
+			    sizeof (uint64_t), KM_SLEEP);
+			if (orig_ptes != NULL) {
+				mutex_enter(&st->is_ggtt_lock);
+				for (i = 0; i < surf_pages; i++) {
+					uint32_t off = IGFX_GGTT_PTE_OFFSET +
+					    (base_page + i) *
+					    (uint32_t)sizeof (uint64_t);
+					orig_ptes[i] =
+					    igfx_ggtt_read64(st, off);
+				}
+				mutex_exit(&st->is_ggtt_lock);
+				st->is_display_orig_ptes = orig_ptes;
+				st->is_display_stride =
+				    dspstride << IGFX_DSPSTRIDE_SHIFT;
+				st->is_display_surf = dspsurf;
+				st->is_display_surf_pages = surf_pages;
+				st->is_display_path_ready = B_TRUE;
+			}
+		}
+	}
+	st->is_console_state_captured = B_TRUE;
+	st->is_console_touched = B_FALSE;
+	st->is_console_dirty = B_FALSE;
+	if (st->is_display_path_ready) {
+		cmn_err(CE_NOTE,
+		    "igfx: firmware display window ready "
+		    "mode=%ux%u stride=0x%x surf=0x%x pages=%u "
+		    "trans_ddi=0x%x ddi_buf=0x%x", width, height,
+		    st->is_display_stride, st->is_display_surf,
+		    st->is_display_surf_pages, trans_a, ddi_buf);
+	} else {
+		cmn_err(CE_WARN,
+		    "igfx: firmware display window unavailable; "
+		    "scanout commits disabled");
+	}
+}
+
 static int
 igfx_display_restore_orig_locked(igfx_state_t *st)
 {
@@ -7119,6 +7527,11 @@ igfx_display_restore_orig_locked(igfx_state_t *st)
 	if (st->is_display_orig_ptes == NULL ||
 	    st->is_display_surf_pages == 0)
 		return (0);
+	if (st->is_console_fault_inject_pte) {
+		cmn_err(CE_WARN,
+		    "igfx: display PTE restore injected failure");
+		return (EIO);
+	}
 	base_page = st->is_display_surf / PAGESIZE;
 	mutex_enter(&st->is_ggtt_lock);
 	for (i = 0; i < st->is_display_surf_pages; i++) {
@@ -7170,144 +7583,301 @@ igfx_display_check_reg(igfx_state_t *st, const char *name, uint32_t reg,
 }
 
 static int
-igfx_display_restore_state_locked(igfx_state_t *st)
+igfx_console_restore_regs_once_locked(igfx_state_t *st)
 {
-	uint32_t hi;
-	uint32_t pi;
+	igfx_console_state_t *cs = &st->is_console;
+	uint32_t pipe;
+	uint32_t ddi;
+	uint32_t hw_plane;
 	uint32_t i;
 	int rc = 0;
 
-	if (st->is_audio_enabled)
-		igfx_display_audio_quiesce(st, B_FALSE);
-	for (hi = 0; hi < GDI_DISPLAY_MAX_HEADS; hi++) {
-		igfx_active_head_t *head = &st->is_active_heads[hi];
-
-		if (!head->iah_active || !head->iah_saved_valid)
-			continue;
-		igfx_display_regs_write(st, head->iah_pipe,
-		    head->iah_trans, head->iah_ddi, head->iah_pll,
-		    &head->iah_saved, B_FALSE);
-		if (igfx_display_check_reg(st, "TRANS_CLK_SEL",
-		    IGFX_TRANS_CLK_SEL(head->iah_trans),
-		    head->iah_saved.idr_trans_clk_sel, 0xffffffffU) != 0)
-			rc = EIO;
-		if (igfx_display_check_reg(st, "TRANS_DDI_FUNC_CTL",
-		    IGFX_TRANS_DDI_FUNC_CTL(head->iah_trans),
-		    head->iah_saved.idr_trans_ddi, 0xffffffffU) != 0)
-			rc = EIO;
-		if (igfx_display_check_reg(st, "DDI_BUF_CTL",
-		    IGFX_DDI_BUF_CTL(head->iah_ddi),
-		    head->iah_saved.idr_ddi_buf,
-		    ~IGFX_DDI_BUF_IS_IDLE) != 0)
-			rc = EIO;
-		if (igfx_display_check_reg(st, "DPLL_CTRL1",
-		    IGFX_DPLL_CTRL1, head->iah_saved.idr_dpll_ctrl1,
-		    0x3fU << (head->iah_pll * 6U)) != 0)
-			rc = EIO;
-		if (igfx_display_check_reg(st, "DPLL_CTRL2",
-		    IGFX_DPLL_CTRL2, head->iah_saved.idr_dpll_ctrl2,
-		    IGFX_DPLL_CTRL2_DDI_CLK_OFF(head->iah_ddi) |
-		    IGFX_DPLL_CTRL2_DDI_CLK_SEL_MASK(head->iah_ddi) |
-		    IGFX_DPLL_CTRL2_DDI_SEL_OVERRIDE(head->iah_ddi)) != 0)
-			rc = EIO;
-		if (igfx_display_check_reg(st, "LCPLL2_CTL",
-		    IGFX_LCPLL2_CTL, head->iah_saved.idr_lcpll2,
-		    IGFX_DPLL_PLL_ENABLE) != 0)
-			rc = EIO;
-		if (igfx_display_check_reg(st, "DPLL_CFGCR1",
-		    IGFX_DPLL_CFGCR1(head->iah_pll),
-		    head->iah_saved.idr_dpll1_cfgcr1, 0xffffffffU) != 0)
-			rc = EIO;
-		if (igfx_display_check_reg(st, "DPLL_CFGCR2",
-		    IGFX_DPLL_CFGCR2(head->iah_pll),
-		    head->iah_saved.idr_dpll1_cfgcr2, 0xffffffffU) != 0)
-			rc = EIO;
-		if (igfx_display_check_reg(st, "PIPECONF",
-		    igfx_pipe_pipeconf(head->iah_pipe),
-		    head->iah_saved.idr_pipeconf, 0xffffffffU) != 0)
-			rc = EIO;
-		if (igfx_display_check_reg(st, "DSPCNTR",
-		    igfx_pipe_dspcntr(head->iah_pipe),
-		    head->iah_saved.idr_dspcntr, 0xffffffffU) != 0)
+	for (pipe = 0; pipe < IGFX_DISPLAY_MAX_PIPES; pipe++) {
+		igfx_mmio_write32(st, igfx_pipe_dspcntr(pipe), 0);
+		(void) igfx_mmio_read32(st, igfx_pipe_dspcntr(pipe));
+		if (igfx_display_pipe_off(st, pipe, B_TRUE) != 0)
 			rc = EIO;
 	}
-	for (pi = 0; pi < GDI_DISPLAY_MAX_PLANES; pi++) {
-		igfx_active_plane_t *plane = &st->is_active_planes[pi];
+	for (ddi = 0; ddi < IGFX_CONSOLE_MAX_DDI; ddi++) {
+		uint32_t v = igfx_mmio_read32(st, IGFX_DDI_BUF_CTL(ddi));
 
-		if (!plane->iap_active)
-			continue;
-		igfx_plane_regs_write(st, plane->iap_pipe,
-		    plane->iap_hw_plane, &plane->iap_saved);
-		if (plane->iap_hw_plane == IGFX_PLANE_CURSOR) {
-			if (igfx_display_check_reg(st, "CUR_CNTR",
-			    IGFX_CUR_CNTR(plane->iap_pipe),
-			    plane->iap_saved.ipr_cur_cntr, 0xffffffffU) != 0)
-				rc = EIO;
-		} else {
-			if (igfx_display_check_reg(st, "PLANE_CTL",
-			    IGFX_PLANE_CTL(plane->iap_pipe,
-			    plane->iap_hw_plane),
-			    plane->iap_saved.ipr_ctl, 0xffffffffU) != 0)
-				rc = EIO;
-			if (igfx_display_check_reg(st, "PLANE_SURF",
-			    IGFX_PLANE_SURF(plane->iap_pipe,
-			    plane->iap_hw_plane),
-			    plane->iap_saved.ipr_surf, 0xffffffffU) != 0)
-				rc = EIO;
-		}
-		if (plane->iap_dynamic_ggtt) {
-			igfx_ggtt_unmap(st, &plane->iap_map);
-			plane->iap_dynamic_ggtt = B_FALSE;
+		if ((v & IGFX_DDI_BUF_CTL_ENABLE) != 0) {
+			igfx_mmio_write32(st, IGFX_DDI_BUF_CTL(ddi),
+			    v & ~IGFX_DDI_BUF_CTL_ENABLE);
+			(void) igfx_mmio_read32(st, IGFX_DDI_BUF_CTL(ddi));
 		}
 	}
-	if (igfx_display_restore_orig_locked(st) != 0)
-		rc = EIO;
-	for (i = 0; i < IGFX_HDMI_DIP_FIELDS; i++) {
-		uint32_t trans = st->is_active_trans;
-		if (st->is_active_head_count > 0)
-			trans = st->is_active_heads[0].iah_trans;
-		if (igfx_display_check_reg(st, "DIP_AVI_DATA",
-		    IGFX_HSW_VIDEO_DIP_AVI_DATA(trans) + i * 4U,
-		    st->is_display_dip_avi[i], 0xffffffffU) != 0)
-			rc = EIO;
+	for (pipe = 0; pipe < IGFX_DISPLAY_MAX_PIPES; pipe++) {
+		igfx_mmio_write32(st, IGFX_TRANS_DDI_FUNC_CTL(pipe), 0);
+		igfx_mmio_write32(st, IGFX_TRANS_CLK_SEL(pipe),
+		    IGFX_TRANS_CLK_SEL_DISABLED);
 	}
-	if (st->is_bringup_audio && st->is_audio_regs_dirty) {
+	igfx_mmio_write32(st, IGFX_LCPLL2_CTL,
+	    cs->ics_lcpll2 & ~IGFX_DPLL_PLL_ENABLE);
+	for (i = 0; i < IGFX_CONSOLE_MAX_PLL; i++) {
+		igfx_mmio_write32(st, IGFX_DPLL_CFGCR1(i + 1U),
+		    cs->ics_dpll_cfgcr1[i]);
+		igfx_mmio_write32(st, IGFX_DPLL_CFGCR2(i + 1U),
+		    cs->ics_dpll_cfgcr2[i]);
+	}
+	igfx_mmio_write32(st, IGFX_DPLL_CTRL1, cs->ics_dpll_ctrl1);
+	igfx_mmio_write32(st, IGFX_DPLL_CTRL2, cs->ics_dpll_ctrl2);
+	igfx_mmio_write32(st, IGFX_LCPLL2_CTL, cs->ics_lcpll2);
+	(void) igfx_mmio_read32(st, IGFX_LCPLL2_CTL);
+	igfx_mmio_write32(st, IGFX_DISPIO_CR_TX_BMU_CR0,
+	    cs->ics_balance_leg);
+	for (ddi = 0; ddi < IGFX_CONSOLE_MAX_DDI; ddi++) {
+		igfx_mmio_write32(st, IGFX_DDI_BUF_TRANS_LO(ddi, 9),
+		    cs->ics_ddi_trans_lo[ddi]);
+		igfx_mmio_write32(st, IGFX_DDI_BUF_TRANS_HI(ddi, 9),
+		    cs->ics_ddi_trans_hi[ddi]);
+	}
+	for (pipe = 0; pipe < IGFX_DISPLAY_MAX_PIPES; pipe++) {
+		igfx_mmio_write32(st, IGFX_CHICKEN_TRANS(pipe),
+		    cs->ics_trans_chicken[pipe]);
+		igfx_mmio_write32(st, IGFX_HSW_VIDEO_DIP_CTL(pipe),
+		    cs->ics_dip_ctl[pipe] & ~(IGFX_VIDEO_DIP_ENABLE_AVI |
+		    IGFX_VIDEO_DIP_ENABLE_GCP |
+		    IGFX_VIDEO_DIP_ENABLE_VS |
+		    IGFX_VIDEO_DIP_ENABLE_GMP |
+		    IGFX_VIDEO_DIP_ENABLE_VSC));
+		for (i = 0; i < IGFX_HDMI_DIP_FIELDS; i++) {
+			igfx_mmio_write32(st,
+			    IGFX_HSW_VIDEO_DIP_AVI_DATA(pipe) + i * 4U,
+			    cs->ics_dip_avi[pipe][i]);
+		}
+		igfx_mmio_write32(st, IGFX_HSW_VIDEO_DIP_GCP(pipe),
+		    cs->ics_dip_gcp[pipe]);
+		igfx_mmio_write32(st, IGFX_HSW_VIDEO_DIP_CTL(pipe),
+		    cs->ics_dip_ctl[pipe]);
+		igfx_mmio_write32(st, IGFX_TRANS_CLK_SEL(pipe),
+		    cs->ics_trans_clk_sel[pipe]);
+		igfx_mmio_write32(st, IGFX_TRANS_DDI_FUNC_CTL(pipe),
+		    cs->ics_trans_ddi_func[pipe]);
+	}
+	for (ddi = 0; ddi < IGFX_CONSOLE_MAX_DDI; ddi++) {
+		igfx_mmio_write32(st, IGFX_DDI_BUF_CTL(ddi),
+		    cs->ics_ddi_buf[ddi]);
+		(void) igfx_mmio_read32(st, IGFX_DDI_BUF_CTL(ddi));
+	}
+	for (pipe = 0; pipe < IGFX_DISPLAY_MAX_PIPES; pipe++) {
+		igfx_mmio_write32(st, igfx_pipe_htotal(pipe),
+		    cs->ics_pipe_htotal[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_hblank(pipe),
+		    cs->ics_pipe_hblank[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_hsync(pipe),
+		    cs->ics_pipe_hsync[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_vtotal(pipe),
+		    cs->ics_pipe_vtotal[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_vblank(pipe),
+		    cs->ics_pipe_vblank[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_vsync(pipe),
+		    cs->ics_pipe_vsync[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_pipesrc(pipe),
+		    cs->ics_pipe_pipesrc[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_gamma(pipe),
+		    cs->ics_pipe_gamma[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_pipeconf(pipe),
+		    cs->ics_pipe_pipeconf[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_dspstride(pipe),
+		    cs->ics_pipe_dspstride[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_dspsize(pipe),
+		    cs->ics_pipe_dspsize[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_dsppos(pipe),
+		    cs->ics_pipe_dsppos[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_dspoffset(pipe),
+		    cs->ics_pipe_dspoffset[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_dspaddr(pipe),
+		    cs->ics_pipe_dspaddr[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_dspsurf(pipe),
+		    cs->ics_pipe_dspsurf[pipe]);
+		igfx_mmio_write32(st, igfx_pipe_dspcntr(pipe),
+		    cs->ics_pipe_dspcntr[pipe]);
+		(void) igfx_mmio_read32(st, igfx_pipe_dspcntr(pipe));
+		for (hw_plane = 0; hw_plane < 3U; hw_plane++)
+			igfx_plane_regs_write(st, pipe, hw_plane,
+			    &cs->ics_planes[pipe][hw_plane]);
+	}
+	if (cs->ics_audio_valid) {
 		igfx_mmio_write32(st, IGFX_HSW_AUD_CFG_A,
-		    st->is_display_aud_cfg);
+		    cs->ics_aud_cfg);
 		igfx_mmio_write32(st, IGFX_HSW_AUD_M_CTS_ENABLE_A,
-		    st->is_display_aud_m_cts);
+		    cs->ics_aud_m_cts);
 		igfx_mmio_write32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD,
-		    st->is_display_aud_pin_eld);
+		    cs->ics_aud_pin_eld);
 		(void) igfx_mmio_read32(st, IGFX_HSW_AUD_PIN_ELD_CP_VLD);
-		if (igfx_display_check_reg(st, "AUD_CFG_A",
-		    IGFX_HSW_AUD_CFG_A, st->is_display_aud_cfg,
-		    IGFX_AUD_CFG_N_VALUE_INDEX | IGFX_AUD_CFG_N_PROG_ENABLE |
-		    IGFX_AUD_CFG_N_MASK | IGFX_AUD_CFG_PIXEL_CLOCK_MASK) != 0)
-			rc = EIO;
-	}
-	if (rc == 0) {
-		st->is_audio_regs_dirty = B_FALSE;
-		st->is_display_restore_count++;
-		cmn_err(CE_NOTE,
-		    "igfx: display restore ok count=%u dspcntr=0x%x "
-		    "surf=0x%x ptes=%u", st->is_display_restore_count,
-		    st->is_display_dspcntr, st->is_display_surf,
-		    st->is_display_surf_pages);
-	} else {
-		st->is_display_restore_fail_count++;
-		cmn_err(CE_WARN, "igfx: display restore failed count=%u",
-		    st->is_display_restore_fail_count);
 	}
 	return (rc);
 }
 
 static int
-igfx_display_disable_locked(igfx_state_t *st)
+igfx_console_check_regs_locked(igfx_state_t *st)
+{
+	igfx_console_state_t *cs = &st->is_console;
+	uint32_t pipe;
+	uint32_t ddi;
+	uint32_t hw_plane;
+	uint32_t i;
+	int rc = 0;
+
+	for (pipe = 0; pipe < IGFX_DISPLAY_MAX_PIPES; pipe++) {
+		if (igfx_display_check_reg(st, "PIPECONF",
+		    igfx_pipe_pipeconf(pipe), cs->ics_pipe_pipeconf[pipe],
+		    0xffffffffU) != 0)
+			rc = EIO;
+		if (igfx_display_check_reg(st, "DSPCNTR",
+		    igfx_pipe_dspcntr(pipe), cs->ics_pipe_dspcntr[pipe],
+		    0xffffffffU) != 0)
+			rc = EIO;
+		if (igfx_display_check_reg(st, "DSPSTRIDE",
+		    igfx_pipe_dspstride(pipe),
+		    cs->ics_pipe_dspstride[pipe], 0xffffffffU) != 0)
+			rc = EIO;
+		if (igfx_display_check_reg(st, "DSPSURF",
+		    igfx_pipe_dspsurf(pipe), cs->ics_pipe_dspsurf[pipe],
+		    0xffffffffU) != 0)
+			rc = EIO;
+		if (igfx_display_check_reg(st, "TRANS_CLK_SEL",
+		    IGFX_TRANS_CLK_SEL(pipe), cs->ics_trans_clk_sel[pipe],
+		    0xffffffffU) != 0)
+			rc = EIO;
+		if (igfx_display_check_reg(st, "TRANS_DDI_FUNC_CTL",
+		    IGFX_TRANS_DDI_FUNC_CTL(pipe),
+		    cs->ics_trans_ddi_func[pipe], 0xffffffffU) != 0)
+			rc = EIO;
+		for (hw_plane = 0; hw_plane < 3U; hw_plane++) {
+			if (hw_plane == IGFX_PLANE_CURSOR) {
+				if (igfx_display_check_reg(st, "CUR_CNTR",
+				    IGFX_CUR_CNTR(pipe),
+				    cs->ics_planes[pipe][hw_plane].ipr_cur_cntr,
+				    0xffffffffU) != 0)
+					rc = EIO;
+			} else {
+				if (igfx_display_check_reg(st, "PLANE_CTL",
+				    IGFX_PLANE_CTL(pipe, hw_plane),
+				    cs->ics_planes[pipe][hw_plane].ipr_ctl,
+				    0xffffffffU) != 0)
+					rc = EIO;
+				if (igfx_display_check_reg(st, "PLANE_SURF",
+				    IGFX_PLANE_SURF(pipe, hw_plane),
+				    cs->ics_planes[pipe][hw_plane].ipr_surf,
+				    0xffffffffU) != 0)
+					rc = EIO;
+			}
+		}
+		for (i = 0; i < IGFX_HDMI_DIP_FIELDS; i++) {
+			if (igfx_display_check_reg(st, "DIP_AVI_DATA",
+			    IGFX_HSW_VIDEO_DIP_AVI_DATA(pipe) + i * 4U,
+			    cs->ics_dip_avi[pipe][i], 0xffffffffU) != 0)
+				rc = EIO;
+		}
+	}
+	for (ddi = 0; ddi < IGFX_CONSOLE_MAX_DDI; ddi++) {
+		if (igfx_display_check_reg(st, "DDI_BUF_CTL",
+		    IGFX_DDI_BUF_CTL(ddi), cs->ics_ddi_buf[ddi],
+		    ~IGFX_DDI_BUF_IS_IDLE) != 0)
+			rc = EIO;
+	}
+	if (igfx_display_check_reg(st, "DPLL_CTRL1", IGFX_DPLL_CTRL1,
+	    cs->ics_dpll_ctrl1, 0xffffffffU) != 0)
+		rc = EIO;
+	if (igfx_display_check_reg(st, "DPLL_CTRL2", IGFX_DPLL_CTRL2,
+	    cs->ics_dpll_ctrl2, 0xffffffffU) != 0)
+		rc = EIO;
+	if (igfx_display_check_reg(st, "LCPLL2_CTL", IGFX_LCPLL2_CTL,
+	    cs->ics_lcpll2, IGFX_DPLL_PLL_ENABLE) != 0)
+		rc = EIO;
+	for (i = 0; i < IGFX_CONSOLE_MAX_PLL; i++) {
+		if (igfx_display_check_reg(st, "DPLL_CFGCR1",
+		    IGFX_DPLL_CFGCR1(i + 1U), cs->ics_dpll_cfgcr1[i],
+		    0xffffffffU) != 0)
+			rc = EIO;
+		if (igfx_display_check_reg(st, "DPLL_CFGCR2",
+		    IGFX_DPLL_CFGCR2(i + 1U), cs->ics_dpll_cfgcr2[i],
+		    0xffffffffU) != 0)
+			rc = EIO;
+	}
+	if (cs->ics_audio_valid &&
+	    igfx_display_check_reg(st, "AUD_CFG_A", IGFX_HSW_AUD_CFG_A,
+	    cs->ics_aud_cfg, IGFX_AUD_CFG_N_VALUE_INDEX |
+	    IGFX_AUD_CFG_N_PROG_ENABLE | IGFX_AUD_CFG_N_MASK |
+	    IGFX_AUD_CFG_PIXEL_CLOCK_MASK) != 0)
+		rc = EIO;
+	return (rc);
+}
+
+static int
+igfx_display_restore_state_locked(igfx_state_t *st)
+{
+	boolean_t was_lost;
+	uint32_t attempt;
+	int rc = EIO;
+
+	if (!st->is_console_state_captured)
+		return (0);
+	if (st->is_audio_enabled)
+		igfx_display_audio_quiesce(st, B_FALSE);
+	for (attempt = 1; attempt <= IGFX_CONSOLE_RESTORE_ATTEMPTS;
+	    attempt++) {
+		st->is_console_restore_attempt_count++;
+		rc = igfx_console_restore_regs_once_locked(st);
+		if (rc == 0 && st->is_console_fault_inject) {
+			cmn_err(CE_WARN,
+			    "igfx: display restore injected register failure");
+			rc = EIO;
+		}
+		if (rc == 0)
+			rc = igfx_console_check_regs_locked(st);
+		if (rc == 0)
+			rc = igfx_display_restore_orig_locked(st);
+		if (rc == 0)
+			break;
+	}
+	if (rc == 0) {
+		st->is_console_dirty = B_FALSE;
+		st->is_display_restore_count++;
+		cmn_err(CE_NOTE,
+		    "igfx: display restore ok count=%u dspcntr=0x%x "
+		    "surf=0x%x ptes=%u console_lost=0",
+		    st->is_display_restore_count,
+		    st->is_console.ics_pipe_dspcntr[0], st->is_display_surf,
+		    st->is_display_surf_pages);
+		return (0);
+	}
+	st->is_display_restore_fail_count++;
+	was_lost = st->is_console_lost;
+	st->is_console_lost = B_TRUE;
+	if (!was_lost) {
+		st->is_console_epoch++;
+		if (!st->is_console_reset_in_progress) {
+			igfx_event_enqueue_ex(st,
+			    GDI_PROVIDER_EVENT_CONSOLE_RESTORE_FAILED,
+			    GDI_PROVIDER_ROLE_DISPLAY,
+			    GDI_ROLE_STATE_WEDGED,
+			    GDI_ROLE_REASON_CONSOLE_RESTORE_FAILED,
+			    IGFX_ENGINE_NONE, GDI_PROVIDER_EVENT_FLAG_NONE,
+			    st->is_console_epoch);
+		}
+	}
+	cmn_err(CE_WARN,
+	    "igfx: display restore failed count=%u attempts=%u "
+	    "role=display reason=%u console_lost=%u",
+	    st->is_display_restore_fail_count, attempt,
+	    GDI_ROLE_REASON_CONSOLE_RESTORE_FAILED,
+	    st->is_console_lost ? 1U : 0U);
+	st->is_console_fault_inject = B_FALSE;
+	st->is_console_fault_inject_pte = B_FALSE;
+	return (EIO);
+}
+
+static int
+igfx_display_disable_locked(igfx_state_t *st, boolean_t allow_recovery)
 {
 	int rc;
 	uint32_t i;
 
-	if (!st->is_scanout_active)
+	if (!st->is_scanout_active && !st->is_console_dirty &&
+	    !st->is_console_lost)
 		return (0);
 	if (st->is_audio_enabled) {
 		rc = igfx_display_audio_disable_locked(st, B_TRUE);
@@ -7328,6 +7898,10 @@ igfx_display_disable_locked(igfx_state_t *st)
 	st->is_scanout_active = B_FALSE;
 	st->is_scanout_commit = 0;
 	st->is_active_connector = -1;
+	if (allow_recovery && st->is_console_lost) {
+		st->is_console_lost = B_FALSE;
+		st->is_console_epoch++;
+	}
 	return (0);
 }
 
@@ -8272,6 +8846,8 @@ igfx_display_commit_worker(void *arg)
 	boolean_t canceled;
 	boolean_t active = B_FALSE;
 	boolean_t power_held = B_FALSE;
+	boolean_t inject_reg = B_FALSE;
+	boolean_t inject_pte = B_FALSE;
 	int rc = -1;
 	igfx_dma_map_t dma_map;
 
@@ -8301,6 +8877,19 @@ igfx_display_commit_worker(void *arg)
 	for (i = 0; i < state->gds_plane_count; i++) {
 		const gdi_display_state_plane_t *ps = &state->gds_planes[i];
 
+		if (st->is_bringup_fault_inject &&
+		    ps->gdsp_bo_kvaddr != NULL &&
+		    ps->gdsp_offset <= ps->gdsp_bo_size -
+		    sizeof (uint32_t)) {
+			uint32_t magic = *(volatile uint32_t *)(uintptr_t)
+			    (ps->gdsp_bo_kvaddr + ps->gdsp_offset);
+
+			if (magic == IGFX_DISPLAY_RESTORE_FAIL_MAGIC)
+				inject_reg = B_TRUE;
+			else if (magic ==
+			    IGFX_DISPLAY_RESTORE_PTE_FAIL_MAGIC)
+				inject_pte = B_TRUE;
+		}
 		pages = work->idw_plane_pages[i];
 		if (pages == 0 || pages > IGFX_DISPLAY_MAX_PAGES)
 			goto out;
@@ -8331,11 +8920,18 @@ igfx_display_commit_worker(void *arg)
 		mutex_exit(&st->is_display_lock);
 		goto out;
 	}
-	if (st->is_suspended || igfx_display_power_get_locked(st) != 0) {
+	if (st->is_suspended || st->is_console_lost ||
+	    igfx_display_power_get_locked(st) != 0) {
 		mutex_exit(&st->is_display_lock);
 		goto out;
 	}
 	power_held = B_TRUE;
+	if (inject_reg)
+		st->is_console_fault_inject = B_TRUE;
+	if (inject_pte)
+		st->is_console_fault_inject_pte = B_TRUE;
+	st->is_console_touched = B_TRUE;
+	st->is_console_dirty = B_TRUE;
 	(void) memcpy(new_heads, st->is_active_heads, sizeof (*new_heads) *
 	    GDI_DISPLAY_MAX_HEADS);
 	(void) memcpy(new_planes, st->is_active_planes, sizeof (*new_planes) *
@@ -8926,6 +9522,8 @@ igfx_display_validate(void *priv, const gdi_display_state_t *state)
 		return (EINVAL);
 	if (st->is_suspended)
 		return (EIO);
+	if (st->is_console_lost)
+		return (EIO);
 	for (i = 0; i < state->gds_head_count; i++) {
 		hs = &state->gds_heads[i];
 		connector = hs->gdhs_connector_id;
@@ -9178,6 +9776,8 @@ igfx_display_commit(void *priv, uint64_t commit_id,
 		return (EINVAL);
 	if (st->is_suspended)
 		return (EIO);
+	if (st->is_console_lost)
+		return (EIO);
 	if ((flags & GDI_DISPLAY_COMMIT_FLAG_TEST_MASK) != 0 &&
 	    (flags & GDI_DISPLAY_COMMIT_FLAG_TEST_MASK) !=
 	    GDI_DISPLAY_COMMIT_FLAG_TEST_FAIL)
@@ -9221,7 +9821,7 @@ igfx_display_cancel(void *priv, uint64_t commit_id)
 	    st->is_display_pending->idw_commit_id == commit_id)
 		st->is_display_pending->idw_canceled = B_TRUE;
 	if (st->is_scanout_active && st->is_scanout_commit == commit_id) {
-		if (igfx_display_disable_locked(st) == 0)
+		if (igfx_display_disable_locked(st, B_FALSE) == 0)
 			(void) igfx_display_power_idle_locked(st);
 	}
 	mutex_exit(&st->is_display_lock);
@@ -9236,7 +9836,7 @@ igfx_display_disable_scanout(void *priv)
 	if (st == NULL)
 		return (EINVAL);
 	mutex_enter(&st->is_display_lock);
-	rc = igfx_display_disable_locked(st);
+	rc = igfx_display_disable_locked(st, B_FALSE);
 	if (rc == 0)
 		(void) igfx_display_power_idle_locked(st);
 	mutex_exit(&st->is_display_lock);
@@ -9257,7 +9857,7 @@ igfx_display_set_power(void *priv, uint32_t on)
 		return (EIO);
 	}
 	if (!on) {
-		rc = igfx_display_disable_locked(st);
+		rc = igfx_display_disable_locked(st, B_FALSE);
 		if (rc == 0)
 			(void) igfx_display_power_idle_locked(st);
 	} else {
@@ -9280,7 +9880,9 @@ igfx_display_reset(void *priv)
 		mutex_exit(&st->is_display_lock);
 		return (EIO);
 	}
-	rc = igfx_display_disable_locked(st);
+	st->is_console_reset_in_progress = B_TRUE;
+	rc = igfx_display_disable_locked(st, B_TRUE);
+	st->is_console_reset_in_progress = B_FALSE;
 	if (rc == 0)
 		(void) igfx_display_power_idle_locked(st);
 	mutex_exit(&st->is_display_lock);
@@ -9511,7 +10113,6 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	    (1U << GDI_ROTATION_90) | (1U << GDI_ROTATION_180) |
 	    (1U << GDI_ROTATION_270) | (1U << GDI_ROTATION_FLIP_H);
 
-	st->is_display_path_ready = B_FALSE;
 	(void) memset(st->is_connectors, 0, sizeof (st->is_connectors));
 	(void) memset(st->is_encoders, 0, sizeof (st->is_encoders));
 	(void) memset(st->is_heads, 0, sizeof (st->is_heads));
@@ -9700,208 +10301,17 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 		    (1U << GDI_ROTATION_NONE) |
 		    (1U << GDI_ROTATION_180), 15);
 	}
-	{
-		uint32_t pipeconf;
-		uint32_t pipesrc;
-		uint32_t htotal;
-		uint32_t hblank;
-		uint32_t hsync;
-		uint32_t vtotal;
-		uint32_t vblank;
-		uint32_t vsync;
-		uint32_t trans_a;
-		uint32_t ddi_buf;
-		uint32_t port_clk;
-		uint32_t trans_clk;
-		uint32_t gamma_mode;
-		uint32_t dspcntr;
-		uint32_t dspstride;
-		uint32_t dsp_size;
-		uint32_t dsp_pos;
-		uint32_t dsp_offset;
-		uint32_t dsp_addr;
-		uint32_t dspsurf;
-		uint32_t surf_pages;
-		uint32_t total_pages;
-		uint32_t base_page;
-		uint32_t width;
-		uint32_t height;
-		uint64_t *orig_ptes;
-
-		pipeconf = igfx_mmio_read32(st, IGFX_PIPE_A_PIPECONF);
-		pipesrc = igfx_mmio_read32(st, IGFX_PIPE_A_PIPESRC);
-		htotal = igfx_mmio_read32(st, IGFX_PIPE_A_HTOTAL);
-		hblank = igfx_mmio_read32(st, IGFX_PIPE_A_HBLANK);
-		hsync = igfx_mmio_read32(st, IGFX_PIPE_A_HSYNC);
-		vtotal = igfx_mmio_read32(st, IGFX_PIPE_A_VTOTAL);
-		vblank = igfx_mmio_read32(st, IGFX_PIPE_A_VBLANK);
-		vsync = igfx_mmio_read32(st, IGFX_PIPE_A_VSYNC);
-		trans_a = igfx_mmio_read32(st,
-		    IGFX_TRANS_DDI_FUNC_CTL_A);
-		ddi_buf = igfx_mmio_read32(st, IGFX_DDI_BUF_CTL(1));
-		port_clk = igfx_mmio_read32(st, IGFX_PORT_CLK_SEL_B);
-		trans_clk = igfx_mmio_read32(st, IGFX_TRANS_CLK_SEL_A);
-		gamma_mode = igfx_mmio_read32(st, IGFX_GAMMA_MODE_A);
-		dspcntr = igfx_mmio_read32(st, IGFX_DSPCNTR_A);
-		dspstride = igfx_mmio_read32(st, IGFX_DSPSTRIDE_A);
-		dsp_size = igfx_mmio_read32(st, IGFX_DSPSIZE_A);
-		dsp_pos = igfx_mmio_read32(st, IGFX_DSPPOS_A);
-		dsp_offset = igfx_mmio_read32(st, IGFX_DSPOFFSET_A);
-		dsp_addr = igfx_mmio_read32(st, IGFX_DSPADDR_A);
-		dspsurf = igfx_mmio_read32(st, IGFX_DSPSURF_A);
-		width = ((pipesrc >> 16) & 0xffffU) + 1U;
-		height = (pipesrc & 0xffffU) + 1U;
-		if (pipesrc == 0 || pipesrc == 0xffffffffU) {
-			width = 0;
-			height = 0;
-		}
-		st->is_display_width = width;
-		st->is_display_height = height;
-		st->is_display_htotal = htotal;
-		st->is_display_hblank = hblank;
-		st->is_display_hsync = hsync;
-		st->is_display_vtotal = vtotal;
-		st->is_display_vblank = vblank;
-		st->is_display_vsync = vsync;
-		st->is_display_pipesrc = pipesrc;
-		st->is_display_pipeconf = pipeconf;
-		st->is_display_dspcntr = dspcntr;
-		st->is_display_ddi_buf = ddi_buf;
-		st->is_display_port_clk_sel = port_clk;
-		st->is_display_gamma_mode = gamma_mode;
-		st->is_display_trans_clk_sel = trans_clk;
-		st->is_display_trans_ddi = trans_a;
-		st->is_display_dsp_stride = dspstride;
-		st->is_display_dsp_size = dsp_size;
-		st->is_display_dsp_pos = dsp_pos;
-		st->is_display_dsp_offset = dsp_offset;
-		st->is_display_dsp_addr = dsp_addr;
-		st->is_display_dpll_ctrl1 = igfx_mmio_read32(st,
-		    IGFX_DPLL_CTRL1);
-		st->is_display_dpll_ctrl2 = igfx_mmio_read32(st,
-		    IGFX_DPLL_CTRL2);
-		st->is_display_lcpll2 = igfx_mmio_read32(st, IGFX_LCPLL2_CTL);
-		st->is_display_dpll1_cfgcr1 = igfx_mmio_read32(st,
-		    IGFX_DPLL1_CFGCR1);
-		st->is_display_dpll1_cfgcr2 = igfx_mmio_read32(st,
-		    IGFX_DPLL1_CFGCR2);
-		st->is_display_chicken_trans = igfx_mmio_read32(st,
-		    IGFX_CHICKEN_TRANS_A);
-		st->is_display_ddi_trans_lo = igfx_mmio_read32(st,
-		    IGFX_DDI_BUF_TRANS_LO(1, 9));
-		st->is_display_ddi_trans_hi = igfx_mmio_read32(st,
-		    IGFX_DDI_BUF_TRANS_HI(1, 9));
-		st->is_display_balance_leg = igfx_mmio_read32(st,
-		    IGFX_DISPIO_CR_TX_BMU_CR0);
-		st->is_display_dip_ctl = igfx_mmio_read32(st,
-		    IGFX_HSW_VIDEO_DIP_CTL_A);
-		for (i = 0; i < IGFX_HDMI_DIP_FIELDS; i++) {
-			st->is_display_dip_avi[i] = igfx_mmio_read32(st,
-			    IGFX_HSW_VIDEO_DIP_AVI_DATA_A + i * 4U);
-		}
-		st->is_display_dip_gcp = igfx_mmio_read32(st,
-		    IGFX_HSW_VIDEO_DIP_GCP_A);
-		if (st->is_bringup_audio) {
-			st->is_display_aud_cfg = igfx_mmio_read32(st,
-			    IGFX_HSW_AUD_CFG_A);
-			st->is_display_aud_m_cts = igfx_mmio_read32(st,
-			    IGFX_HSW_AUD_M_CTS_ENABLE_A);
-			st->is_display_aud_pin_eld = igfx_mmio_read32(st,
-			    IGFX_HSW_AUD_PIN_ELD_CP_VLD);
-			cmn_err(CE_NOTE,
-			    "igfx: display audio regs cfg=0x%x mcts=0x%x "
-			    "pin=0x%x", st->is_display_aud_cfg,
-			    st->is_display_aud_m_cts,
-			    st->is_display_aud_pin_eld);
-		}
-		surf_pages = 0;
-		total_pages = igfx_ggtt_total_pages(st);
-		if (height > 0 && dspstride != 0 &&
-		    dspstride <= 0xffffffffU / 64U) {
-			uint32_t stride_bytes = dspstride <<
-			    IGFX_DSPSTRIDE_SHIFT;
-			if ((stride_bytes & 63U) == 0 &&
-			    stride_bytes <= 0xffffffffU / height) {
-				surf_pages = (uint32_t)(((uint64_t)
-				    stride_bytes * height + PAGESIZE - 1) /
-				    PAGESIZE);
-			}
-		}
-		if ((dspcntr & IGFX_DSPCNTR_ENABLE) == 0 && width > 0 &&
-		    width <= 4096 && height > 0 && height <= 2160 &&
-		    width <= 0xffffffffU / 4U) {
-			uint32_t min_stride = (width * 4U + 63U) & ~63U;
-			if (min_stride != 0 &&
-			    min_stride <= 0xffffffffU / height) {
-				uint32_t min_pages = (uint32_t)(((uint64_t)
-				    min_stride * height + PAGESIZE - 1) /
-				    PAGESIZE);
-				if (surf_pages == 0 ||
-				    surf_pages > IGFX_DISPLAY_MAX_PAGES) {
-					surf_pages = min_pages;
-					dspstride = min_stride >>
-					    IGFX_DSPSTRIDE_SHIFT;
-					cmn_err(CE_NOTE,
-					    "igfx: display plane disabled; "
-					    "using minimum stride=0x%x",
-					    min_stride);
-				}
-			}
-		}
-		orig_ptes = NULL;
-		if ((pipeconf & IGFX_PIPECONF_ENABLE) != 0 &&
-		    (trans_a & IGFX_TRANS_DDI_FUNC_ENABLE) != 0 &&
-		    (trans_a & IGFX_TRANS_DDI_PORT_MASK) ==
-		    IGFX_TRANS_DDI_SELECT_PORT(1) &&
-		    ((trans_a & IGFX_TRANS_DDI_MODE_SELECT_MASK) ==
-		    IGFX_TRANS_DDI_MODE_SELECT_HDMI ||
-		    (trans_a & IGFX_TRANS_DDI_MODE_SELECT_MASK) ==
-		    IGFX_TRANS_DDI_MODE_SELECT_DVI) &&
-		    (ddi_buf & IGFX_DDI_BUF_CTL_ENABLE) != 0 &&
-		    ddi_buf != 0xffffffffU && width >= 1 && width <= 4096 &&
-		    height >= 1 && height <= 2160 && htotal != 0 &&
-		    vtotal != 0 &&
-		    (port_clk & IGFX_PORT_CLK_SEL_MASK) !=
-		    IGFX_PORT_CLK_SEL_NONE &&
-		    dspsurf != 0xffffffffU &&
-		    (dspsurf & (PAGESIZE - 1)) == 0 &&
-		    surf_pages > 0 && surf_pages <= IGFX_DISPLAY_MAX_PAGES &&
-		    total_pages > surf_pages) {
-			base_page = dspsurf / PAGESIZE;
-			if (base_page <= total_pages - surf_pages) {
-				orig_ptes = kmem_alloc(surf_pages *
-				    sizeof (uint64_t), KM_SLEEP);
-				if (orig_ptes != NULL) {
-					for (i = 0; i < surf_pages; i++) {
-						uint32_t off =
-						    IGFX_GGTT_PTE_OFFSET +
-						    (base_page + i) *
-						    (uint32_t)sizeof (uint64_t);
-						orig_ptes[i] =
-						    igfx_ggtt_read64(st, off);
-					}
-					st->is_display_orig_ptes = orig_ptes;
-					st->is_display_stride =
-					    dspstride <<
-					    IGFX_DSPSTRIDE_SHIFT;
-					st->is_display_surf = dspsurf;
-					st->is_display_surf_pages = surf_pages;
-					st->is_display_path_ready = B_TRUE;
-				}
-			}
-		}
-		if (st->is_display_path_ready) {
-			cmn_err(CE_NOTE,
-			    "igfx: firmware display window ready "
-			    "mode=%ux%u stride=0x%x surf=0x%x pages=%u "
-			    "trans_ddi=0x%x ddi_buf=0x%x", width, height,
-			    st->is_display_stride, st->is_display_surf,
-			    st->is_display_surf_pages, trans_a, ddi_buf);
-		} else {
-			cmn_err(CE_WARN,
-			    "igfx: firmware display window unavailable; "
-			    "scanout commits disabled");
-		}
+	if (st->is_display_path_ready) {
+		cmn_err(CE_NOTE,
+		    "igfx: firmware display window ready "
+		    "mode=%ux%u stride=0x%x surf=0x%x pages=%u",
+		    st->is_display_width, st->is_display_height,
+		    st->is_display_stride, st->is_display_surf,
+		    st->is_display_surf_pages);
+	} else {
+		cmn_err(CE_WARN,
+		    "igfx: firmware display window unavailable; "
+		    "scanout commits disabled");
 	}
 	if (skipped != 0) {
 		cmn_err(CE_WARN,
@@ -10248,8 +10658,8 @@ igfx_display_shutdown(igfx_state_t *st)
 		st->is_display_taskq = NULL;
 	}
 	mutex_enter(&st->is_display_lock);
-	if ((st->is_display_registered || st->is_scanout_active) &&
-	    igfx_display_disable_locked(st) != 0) {
+	if ((st->is_scanout_active || st->is_console_dirty) &&
+	    igfx_display_disable_locked(st, B_FALSE) != 0) {
 		cmn_err(CE_WARN,
 		    "igfx: display shutdown restore failed");
 	}
@@ -10263,12 +10673,49 @@ igfx_display_shutdown(igfx_state_t *st)
 	mutex_exit(&st->is_display_lock);
 }
 
+static int
+igfx_display_preflight_restore(igfx_state_t *st)
+{
+	int rc = 0;
+
+	if (st == NULL)
+		return (-1);
+	if (st->is_hotplug_taskq != NULL) {
+		mutex_enter(&st->is_display_lock);
+		st->is_hotplug_stop = B_TRUE;
+		cv_signal(&st->is_hotplug_cv);
+		mutex_exit(&st->is_display_lock);
+		ddi_taskq_wait(st->is_hotplug_taskq);
+		ddi_taskq_destroy(st->is_hotplug_taskq);
+		st->is_hotplug_taskq = NULL;
+	}
+	if (st->is_display_taskq != NULL)
+		ddi_taskq_wait(st->is_display_taskq);
+	mutex_enter(&st->is_display_lock);
+	if (st->is_console_state_captured &&
+	    (st->is_console_touched || st->is_scanout_active ||
+	    st->is_console_dirty || st->is_console_lost)) {
+		rc = igfx_display_disable_locked(st, B_FALSE);
+		if (rc != 0) {
+			cmn_err(CE_WARN,
+			    "igfx: detach console restore failed; "
+			    "detach refused");
+		}
+	}
+	mutex_exit(&st->is_display_lock);
+	if (rc != 0) {
+		(void) igfx_hotplug_taskq_start(st);
+		return (-1);
+	}
+	return (0);
+}
+
 static void
 igfx_cleanup_registration(igfx_state_t *st)
 {
 	igfx_watchdog_stop(st);
-	igfx_event_stop(st);
 	igfx_display_shutdown(st);
+	igfx_event_stop(st);
 	if (st->is_display_registered) {
 		(void) gdi_display_provider_unregister(
 		    &st->is_display_provider);
@@ -10660,16 +11107,7 @@ igfx_suspend(dev_info_t *dip)
 	}
 
 	mutex_enter(&st->is_display_lock);
-	rc = igfx_display_disable_locked(st);
-	if (rc == 0 && st->is_display_orig_ptes != NULL) {
-		kmem_free(st->is_display_orig_ptes,
-		    (size_t)st->is_display_surf_pages *
-		    sizeof (uint64_t));
-		st->is_display_orig_ptes = NULL;
-		st->is_display_surf_pages = 0;
-	}
-	if (rc == 0)
-		st->is_display_path_ready = B_FALSE;
+	rc = igfx_display_disable_locked(st, B_FALSE);
 	mutex_exit(&st->is_display_lock);
 	if (rc != 0) {
 		cmn_err(CE_WARN, "igfx: suspend display restore failed");
@@ -10740,6 +11178,13 @@ igfx_resume(dev_info_t *dip)
 		}
 	}
 	igfx_fw_release_all(st);
+
+	if (st->is_display_enabled) {
+		mutex_enter(&st->is_display_lock);
+		st->is_console_touched = B_TRUE;
+		st->is_console_dirty = B_TRUE;
+		mutex_exit(&st->is_display_lock);
+	}
 
 	if (st->is_bringup_firmware && st->is_fw_probe_ok) {
 		if (igfx_firmware_hw_load(st) != 0) {
@@ -10999,6 +11444,16 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	}
 	igfx_fw_release_all(st);
 
+	/*
+	 * Capture the firmware/console display state before any display
+	 * write, including power-well/DMC initialization, GMBUS/DP probing
+	 * and scanout commits.
+	 */
+	if (st->is_display_enabled) {
+		igfx_console_capture(st);
+		st->is_console_touched = B_TRUE;
+		st->is_console_dirty = B_TRUE;
+	}
 
 	if (st->is_bringup_power)
 		(void) igfx_power_probe(st);
@@ -11145,6 +11600,9 @@ igfx_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 	instance = ddi_get_instance(dip);
 	st = ddi_get_soft_state(igfx_state, instance);
 	if (st == NULL)
+		return (DDI_FAILURE);
+
+	if (igfx_display_preflight_restore(st) != 0)
 		return (DDI_FAILURE);
 
 	igfx_cleanup_registration(st);

@@ -122,6 +122,8 @@ make
 ./gate_e_leases /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1
 ./gate_e_authority /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/render1
 ./gate_h_role_state /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1 /dev/gfx/render1
+./gate_h_console /dev/gfx/display0
+./gate_h_console_fault /dev/gfx/display0
 ```
 
 `gate_h_role_state` verifies the core provider role-state/status contract on
@@ -130,6 +132,16 @@ ioctl validation, wedged-role job/commit admission failure, failed-reset
 wedging, successful-reset recovery counters and split-provider role isolation.
 It is implemented, statically validated and synthetic runtime-validated
 (`gate-h-role-state: ok online wedged reset recovered admission split`).
+
+`gate_h_console` is the normal Gate H console-recovery positive hardware test
+(commit, disable and reset with restore logging checks run by the harness).
+`gate_h_console_fault` is the dedicated negative hardware test: it uses a
+magic scanout BO under `bringup_fault_inject=1` to inject a one-shot restore
+readback failure, verifies display WEDGED with
+`GDI_ROLE_REASON_CONSOLE_RESTORE_FAILED`, fail-closed commits, FMA
+`device.inval_state` and verified reset recovery. It is run only by
+`run-tests.sh --igfx-console-fault` with explicit approval, recovery access
+and visual console observation, never by normal `--igfx`.
 
 The cross-zone test is driven by `run-tests.sh --zones` (or `--igfx --zones`)
 because it requires a temporary non-global zone and zone-visible device nodes.
