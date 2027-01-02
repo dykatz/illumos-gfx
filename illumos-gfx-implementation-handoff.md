@@ -550,10 +550,10 @@ Remaining work:
    real consumer path.
 6. **Gate H:** core provider role states and `GDI_IOC_PROVIDER_STATUS`
    are implemented, statically validated and synthetic runtime-validated;
-   `igfx` provider event queue and FMA/wedged reporting are implemented and
-   statically validated with hardware validation pending approval; remaining
-   work is zone delegation/accounting, independent suspend/resume, console
-   recovery, mdb diagnostics, DTrace, performance baselines and broader
+   `igfx` provider event queue and FMA/wedged reporting are implemented,
+   statically validated and hardware runtime-validated; remaining work is
+   zone delegation/accounting, independent suspend/resume, console recovery,
+   mdb diagnostics, DTrace, performance baselines and broader
    stress/hostile-client acceptance.
 7. **Gate I:** stabilize interfaces incrementally as evidence and consumers
    support it; publish supported matrices and recovery instructions.

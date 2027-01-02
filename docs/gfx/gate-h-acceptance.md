@@ -7,7 +7,7 @@ after the corresponding approved run completes and is recorded.
 | Requirement | Contract / implementation | Synthetic evidence | Hardware evidence | Status |
 | --- | --- | --- | --- | --- |
 | Independent provider role states and status query | `sys/gdi/gdi_provider.h`, `gdi_ioc_provider_status_t`, `gfx_provider_status()` | `gate_h_role_state` passed in approved `./run-tests.sh` run (`rc=0`); `gate-d-hostile` and all synthetic tests passed | `gate_f_igfx_*` status checks (planned) | Phase 1 implemented, statically validated and synthetic runtime-validated |
-| FMA/wedged reporting | `docs/gfx/observability.md`, `igfx` event queue/FMA posting | core role-state event tests | `gate_f_igfx_status` + `fmdump -e` check (implemented; hardware validation pending approval) | Implemented and statically validated; hardware validation pending |
+| FMA/wedged reporting | `docs/gfx/observability.md`, `igfx` event queue/FMA posting | core role-state event tests | `gate_f_igfx_status` + `fmdump -e` check passed in approved `./run-tests.sh --igfx` (`rc=0`); `ereport.io.device.no_response`/`device.inval_state` with documented scalar payload and service impact observed | Implemented, statically validated and hardware runtime-validated |
 | Console recovery | `docs/gfx/console-recovery.md`, `igfx` restore/detach handling (planned) | core display failure test (planned) | normal + dedicated negative run (planned) | Planned |
 | Core `gdi` mdb module | walkers (planned) | `mdb -k` smoke test (planned) | live igfx walker run (planned) | Planned |
 | Provider `igfx` walkers | walkers (planned) | build/layout checks | live igfx walker run (planned) | Planned |
