@@ -1153,20 +1153,35 @@ igfx_intr_handler(caddr_t arg1, caddr_t arg2)
 
 		bank = info->iei_irq_bank;
 		mask = info->iei_irq_bit;
-		if (bank >= IGFX_GT_IRQ_BANK_COUNT ||
-		    (iir[bank] & mask) == 0)
-			continue;
-		claimed = B_TRUE;
-		if (st->is_irq_taskq != NULL) {
-			(void) ddi_taskq_dispatch(st->is_irq_taskq,
-			    igfx_irq_worker, &st->is_irq_work[e],
-			    DDI_NOSLEEP);
-		}
+		if (bank < IGFX_GT_IRQ_BANK_COUNT &&
+		    (iir[bank] & mask) != 0)
+			claimed = B_TRUE;
 	}
+	/*
+	 * Clear status before dispatching the per-engine workers.  A job
+	 * waiting for this interrupt cannot complete until a worker
+	 * increments its sequence, so clearing first prevents a delayed
+	 * status clear from dropping a subsequent job's interrupt.
+	 */
 	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
 		if (iir[bank] != 0) {
 			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR(bank),
 			    iir[bank]);
+		}
+	}
+	for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
+		const igfx_engine_info_t *info =
+		    &igfx_engine_info_table[e];
+
+		bank = info->iei_irq_bank;
+		mask = info->iei_irq_bit;
+		if (bank >= IGFX_GT_IRQ_BANK_COUNT ||
+		    (iir[bank] & mask) == 0)
+			continue;
+		if (st->is_irq_taskq != NULL) {
+			(void) ddi_taskq_dispatch(st->is_irq_taskq,
+			    igfx_irq_worker, &st->is_irq_work[e],
+			    DDI_NOSLEEP);
 		}
 	}
 	return (claimed ? DDI_INTR_CLAIMED : DDI_INTR_UNCLAIMED);
@@ -4855,7 +4870,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 	uint32_t esr;
 	uint32_t eir;
 	boolean_t use_irq;
-	boolean_t got_irq;
+	boolean_t got_irq = B_FALSE;
 	boolean_t canceled;
 	boolean_t fault_inject;
 	boolean_t irq_loss;
@@ -5133,7 +5148,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 						canceled = B_TRUE;
 					if (canceled ||
 					    gethrtime() >= deadline ||
-					    ((got_irq || command_job) &&
+					    (got_irq &&
 					    *dest_cpu == pattern)) {
 						mutex_exit(&st->is_job_lock);
 						break;
@@ -5182,8 +5197,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 					return (-1);
 				continue;
 			}
-			if ((got_irq || command_job) &&
-			    *dest_cpu == pattern)
+			if (got_irq && *dest_cpu == pattern)
 				break;
 		} else {
 			for (i = 0; i < 100000; i++) {
@@ -5232,7 +5246,9 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		cmn_err(CE_WARN,
 		    "igfx: %s attempt %d timeout dest=0x%x "
 		    "mi_mode=0x%x head=0x%x tail=0x%x esr=0x%x eir=0x%x "
-		    "acthd=0x%x ipeir=0x%x ipehr=0x%x",
+		    "acthd=0x%x ipeir=0x%x ipehr=0x%x use_irq=%d "
+		    "got_irq=%d irq_seq=%u ring_imr=0x%x gt_ier=0x%x "
+		    "gt_imr=0x%x gt_iir=0x%x",
 		    label, attempt, *dest_cpu,
 		    igfx_mmio_read32(st, IGFX_RING_MI_MODE(base)),
 		    igfx_mmio_read32(st, IGFX_RING_HEAD(base)),
@@ -5241,7 +5257,15 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		    igfx_mmio_read32(st, IGFX_RING_EIR(base)),
 		    igfx_mmio_read32(st, IGFX_RING_ACTHD(base)),
 		    igfx_mmio_read32(st, IGFX_RING_IPEIR(base)),
-		    igfx_mmio_read32(st, IGFX_RING_IPEHR(base)));
+		    igfx_mmio_read32(st, IGFX_RING_IPEHR(base)),
+		    use_irq, got_irq, st->is_irq_seq[engine],
+		    igfx_mmio_read32(st, IGFX_RING_IMR(base)),
+		    igfx_mmio_read32(st,
+		    IGFX_GEN8_GT_IER(info->iei_irq_bank)),
+		    igfx_mmio_read32(st,
+		    IGFX_GEN8_GT_IMR(info->iei_irq_bank)),
+		    igfx_mmio_read32(st,
+		    IGFX_GEN8_GT_IIR(info->iei_irq_bank)));
 		mutex_enter(&st->is_job_lock);
 		st->is_fault_count++;
 		mutex_exit(&st->is_job_lock);
