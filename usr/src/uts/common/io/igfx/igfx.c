@@ -1099,6 +1099,12 @@ igfx_intr_handler(caddr_t arg1, caddr_t arg2)
 	boolean_t claimed = B_FALSE;
 
 	(void) arg2;
+	/*
+	 * Disable the master IRQ control while sampling/clearing GT status so
+	 * a new or coalesced GT interrupt generates a fresh MSI edge when
+	 * master control is restored below.
+	 */
+	igfx_mmio_write32(st, IGFX_GEN8_MASTER_IRQ, 0);
 	(void) memset(iir, 0, sizeof (iir));
 	(void) memset(clear, 0, sizeof (clear));
 	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
@@ -1129,6 +1135,8 @@ igfx_intr_handler(caddr_t arg1, caddr_t arg2)
 			    clear[bank]);
 		}
 	}
+	igfx_mmio_write32(st, IGFX_GEN8_MASTER_IRQ,
+	    IGFX_GEN8_MASTER_IRQ_CONTROL);
 	return (claimed ? DDI_INTR_CLAIMED : DDI_INTR_UNCLAIMED);
 }
 
