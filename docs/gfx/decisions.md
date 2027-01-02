@@ -335,9 +335,11 @@ survive export/import and provider withdrawal until final release.  It is
 implemented, statically validated and synthetic/hardware runtime-validated
 via `--zones` and `--igfx --zones` runs.  Gate H Phase 7 adds the
 `gate_h_perf` measurement harness and `--perf`/`--igfx-perf` modes; it is
-implemented and statically validated with baseline runs pending approval.
-Independent suspend/resume remains phased per
-`docs/gfx/gate-h-acceptance.md` and the focused documents in `docs/gfx/`.
+implemented, statically validated and synthetic/hardware baseline runs passed
+twice, with target-specific budgets recorded in
+`docs/gfx/performance-baselines.md`.  Independent suspend/resume remains
+phased per `docs/gfx/gate-h-acceptance.md` and the focused documents in
+`docs/gfx/`.
 
 ## Render delegation, privileged controls and FD zones (Gate E)
 

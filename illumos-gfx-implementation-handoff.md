@@ -561,10 +561,11 @@ Remaining work:
    synthetic/hardware runtime-validated); Phase 6 adds role-aware per-zone
    BO accounting/quotas and zone-bound delegation quotas/binding (implemented,
    statically validated and synthetic/hardware runtime-validated); Phase 7
-   adds the `gate_h_perf` harness and `--perf`/`--igfx-perf` modes (implemented
-   and statically validated, baseline runs pending approval); remaining work
-   is independent suspend/resume, baseline recording/budgets and broader
-   stress/hostile-client acceptance.
+   adds the `gate_h_perf` harness and `--perf`/`--igfx-perf` modes (implemented,
+   statically validated and synthetic/hardware baseline runs passed twice;
+   baselines and target-specific budgets recorded in
+   `docs/gfx/performance-baselines.md`); remaining work is independent
+   suspend/resume and broader stress/hostile-client acceptance.
 7. **Gate I:** stabilize interfaces incrementally as evidence and consumers
    support it; publish supported matrices and recovery instructions.
 

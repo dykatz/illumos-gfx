@@ -169,7 +169,11 @@ the `--igfx` hardware cycle.
 `run-tests.sh --perf` (synthetic `vgfx`) or `run-tests.sh --igfx-perf` (live
 `igfx`).  It emits per-metric latency/throughput/CPU lines and a memory/event/
 queue summary; `GFX_PERF_ITERS` controls iterations.  Synthetic and hardware
-results are recorded separately in `docs/gfx/performance-baselines.md`.
+results are recorded separately in `docs/gfx/performance-baselines.md`,
+including the measured baselines and target-specific regression budgets.
+Approved synthetic and hardware perf runs passed twice each with
+`gate-h-perf: ok label=vgfx iters=100` and
+`gate-h-perf: ok label=igfx iters=100`.
 
 `gate_h_zone` runs in the temporary non-global zone created by
 `run-tests.sh --zones` or `--igfx --zones`.  It verifies role-aware
