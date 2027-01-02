@@ -32,6 +32,17 @@
 
 static uint64_t next_token = 0x5000;
 
+typedef struct display_cfg {
+	uint32_t	plane_id;
+	uint32_t	head_id;
+	uint32_t	connector_id;
+	uint32_t	mode_id;
+	uint32_t	width;
+	uint32_t	height;
+	uint64_t	stride;
+	uint64_t	bo_bytes;
+} display_cfg_t;
+
 static int
 expect_ok(int rv, const char *what)
 {
@@ -155,25 +166,111 @@ check_bad_role_power(int fd, const char *what)
 	return (0);
 }
 
+static int
+select_display_cfg(int fd, display_cfg_t *cfg, const char *what)
+{
+	gdi_ioc_display_topology_t topo;
+	gdi_ioc_display_modes_t modes;
+	const gdi_display_mode_desc_t *mode = NULL;
+	uint32_t i;
+	int connector = -1;
+	int head = -1;
+	int plane = -1;
+
+	(void) memset(cfg, 0, sizeof (*cfg));
+	(void) memset(&topo, 0, sizeof (topo));
+	(void) memset(&modes, 0, sizeof (modes));
+	if (expect_ok(gfx_display_topology(fd, &topo), what) != 0)
+		return (-1);
+	for (i = 0; i < topo.gdt_connector_count; i++) {
+		if (topo.gdt_connectors[i].gdcd_status ==
+		    GDI_DISPLAY_CONNECTOR_CONNECTED) {
+			connector = (int)topo.gdt_connectors[i].gdcd_id;
+			break;
+		}
+	}
+	if (connector < 0) {
+		(void) fprintf(stderr, "%s: no connected connector\n", what);
+		return (-1);
+	}
+	for (i = 0; i < topo.gdt_head_count; i++) {
+		if (topo.gdt_heads[i].gdhd_connector_id ==
+		    (uint32_t)connector) {
+			head = (int)topo.gdt_heads[i].gdhd_id;
+			break;
+		}
+	}
+	if (head < 0) {
+		(void) fprintf(stderr, "%s: no head for connector %d\n",
+		    what, connector);
+		return (-1);
+	}
+	for (i = 0; i < topo.gdt_plane_count; i++) {
+		if ((topo.gdt_planes[i].gdpd_flags &
+		    GDI_DISPLAY_PLANE_FLAG_PRIMARY) != 0 &&
+		    (topo.gdt_planes[i].gdpd_head_mask &
+		    (1U << head)) != 0) {
+			plane = (int)topo.gdt_planes[i].gdpd_id;
+			break;
+		}
+	}
+	if (plane < 0) {
+		(void) fprintf(stderr, "%s: no primary plane for head %d\n",
+		    what, head);
+		return (-1);
+	}
+	if (expect_ok(gfx_display_modes(fd, (uint32_t)connector, &modes),
+	    what) != 0)
+		return (-1);
+	if (modes.gdm_count == 0) {
+		(void) fprintf(stderr, "%s: no modes\n", what);
+		return (-1);
+	}
+	for (i = 0; i < modes.gdm_count; i++) {
+		if ((modes.gdm_modes[i].gdmd_flags &
+		    GDI_DISPLAY_MODE_FLAG_PREFERRED) != 0) {
+			mode = &modes.gdm_modes[i];
+			break;
+		}
+	}
+	if (mode == NULL)
+		mode = &modes.gdm_modes[0];
+	cfg->plane_id = (uint32_t)plane;
+	cfg->head_id = (uint32_t)head;
+	cfg->connector_id = (uint32_t)connector;
+	cfg->mode_id = mode->gdmd_id;
+	cfg->width = mode->gdmd_width;
+	cfg->height = mode->gdmd_height;
+	cfg->stride = (((uint64_t)cfg->width * 4ULL + 63ULL) & ~63ULL);
+	cfg->bo_bytes = cfg->stride * (uint64_t)cfg->height;
+	if (cfg->bo_bytes == 0) {
+		(void) fprintf(stderr, "%s: invalid mode\n", what);
+		return (-1);
+	}
+	return (0);
+}
+
 static void
-set_plane(gdi_ioc_display_commit_t *c, uint32_t handle)
+set_plane(gdi_ioc_display_commit_t *c, const display_cfg_t *cfg,
+    uint32_t handle)
 {
 	(void) memset(c, 0, sizeof (*c));
 	c->gdc_size = sizeof (*c);
 	c->gdc_version = GDI_DISPLAY_COMMIT_VERSION;
 	c->gdc_plane_count = 1;
-	c->gdc_planes[0].gdps_plane_id = 0;
-	c->gdc_planes[0].gdps_head_id = 0;
+	c->gdc_planes[0].gdps_plane_id = cfg->plane_id;
+	c->gdc_planes[0].gdps_head_id = cfg->head_id;
 	c->gdc_planes[0].gdps_format = GDI_FORMAT_XRGB8888;
 	c->gdc_planes[0].gdps_bo_handle = handle;
-	c->gdc_planes[0].gdps_width = 64;
-	c->gdc_planes[0].gdps_height = 64;
-	c->gdc_planes[0].gdps_stride = 256;
+	c->gdc_planes[0].gdps_width = cfg->width;
+	c->gdc_planes[0].gdps_height = cfg->height;
+	c->gdc_planes[0].gdps_stride = cfg->stride;
 	c->gdc_planes[0].gdps_offset = 0;
+	c->gdc_planes[0].gdps_mode_id = cfg->mode_id;
 	c->gdc_head_count = 1;
-	c->gdc_heads[0].gdhs_head_id = 0;
-	c->gdc_heads[0].gdhs_connector_id = 0;
-	c->gdc_heads[0].gdhs_mode_id = 0;
+	c->gdc_heads[0].gdhs_head_id = cfg->head_id;
+	c->gdc_heads[0].gdhs_connector_id = cfg->connector_id;
+	c->gdc_heads[0].gdhs_mode_id = cfg->mode_id;
 	c->gdc_heads[0].gdhs_bpc = 8;
 	c->gdc_heads[0].gdhs_color_space = GDI_COLOR_SPACE_RGB;
 	c->gdc_heads[0].gdhs_colorimetry = GDI_COLORIMETRY_BT709;
@@ -191,13 +288,14 @@ drop_commit(int fd, uint32_t commit, uint32_t cfence, uint32_t rfence)
 }
 
 static int
-commit_ok(int fd, uint32_t bo_handle, uint32_t *commitp,
-    uint32_t *cfencep, uint32_t *rfencep, const char *what)
+commit_ok(int fd, const display_cfg_t *cfg, uint32_t bo_handle,
+    uint32_t *commitp, uint32_t *cfencep, uint32_t *rfencep,
+    const char *what)
 {
 	gdi_ioc_display_commit_t c;
 	gdi_ioc_display_commit_query_t cq;
 
-	set_plane(&c, bo_handle);
+	set_plane(&c, cfg, bo_handle);
 	if (expect_ok(gfx_display_commit(fd, &c), what) != 0)
 		return (-1);
 	if (expect_ok(gfx_sync_wait_one(fd, c.gdc_completion_fence_handle, 0,
@@ -226,13 +324,14 @@ commit_ok(int fd, uint32_t bo_handle, uint32_t *commitp,
 }
 
 static int
-commit_fail_closed(int fd, uint32_t bo_handle, const char *what)
+commit_fail_closed(int fd, const display_cfg_t *cfg, uint32_t bo_handle,
+    const char *what)
 {
 	gdi_ioc_display_commit_t c;
 	gdi_ioc_display_commit_query_t cq;
 	int rv;
 
-	set_plane(&c, bo_handle);
+	set_plane(&c, cfg, bo_handle);
 	errno = 0;
 	rv = gfx_display_commit(fd, &c);
 	if (rv != 0) {
@@ -301,13 +400,14 @@ drain_events_until(int fd, uint32_t want, const char *what)
 }
 
 static int
-job_ok(int fd, const char *what)
+job_ok(int fd, uint32_t bo_handle, const char *what)
 {
 	gdi_ioc_job_submit_t js;
 	gdi_ioc_job_query_t jq;
 	int rc = -1;
 
 	(void) memset(&js, 0, sizeof (js));
+	js.gjs_bo_handle = bo_handle;
 	js.gjs_token = ++next_token;
 	if (expect_ok(gfx_job_submit(fd, &js), what) != 0)
 		return (-1);
@@ -328,13 +428,14 @@ out:
 }
 
 static int
-job_rejected(int fd, const char *what)
+job_rejected(int fd, uint32_t bo_handle, const char *what)
 {
 	gdi_ioc_job_submit_t js;
 	gdi_ioc_job_query_t jq;
 	int rc = -1;
 
 	(void) memset(&js, 0, sizeof (js));
+	js.gjs_bo_handle = bo_handle;
 	js.gjs_token = ++next_token;
 	if (expect_ok(gfx_job_submit(fd, &js), what) != 0)
 		return (-1);
@@ -356,10 +457,12 @@ out:
 }
 
 static int
-job_start_stuck(int fd, gdi_ioc_job_submit_t *js, const char *what)
+job_start_stuck(int fd, uint32_t bo_handle, gdi_ioc_job_submit_t *js,
+    const char *what)
 {
 	(void) memset(js, 0, sizeof (*js));
 	js->gjs_flags = GDI_JOB_FLAG_TEST_STUCK;
+	js->gjs_bo_handle = bo_handle;
 	js->gjs_token = ++next_token;
 	if (expect_ok(gfx_job_submit(fd, js), what) != 0)
 		return (-1);
@@ -400,7 +503,8 @@ run_pair(const char *label, const char *display_path, const char *render_path,
 {
 	gdi_ioc_provider_status_t bd, br;
 	gdi_ioc_display_owner_t owner;
-	gdi_ioc_bo_create_t bo;
+	gdi_ioc_bo_create_t bo, rbo;
+	display_cfg_t cfg;
 	gdi_ioc_display_stats_t ds;
 	gdi_ioc_job_submit_t stuck;
 	uint32_t commit = 0, cfence = 0, rfence = 0;
@@ -409,6 +513,7 @@ run_pair(const char *label, const char *display_path, const char *render_path,
 
 	(void) memset(&owner, 0, sizeof (owner));
 	(void) memset(&bo, 0, sizeof (bo));
+	(void) memset(&rbo, 0, sizeof (rbo));
 	(void) memset(&stuck, 0, sizeof (stuck));
 	d = open_node(display_path);
 	r = open_node(render_path);
@@ -424,14 +529,17 @@ run_pair(const char *label, const char *display_path, const char *render_path,
 	    br.gps_reason != GDI_ROLE_REASON_NONE)
 		goto out;
 	if (check_bad_role_power(d, "bad display role power") != 0 ||
-	    check_bad_role_power(r, "bad render role power") != 0)
+	    check_bad_role_power(r, "bad render role power") != 0 ||
+	    select_display_cfg(d, &cfg, "display config") != 0 ||
+	    expect_ok(gfx_bo_create(r, 4096ULL, NULL, 0, &rbo),
+	    "render BO") != 0)
 		goto out;
 	if (expect_ok(gfx_display_owner_acquire(d, 0, &owner),
 	    "owner acquire") != 0 ||
-	    expect_ok(gfx_bo_create(d, 64ULL * 64ULL * 4ULL, NULL, 0, &bo),
+	    expect_ok(gfx_bo_create(d, cfg.bo_bytes, NULL, 0, &bo),
 	    "display BO") != 0)
 		goto out;
-	if (commit_ok(d, bo.gbc_handle, &commit, &cfence, &rfence,
+	if (commit_ok(d, &cfg, bo.gbc_handle, &commit, &cfence, &rfence,
 	    "initial display commit") != 0)
 		goto out;
 	(void) memset(&ds, 0, sizeof (ds));
@@ -461,9 +569,10 @@ run_pair(const char *label, const char *display_path, const char *render_path,
 		goto out;
 	if (drain_events_until(d, GDI_DISPLAY_EVENT_SUSPEND,
 	    "display suspend event") != 0 ||
-	    commit_fail_closed(d, bo.gbc_handle,
+	    commit_fail_closed(d, &cfg, bo.gbc_handle,
 	    "display commit while suspended") != 0 ||
-	    job_ok(r, "render job while display suspended") != 0)
+	    job_ok(r, rbo.gbc_handle,
+	    "render job while display suspended") != 0)
 		goto out;
 	if (expect_enotsup) {
 		if (expect_errno(gfx_role_suspend(r, 0), ENOTSUP,
@@ -478,12 +587,12 @@ run_pair(const char *label, const char *display_path, const char *render_path,
 	    GDI_ROLE_REASON_NONE, &bd, "display resumed") != 0 ||
 	    drain_events_until(d, GDI_DISPLAY_EVENT_RESUME,
 	    "display resume event") != 0 ||
-	    commit_ok(d, bo.gbc_handle, NULL, NULL, NULL,
+	    commit_ok(d, &cfg, bo.gbc_handle, NULL, NULL, NULL,
 	    "display commit after resume") != 0)
 		goto out;
 
 	/* Suspend accelerator while display remains online. */
-	if (job_start_stuck(r, &stuck, "stuck job start") != 0)
+	if (job_start_stuck(r, rbo.gbc_handle, &stuck, "stuck job start") != 0)
 		goto out;
 	if (expect_ok(gfx_role_suspend(r, 0), "suspend render") != 0 ||
 	    check_state(r, GDI_NODE_RENDER, GDI_ROLE_STATE_SUSPENDED,
@@ -493,9 +602,9 @@ run_pair(const char *label, const char *display_path, const char *render_path,
 	    "display online after render suspend") != 0)
 		goto out;
 	if (job_finish_error(r, &stuck, "stuck job on suspend") != 0 ||
-	    commit_ok(d, bo.gbc_handle, NULL, NULL, NULL,
+	    commit_ok(d, &cfg, bo.gbc_handle, NULL, NULL, NULL,
 	    "display commit while render suspended") != 0 ||
-	    job_rejected(r, "render job while suspended") != 0)
+	    job_rejected(r, rbo.gbc_handle, "render job while suspended") != 0)
 		goto out;
 	if (expect_enotsup) {
 		if (expect_errno(gfx_role_suspend(d, 0), ENOTSUP,
@@ -508,7 +617,7 @@ run_pair(const char *label, const char *display_path, const char *render_path,
 	if (expect_ok(gfx_role_resume(r, 0), "resume render") != 0 ||
 	    check_state(r, GDI_NODE_RENDER, GDI_ROLE_STATE_ONLINE,
 	    GDI_ROLE_REASON_NONE, &br, "render resumed") != 0 ||
-	    job_ok(r, "render job after resume") != 0)
+	    job_ok(r, rbo.gbc_handle, "render job after resume") != 0)
 		goto out;
 
 	/* Idempotence. */
@@ -570,6 +679,8 @@ out:
 		drop_commit(d, commit, cfence, rfence);
 	if (bo.gbc_handle != 0 && d >= 0)
 		(void) gfx_bo_destroy(d, bo.gbc_handle);
+	if (rbo.gbc_handle != 0 && r >= 0)
+		(void) gfx_bo_destroy(r, rbo.gbc_handle);
 	if (owner.gdo_present != 0 && d >= 0)
 		(void) gfx_display_owner_release(d, &owner);
 	if (r >= 0)
@@ -585,6 +696,7 @@ run_display_only(const char *label, const char *display_path)
 	gdi_ioc_provider_status_t bd;
 	gdi_ioc_display_owner_t owner;
 	gdi_ioc_bo_create_t bo;
+	display_cfg_t cfg;
 	gdi_ioc_display_stats_t ds;
 	uint32_t commit = 0, cfence = 0, rfence = 0;
 	int d = -1;
@@ -600,12 +712,13 @@ run_display_only(const char *label, const char *display_path)
 	    bd.gps_state != GDI_ROLE_STATE_ONLINE ||
 	    bd.gps_reason != GDI_ROLE_REASON_NONE ||
 	    check_bad_role_power(d, "bad display-only role power") != 0 ||
+	    select_display_cfg(d, &cfg, "display-only config") != 0 ||
 	    expect_ok(gfx_display_owner_acquire(d, 0, &owner),
 	    "owner acquire") != 0)
 		goto out;
-	if (expect_ok(gfx_bo_create(d, 64ULL * 64ULL * 4ULL, NULL, 0, &bo),
+	if (expect_ok(gfx_bo_create(d, cfg.bo_bytes, NULL, 0, &bo),
 	    "display-only BO") != 0 ||
-	    commit_ok(d, bo.gbc_handle, &commit, &cfence, &rfence,
+	    commit_ok(d, &cfg, bo.gbc_handle, &commit, &cfence, &rfence,
 	    "display-only initial commit") != 0)
 		goto out;
 	if (expect_ok(gfx_role_suspend(d, 0), "display-only suspend") != 0 ||
@@ -619,12 +732,12 @@ run_display_only(const char *label, const char *display_path)
 	(void) memset(&ds, 0, sizeof (ds));
 	if (expect_ok(gfx_display_stats(d, &ds), "display-only stats") != 0 ||
 	    ds.gdst_active_scanouts != 0 ||
-	    commit_fail_closed(d, bo.gbc_handle,
+	    commit_fail_closed(d, &cfg, bo.gbc_handle,
 	    "display-only suspended commit") != 0 ||
 	    expect_ok(gfx_role_resume(d, 0), "display-only resume") != 0 ||
 	    check_state(d, GDI_NODE_DISPLAY, GDI_ROLE_STATE_ONLINE,
 	    GDI_ROLE_REASON_NONE, &bd, "display-only resumed") != 0 ||
-	    commit_ok(d, bo.gbc_handle, NULL, NULL, NULL,
+	    commit_ok(d, &cfg, bo.gbc_handle, NULL, NULL, NULL,
 	    "display-only commit after resume") != 0)
 		goto out;
 	(void) printf("gate-h-suspend: ok %s display independent\n", label);
