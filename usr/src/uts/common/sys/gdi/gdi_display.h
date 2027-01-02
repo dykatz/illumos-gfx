@@ -587,6 +587,8 @@ typedef struct gdi_ioc_display_lease {
 #define	GDI_DISPLAY_EVENT_LINK_CHANGED		8U
 #define	GDI_DISPLAY_EVENT_MODE_CHANGED		9U
 #define	GDI_DISPLAY_EVENT_TOPOLOGY_CHANGED	10U
+#define	GDI_DISPLAY_EVENT_SUSPEND		11U
+#define	GDI_DISPLAY_EVENT_RESUME		12U
 
 typedef struct gdi_display_event {
 	uint32_t gde_size;

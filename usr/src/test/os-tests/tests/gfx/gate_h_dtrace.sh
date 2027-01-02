@@ -103,7 +103,8 @@ check)
 		check_probes gdi \
 		    gdi-provider-register gdi-provider-state \
 		    gdi-provider-withdraw gdi-role-reset gdi-role-wedged \
-		    gdi-role-recovered gdi-domain-register \
+		    gdi-role-recovered gdi-role-suspend gdi-role-resume \
+		    gdi-domain-register \
 		    gdi-domain-withdraw gdi-bo-create gdi-bo-destroy \
 		    gdi-bo-export gdi-bo-import gdi-bo-map gdi-bo-unmap \
 		    gdi-vm-create gdi-vm-destroy gdi-vm-bind gdi-vm-unbind \

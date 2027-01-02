@@ -462,6 +462,8 @@ struct igfx_state {
 	uint32_t	is_display_power_wake_count;
 	uint32_t	is_power_bios_wells;
 	boolean_t	is_suspended;
+	boolean_t	is_accel_role_suspended;
+	boolean_t	is_display_role_suspended;
 	igfx_fw_blob_t	is_fw_dmc;
 	igfx_fw_dmc_t	is_fw_dmc_image;
 	boolean_t	is_fw_probe_ok;

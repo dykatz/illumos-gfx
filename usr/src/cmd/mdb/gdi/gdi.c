@@ -103,6 +103,8 @@ gdi_role_state_name(uint32_t state)
 		return ("WEDGED");
 	case GDI_ROLE_STATE_WITHDRAWN:
 		return ("WITHDRAWN");
+	case GDI_ROLE_STATE_RESUMING:
+		return ("RESUMING");
 	case GDI_ROLE_STATE_DEAD:
 		return ("DEAD");
 	default:

@@ -99,6 +99,8 @@ typedef struct vgfx_state {
 	vgfx_extra_domain_t vs_extra[VGFX_EXTRA_COUNT];
 	boolean_t vs_display_registered;
 	boolean_t vs_accel_registered;
+	boolean_t vs_display_suspended;
+	boolean_t vs_accel_suspended;
 	boolean_t vs_core_memory_registered;
 	boolean_t vs_display_memory_registered;
 	boolean_t vs_accel_memory_registered;
@@ -247,6 +249,10 @@ vgfx_job_submit(void *arg, uint64_t job_id, uint32_t engine,
 	if ((flags & GDI_JOB_FLAG_TEST_SUBMIT_FAIL) != 0)
 		return (EIO);
 	mutex_enter(&st->vs_lock);
+	if (st->vs_accel_suspended) {
+		mutex_exit(&st->vs_lock);
+		return (EIO);
+	}
 	vc = NULL;
 	for (i = 0; i < VGFX_MAX_COMPLETIONS; i++) {
 		if (st->vs_completions[i].vc_state == VGFX_SLOT_FREE) {
@@ -377,6 +383,10 @@ vgfx_display_schedule(vgfx_state_t *st, uint64_t commit_id, uint32_t flags,
 	clock_t ticks;
 
 	mutex_enter(&st->vs_lock);
+	if (st->vs_display_suspended) {
+		mutex_exit(&st->vs_lock);
+		return (EIO);
+	}
 	vdc = NULL;
 	for (i = 0; i < VGFX_MAX_DCOMPLETIONS; i++) {
 		if (st->vs_dcompletions[i].vdc_state == VGFX_SLOT_FREE) {
@@ -417,7 +427,8 @@ vgfx_display_validate(void *arg, const gdi_display_state_t *state)
 	uint32_t i;
 	uint32_t j;
 
-	(void) st;
+	if (st == NULL || st->vs_display_suspended)
+		return (EIO);
 	if (state == NULL || state->gds_head_count == 0 ||
 	    state->gds_head_count > GDI_DISPLAY_MAX_HEADS ||
 	    state->gds_plane_count == 0 ||
@@ -604,15 +615,85 @@ vgfx_display_disable_scanout(void *arg)
 static int
 vgfx_display_set_power(void *arg, uint32_t on)
 {
-	(void) arg;
+	vgfx_state_t *st = arg;
+
 	(void) on;
+	if (st == NULL)
+		return (EINVAL);
+	if (st->vs_display_suspended)
+		return (EIO);
 	return (0);
 }
 
 static int
 vgfx_display_reset(void *arg)
 {
-	(void) arg;
+	vgfx_state_t *st = arg;
+
+	if (st == NULL)
+		return (EINVAL);
+	if (st->vs_display_suspended)
+		return (EIO);
+	return (0);
+}
+
+static int
+vgfx_display_suspend(void *arg, uint32_t flags)
+{
+	vgfx_state_t *st = arg;
+
+	if (st == NULL)
+		return (EINVAL);
+	if ((flags & ~GDI_ROLE_POWER_FLAGS_MASK) != 0)
+		return (EINVAL);
+	mutex_enter(&st->vs_lock);
+	st->vs_display_suspended = B_TRUE;
+	mutex_exit(&st->vs_lock);
+	return (0);
+}
+
+static int
+vgfx_display_resume(void *arg, uint32_t flags)
+{
+	vgfx_state_t *st = arg;
+
+	if (st == NULL)
+		return (EINVAL);
+	if ((flags & ~GDI_ROLE_POWER_FLAGS_MASK) != 0)
+		return (EINVAL);
+	mutex_enter(&st->vs_lock);
+	st->vs_display_suspended = B_FALSE;
+	mutex_exit(&st->vs_lock);
+	return (0);
+}
+
+static int
+vgfx_accel_suspend(void *arg, uint32_t flags)
+{
+	vgfx_state_t *st = arg;
+
+	if (st == NULL)
+		return (EINVAL);
+	if ((flags & ~GDI_ROLE_POWER_FLAGS_MASK) != 0)
+		return (EINVAL);
+	mutex_enter(&st->vs_lock);
+	st->vs_accel_suspended = B_TRUE;
+	mutex_exit(&st->vs_lock);
+	return (0);
+}
+
+static int
+vgfx_accel_resume(void *arg, uint32_t flags)
+{
+	vgfx_state_t *st = arg;
+
+	if (st == NULL)
+		return (EINVAL);
+	if ((flags & ~GDI_ROLE_POWER_FLAGS_MASK) != 0)
+		return (EINVAL);
+	mutex_enter(&st->vs_lock);
+	st->vs_accel_suspended = B_FALSE;
+	mutex_exit(&st->vs_lock);
 	return (0);
 }
 
@@ -658,6 +739,8 @@ vgfx_display_audio_enable(void *arg, uint32_t connector_id,
 
 	if (st == NULL || config == NULL)
 		return (EINVAL);
+	if (st->vs_display_suspended)
+		return (EIO);
 	if (connector_id != 0)
 		return (ENOENT);
 	if ((config->gac_flags & GDI_AUDIO_CONFIG_FLAG_TEST_FAIL_ENABLE) != 0)
@@ -681,6 +764,8 @@ vgfx_display_audio_disable(void *arg, uint32_t connector_id, uint32_t flags)
 
 	if (st == NULL)
 		return (EINVAL);
+	if (st->vs_display_suspended)
+		return (EIO);
 	if (connector_id != 0)
 		return (ENOENT);
 	if ((flags & GDI_AUDIO_DISABLE_FLAG_TEST_FAIL) != 0)
@@ -1048,6 +1133,8 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_display_ops.gdo_get_audio = vgfx_display_get_audio;
 	st->vs_display_ops.gdo_audio_enable = vgfx_display_audio_enable;
 	st->vs_display_ops.gdo_audio_disable = vgfx_display_audio_disable;
+	st->vs_display_ops.gdo_suspend = vgfx_display_suspend;
+	st->vs_display_ops.gdo_resume = vgfx_display_resume;
 
 	st->vs_display_provider.gdp_size = sizeof (gdi_display_provider_t);
 	st->vs_display_provider.gdp_version = GDI_DISPLAY_PROVIDER_VERSION;
@@ -1095,6 +1182,8 @@ vgfx_init_descriptors(vgfx_state_t *st, int instance)
 	st->vs_ops.gao_submit = vgfx_job_submit;
 	st->vs_ops.gao_submit_job = vgfx_job_submit_job;
 	st->vs_ops.gao_cancel = vgfx_job_cancel;
+	st->vs_ops.gao_suspend = vgfx_accel_suspend;
+	st->vs_ops.gao_resume = vgfx_accel_resume;
 
 	st->vs_accel_provider.gac_size = sizeof (gdi_accel_provider_t);
 	st->vs_accel_provider.gac_version = GDI_ACCEL_PROVIDER_VERSION;
@@ -1251,6 +1340,8 @@ vgfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		return (DDI_FAILURE);
 	}
 	st->vs_dip = dip;
+	st->vs_display_suspended = B_FALSE;
+	st->vs_accel_suspended = B_FALSE;
 	mutex_init(&st->vs_lock, NULL, MUTEX_DRIVER, NULL);
 	cv_init(&st->vs_cv, NULL, CV_DEFAULT, NULL);
 	(void) memset(st->vs_completions, 0, sizeof (st->vs_completions));

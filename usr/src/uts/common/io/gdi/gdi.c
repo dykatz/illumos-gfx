@@ -305,6 +305,7 @@ static int gdi_ioc_display_topology(dev_t, intptr_t, int);
 static int gdi_ioc_display_modes(dev_t, intptr_t, int);
 static int gdi_ioc_display_audio(dev_t, intptr_t, int);
 static int gdi_ioc_display_stats(dev_t, intptr_t, int);
+static int gdi_ioc_role_power(dev_t, intptr_t, int, cred_t *, boolean_t);
 static int gdi_ioc_display_owner_acquire(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_release(dev_t, intptr_t, int);
 static int gdi_ioc_display_owner_query(dev_t, intptr_t, int);
@@ -1118,7 +1119,7 @@ static boolean_t
 gdi_role_state_transition_valid(uint32_t old, uint32_t new)
 {
 	if (new < GDI_ROLE_STATE_INITIALIZING ||
-	    new > GDI_ROLE_STATE_DEAD)
+	    new > GDI_ROLE_STATE_RESUMING)
 		return (B_FALSE);
 	if (old == new)
 		return (B_TRUE);
@@ -1135,6 +1136,10 @@ gdi_role_state_transition_valid(uint32_t old, uint32_t new)
 		    new == GDI_ROLE_STATE_WEDGED ||
 		    new == GDI_ROLE_STATE_WITHDRAWN);
 	case GDI_ROLE_STATE_SUSPENDED:
+		return (new == GDI_ROLE_STATE_RESUMING ||
+		    new == GDI_ROLE_STATE_WEDGED ||
+		    new == GDI_ROLE_STATE_WITHDRAWN);
+	case GDI_ROLE_STATE_RESUMING:
 		return (new == GDI_ROLE_STATE_ONLINE ||
 		    new == GDI_ROLE_STATE_WEDGED ||
 		    new == GDI_ROLE_STATE_WITHDRAWN);
@@ -1153,6 +1158,50 @@ gdi_role_state_transition_valid(uint32_t old, uint32_t new)
 		return (B_FALSE);
 	default:
 		return (B_FALSE);
+	}
+}
+
+static boolean_t
+gdi_display_has_activity_locked(gdi_provider_inst_t *p)
+{
+	gdi_display_commit_t *commit;
+
+	if (p->gpi_scanout_count != 0)
+		return (B_TRUE);
+	for (commit = list_head(&gdi_display_commits); commit != NULL;
+	    commit = list_next(&gdi_display_commits, commit)) {
+		if (commit->gdc_provider != p)
+			continue;
+		if (commit->gdc_state == GDI_DISPLAY_STATE_PENDING ||
+		    commit->gdc_state == GDI_DISPLAY_STATE_ACTIVE)
+			return (B_TRUE);
+	}
+	return (B_FALSE);
+}
+
+static boolean_t
+gdi_accel_has_active_provider_jobs_locked(gdi_provider_inst_t *p)
+{
+	gdi_job_t *job;
+
+	for (job = list_head(&gdi_jobs); job != NULL;
+	    job = list_next(&gdi_jobs, job)) {
+		if (job->gjb_provider == p && job->gjb_provider_active)
+			return (B_TRUE);
+	}
+	return (B_FALSE);
+}
+
+static void
+gdi_role_quiesce_locked(gdi_provider_inst_t *p)
+{
+	if (p->gpi_role == GDI_PROVIDER_ROLE_DISPLAY) {
+		gdi_display_commits_terminalize_provider_locked(p);
+		(void) gdi_display_scanout_release_locked(p, B_TRUE);
+		gdi_display_event_post_locked(p,
+		    GDI_DISPLAY_EVENT_SUSPEND, 0, 0, 0);
+	} else if (p->gpi_role == GDI_PROVIDER_ROLE_ACCEL) {
+		gdi_jobs_terminalize_provider_locked(p);
 	}
 }
 
@@ -1260,6 +1309,23 @@ gdi_provider_role_event_locked(gdi_provider_inst_t *p, uint32_t type,
 		    p->gpi_role_reason, p->gpi_role_engine,
 		    p->gpi_role_generation);
 	}
+	if (p->gpi_role_state == GDI_ROLE_STATE_SUSPENDED &&
+	    old_state != GDI_ROLE_STATE_SUSPENDED) {
+		GDI_SDT5(role__suspend, p->gpi_role, p->gpi_instance,
+		    p->gpi_role_reason, p->gpi_role_engine,
+		    p->gpi_role_generation);
+		if (type == GDI_PROVIDER_EVENT_STATE)
+			gdi_role_quiesce_locked(p);
+	}
+	if (p->gpi_role_state == GDI_ROLE_STATE_ONLINE &&
+	    old_state == GDI_ROLE_STATE_RESUMING) {
+		GDI_SDT5(role__resume, p->gpi_role, p->gpi_instance,
+		    p->gpi_role_reason, p->gpi_role_engine,
+		    p->gpi_role_generation);
+		if (p->gpi_role == GDI_PROVIDER_ROLE_DISPLAY)
+			gdi_display_event_post_locked(p,
+			    GDI_DISPLAY_EVENT_RESUME, 0, 0, 0);
+	}
 	return (0);
 }
 
@@ -1333,6 +1399,8 @@ gdi_accel_ops_validate(const gdi_accel_ops_t *ops, void *priv)
 	    ops->gao_vm_destroy != NULL && ops->gao_vm_bind != NULL &&
 	    ops->gao_vm_unbind != NULL);
 	if (any_vm && !all_vm)
+		return (EINVAL);
+	if ((ops->gao_suspend == NULL) != (ops->gao_resume == NULL))
 		return (EINVAL);
 	return (0);
 }
@@ -1483,6 +1551,8 @@ gdi_display_ops_validate(const gdi_display_ops_t *ops, void *priv)
 		return (EINVAL);
 	if ((ops->gdo_audio_enable != NULL ||
 	    ops->gdo_audio_disable != NULL) && ops->gdo_get_audio == NULL)
+		return (EINVAL);
+	if ((ops->gdo_suspend == NULL) != (ops->gdo_resume == NULL))
 		return (EINVAL);
 	return (0);
 }
@@ -5791,6 +5861,11 @@ gdi_ioc_accel_reset(dev_t dev, intptr_t arg, int mode)
 		mutex_exit(&gdi_lock);
 		return (ENXIO);
 	}
+	if (op->go_provider->gpi_role_state == GDI_ROLE_STATE_SUSPENDED ||
+	    op->go_provider->gpi_role_state == GDI_ROLE_STATE_RESUMING) {
+		mutex_exit(&gdi_lock);
+		return (EIO);
+	}
 	if (!gdi_open_has_delegation_locked(op, op->go_provider,
 	    GDI_DELEGATION_CAP_RESET)) {
 		mutex_exit(&gdi_lock);
@@ -8001,6 +8076,11 @@ gdi_ioc_display_owner_release(dev_t dev, intptr_t arg, int mode)
 		return (error);
 	}
 	p = op->go_provider;
+	if (p->gpi_role_state == GDI_ROLE_STATE_SUSPENDED ||
+	    p->gpi_role_state == GDI_ROLE_STATE_RESUMING) {
+		mutex_exit(&gdi_lock);
+		return (EIO);
+	}
 	if (p->gpi_display_owner != op) {
 		mutex_exit(&gdi_lock);
 		return (EACCES);
@@ -9255,6 +9335,11 @@ gdi_ioc_display_set_power(dev_t dev, intptr_t arg, int mode)
 		return (error);
 	}
 	p = op->go_provider;
+	if (p->gpi_role_state == GDI_ROLE_STATE_SUSPENDED ||
+	    p->gpi_role_state == GDI_ROLE_STATE_RESUMING) {
+		mutex_exit(&gdi_lock);
+		return (EIO);
+	}
 	if (p->gpi_display_owner != op) {
 		mutex_exit(&gdi_lock);
 		return (EACCES);
@@ -9330,6 +9415,11 @@ gdi_ioc_display_reset(dev_t dev, intptr_t arg, int mode)
 		return (error);
 	}
 	p = op->go_provider;
+	if (p->gpi_role_state == GDI_ROLE_STATE_SUSPENDED ||
+	    p->gpi_role_state == GDI_ROLE_STATE_RESUMING) {
+		mutex_exit(&gdi_lock);
+		return (EIO);
+	}
 	if (p->gpi_display_owner != op) {
 		mutex_exit(&gdi_lock);
 		return (EACCES);
@@ -10578,6 +10668,136 @@ gdi_ioc_import_common(dev_t dev, intptr_t arg, int mode)
 }
 
 static int
+gdi_ioc_role_power(dev_t dev, intptr_t arg, int mode, cred_t *cr,
+    boolean_t suspend)
+{
+	gdi_ioc_role_power_t ent;
+	gdi_open_t *op;
+	gdi_provider_inst_t *p;
+	int error = 0;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.grp_size != sizeof (ent) ||
+	    ent.grp_version != GDI_ROLE_POWER_VERSION ||
+	    (ent.grp_flags & ~GDI_ROLE_POWER_FLAGS_MASK) != 0 ||
+	    ent.grp_reserved0 != 0 || ent.grp_reserved1 != 0)
+		return (EINVAL);
+	if (drv_priv(cr) != 0)
+		return (EACCES);
+
+	mutex_enter(&gdi_lock);
+	op = gdi_open_find_locked(getminor(dev));
+	if (op == NULL || op->go_provider == NULL ||
+	    op->go_provider->gpi_withdrawn) {
+		mutex_exit(&gdi_lock);
+		return (ENXIO);
+	}
+	p = op->go_provider;
+	if (suspend) {
+		if (p->gpi_role_state == GDI_ROLE_STATE_SUSPENDED) {
+			mutex_exit(&gdi_lock);
+			return (0);
+		}
+		if (p->gpi_role_state != GDI_ROLE_STATE_ONLINE) {
+			error = (p->gpi_role_state == GDI_ROLE_STATE_WEDGED ||
+			    p->gpi_role_state == GDI_ROLE_STATE_DEAD) ?
+			    EIO : EBUSY;
+			mutex_exit(&gdi_lock);
+			return (error);
+		}
+		if (p->gpi_role == GDI_PROVIDER_ROLE_DISPLAY) {
+			if (p->gpi_has_display_ops &&
+			    p->gpi_display_ops.gdo_suspend != NULL) {
+				error = p->gpi_display_ops.gdo_suspend(
+				    p->gpi_display_priv, ent.grp_flags);
+			} else if (gdi_display_has_activity_locked(p)) {
+				if (p->gpi_has_display_ops &&
+				    p->gpi_display_ops.gdo_disable_scanout !=
+				    NULL) {
+					gdi_display_ops_t *dops =
+					    &p->gpi_display_ops;
+
+					error = dops->gdo_disable_scanout(
+					    p->gpi_display_priv);
+				} else {
+					mutex_exit(&gdi_lock);
+					return (ENOTSUP);
+				}
+			}
+		} else if (p->gpi_role == GDI_PROVIDER_ROLE_ACCEL) {
+			if (p->gpi_has_ops &&
+			    p->gpi_ops.gao_suspend != NULL) {
+				error = p->gpi_ops.gao_suspend(
+				    p->gpi_priv, ent.grp_flags);
+			} else if (gdi_accel_has_active_provider_jobs_locked(
+			    p)) {
+				mutex_exit(&gdi_lock);
+				return (ENOTSUP);
+			}
+		}
+		if (error == ENOTSUP) {
+			mutex_exit(&gdi_lock);
+			return (ENOTSUP);
+		}
+		if (error != 0) {
+			(void) gdi_provider_role_event_locked(p,
+			    GDI_PROVIDER_EVENT_WEDGED,
+			    GDI_ROLE_STATE_WEDGED,
+			    GDI_ROLE_REASON_SUSPEND_FAILED,
+			    GDI_ROLE_ENGINE_NONE);
+			mutex_exit(&gdi_lock);
+			return (EIO);
+		}
+		error = gdi_provider_role_event_locked(p,
+		    GDI_PROVIDER_EVENT_STATE, GDI_ROLE_STATE_SUSPENDED,
+		    GDI_ROLE_REASON_SUSPEND, GDI_ROLE_ENGINE_NONE);
+		mutex_exit(&gdi_lock);
+		return (error);
+	}
+
+	if (p->gpi_role_state == GDI_ROLE_STATE_ONLINE) {
+		mutex_exit(&gdi_lock);
+		return (0);
+	}
+	if (p->gpi_role_state != GDI_ROLE_STATE_SUSPENDED) {
+		error = (p->gpi_role_state == GDI_ROLE_STATE_RESUMING) ?
+		    EBUSY : EIO;
+		mutex_exit(&gdi_lock);
+		return (error);
+	}
+	error = gdi_provider_role_event_locked(p,
+	    GDI_PROVIDER_EVENT_STATE, GDI_ROLE_STATE_RESUMING,
+	    GDI_ROLE_REASON_RESUME, GDI_ROLE_ENGINE_NONE);
+	if (error != 0) {
+		mutex_exit(&gdi_lock);
+		return (error);
+	}
+	if (p->gpi_role == GDI_PROVIDER_ROLE_DISPLAY &&
+	    p->gpi_has_display_ops &&
+	    p->gpi_display_ops.gdo_resume != NULL) {
+		error = p->gpi_display_ops.gdo_resume(
+		    p->gpi_display_priv, ent.grp_flags);
+	} else if (p->gpi_role == GDI_PROVIDER_ROLE_ACCEL &&
+	    p->gpi_has_ops && p->gpi_ops.gao_resume != NULL) {
+		error = p->gpi_ops.gao_resume(p->gpi_priv,
+		    ent.grp_flags);
+	}
+	if (error != 0) {
+		(void) gdi_provider_role_event_locked(p,
+		    GDI_PROVIDER_EVENT_WEDGED, GDI_ROLE_STATE_WEDGED,
+		    GDI_ROLE_REASON_RESUME_FAILED, GDI_ROLE_ENGINE_NONE);
+		mutex_exit(&gdi_lock);
+		return (EIO);
+	}
+	error = gdi_provider_role_event_locked(p,
+	    GDI_PROVIDER_EVENT_STATE, GDI_ROLE_STATE_ONLINE,
+	    GDI_ROLE_REASON_NONE, GDI_ROLE_ENGINE_NONE);
+	mutex_exit(&gdi_lock);
+	return (error);
+}
+
+static int
 gdi_ioc_provider_status(dev_t dev, intptr_t arg, int mode)
 {
 	gdi_ioc_provider_status_t ent;
@@ -10742,6 +10962,10 @@ gdi_gfx_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gdi_ioc_accel_delegation_destroy(dev, arg, mode));
 	if (cmd == GDI_IOC_PROVIDER_STATUS)
 		return (gdi_ioc_provider_status(dev, arg, mode));
+	if (cmd == GDI_IOC_ROLE_SUSPEND)
+		return (gdi_ioc_role_power(dev, arg, mode, cr, B_TRUE));
+	if (cmd == GDI_IOC_ROLE_RESUME)
+		return (gdi_ioc_role_power(dev, arg, mode, cr, B_FALSE));
 	if (cmd != GDI_IOC_QUERY && cmd != GDI_IOC_DISPLAY_QUERY &&
 	    cmd != GDI_IOC_ACCEL_QUERY)
 		return (ENOTTY);

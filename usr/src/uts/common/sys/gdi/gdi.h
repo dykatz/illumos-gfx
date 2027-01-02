@@ -53,6 +53,7 @@ typedef struct gdi_ioc_query {
 #define	GDI_ROLE_STATE_WEDGED		5U
 #define	GDI_ROLE_STATE_WITHDRAWN	6U
 #define	GDI_ROLE_STATE_DEAD		7U
+#define	GDI_ROLE_STATE_RESUMING		8U
 
 #define	GDI_ROLE_REASON_NONE			0U
 #define	GDI_ROLE_REASON_RESET_FAILED		1U
@@ -67,6 +68,8 @@ typedef struct gdi_ioc_query {
 #define	GDI_ROLE_REASON_RECOVERED		10U
 #define	GDI_ROLE_REASON_OPERATOR		11U
 #define	GDI_ROLE_REASON_REPEATED_RESET		12U
+#define	GDI_ROLE_REASON_SUSPEND_FAILED		13U
+#define	GDI_ROLE_REASON_RESUME_FAILED		14U
 
 #define	GDI_ROLE_ENGINE_NONE		0xffffffffU
 
@@ -92,5 +95,27 @@ typedef struct gdi_ioc_provider_status {
 } gdi_ioc_provider_status_t;
 
 #define	GDI_IOC_PROVIDER_STATUS	_IOWR('G', 0x03, gdi_ioc_provider_status_t)
+
+/*
+ * Role-scoped suspend/resume control.  The ioctl applies to the role of the
+ * node opened (display or accelerator).  Providers may supply optional
+ * suspend/resume callbacks; unsupported shared-power combinations fail with
+ * ENOTSUP while leaving the role ONLINE.  A successful suspend quiesces core
+ * objects bound to the role and rejects new work until resume completes.
+ */
+#define	GDI_ROLE_POWER_VERSION		1
+#define	GDI_ROLE_POWER_FLAG_NONE	0U
+#define	GDI_ROLE_POWER_FLAGS_MASK	0U
+
+typedef struct gdi_ioc_role_power {
+	uint32_t grp_size;
+	uint32_t grp_version;
+	uint32_t grp_flags;
+	uint32_t grp_reserved0;
+	uint64_t grp_reserved1;
+} gdi_ioc_role_power_t;
+
+#define	GDI_IOC_ROLE_SUSPEND	_IOW('G', 0x04, gdi_ioc_role_power_t)
+#define	GDI_IOC_ROLE_RESUME	_IOW('G', 0x05, gdi_ioc_role_power_t)
 
 #endif /* _SYS_GDI_GDI_H */

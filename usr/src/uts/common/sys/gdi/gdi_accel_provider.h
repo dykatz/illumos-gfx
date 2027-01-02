@@ -13,10 +13,10 @@
 #include <sys/gdi/gdi_provider.h>
 #include <sys/gdi/gdi_accel.h>
 
-#define	GDI_ACCEL_PROVIDER_VERSION	6
+#define	GDI_ACCEL_PROVIDER_VERSION	7
 #define	GDI_ACCEL_MAX_ENGINES		4
 #define	GDI_ENGINE_DESC_VERSION		1
-#define	GDI_ACCEL_OPS_VERSION		4
+#define	GDI_ACCEL_OPS_VERSION		5
 
 /*
  * Provider flags.  A provider may advertise UNPRIVILEGED_SUBMIT only when
@@ -121,6 +121,15 @@ typedef struct gdi_accel_job_desc {
  * 0 only after the provider has quiesced/reset its engine; nonzero keeps core
  * jobs and storage active so failed reset is never reported as quiescence.
  * Providers without gao_reset keep the core's controlled reset behavior.
+ *
+ * Optional gao_suspend and gao_resume (either both or none) are invoked with
+ * the core lock held for role-scoped suspend/resume and must not sleep or
+ * call core entry points.  gao_suspend returns 0 only after the provider has
+ * quiesced the accelerator role; ENOTSUP means the requested shared-power
+ * combination is unsupported and leaves the role ONLINE; any other nonzero
+ * return marks the role WEDGED without releasing storage.  gao_resume
+ * returns 0 only after the role can accept work again; nonzero wedges the
+ * role.
  */
 typedef struct gdi_accel_ops {
 	uint32_t gao_size;
@@ -140,6 +149,8 @@ typedef struct gdi_accel_ops {
 	int (*gao_vm_unbind)(void *gao_priv, uint64_t vm_id,
 	    uint64_t va, uint64_t length);
 	int (*gao_reset)(void *gao_priv, uint32_t flags);
+	int (*gao_suspend)(void *gao_priv, uint32_t flags);
+	int (*gao_resume)(void *gao_priv, uint32_t flags);
 } gdi_accel_ops_t;
 
 typedef struct gdi_accel_provider {

@@ -70,6 +70,7 @@ IGFX_VISUAL=0
 IGFX_CONSOLE_FAULT_ONLY=0
 PERF_ONLY=0
 IGFX_PERF_ONLY=0
+IGFX_SUSPEND_ONLY=0
 GFX_PERF_ITERS=${GFX_PERF_ITERS:-100}
 export GFX_PERF_ITERS
 IGFX_ZONE_ONLY=0
@@ -101,6 +102,7 @@ usage()
 	print "       $0 --igfx-console-fault"
 	print "       $0 --igfx-firmware"
 	print "       $0 --igfx-power"
+	print "       $0 --igfx-suspend"
 	print ""
 	print "Without --igfx, build the tree, load synthetic modules and run the"
 	print "synthetic conformance suite."
@@ -118,6 +120,9 @@ usage()
 	print "With --perf, run the synthetic performance measurement harness."
 	print "With --igfx-perf, attach igfx and run the hardware performance harness."
 	print "  GFX_PERF_ITERS    measurement iterations (default $GFX_PERF_ITERS)"
+	print ""
+	print "With --igfx-suspend, attach igfx (combined and display-only) and run"
+	print "the dedicated independent role suspend/resume hardware test."
 	print ""
 	print "With --igfx-firmware, install the vendored firmware temporarily,"
 	print "attach igfx with bringup_firmware=1 only, verify firmware load,"
@@ -428,7 +433,10 @@ cleanup()
 	fi
 	rm -f "$TESTDIR/gate_h_perf" \
 	    "$TESTDIR/gate_h_perf.o" \
-	    "$TESTDIR/gate_h_perf.d"
+	    "$TESTDIR/gate_h_perf.d" \
+	    "$TESTDIR/gate_h_suspend" \
+	    "$TESTDIR/gate_h_suspend.o" \
+	    "$TESTDIR/gate_h_suspend.d"
 	if [ -n "$TMPENV" ]; then
 		rm -f "$TMPENV"
 	fi
@@ -946,6 +954,9 @@ run_synthetic_tests()
 	run_test "$TESTDIR/gate_e_leases" "$@"
 	run_test "$TESTDIR/gate_e_authority" "$@"
 	run_test "$TESTDIR/gate_h_role_state" "$@"
+	run_test "$TESTDIR/gate_h_suspend" vgfx \
+	    "${1:-/dev/gfx/display0}" "${2:-/dev/gfx/render0}" \
+	    "${3:-/dev/gfx/display1}" "${4:-/dev/gfx/render1}"
 	run_test "$TESTDIR/gate_h_mdb.sh" check gdi
 	run_test "$TESTDIR/gate_f_igfx_edid"
 	run_test "$TESTDIR/gate_f_igfx_firmware"
@@ -2137,6 +2148,11 @@ while [ "$#" -gt 0 ]; do
 		IGFX_PERF_ONLY=1
 		shift
 		;;
+	--igfx-suspend)
+		IGFX_MODE=1
+		IGFX_SUSPEND_ONLY=1
+		shift
+		;;
 	--igfx-firmware)
 		IGFX_MODE=1
 		IGFX_FIRMWARE_ONLY=1
@@ -2209,6 +2225,20 @@ elif [ "$IGFX_PERF_ONLY" -eq 1 ]; then
 	igfx_setup
 	run_test "$TESTDIR/gate_h_perf" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE" igfx
+	igfx_cleanup
+elif [ "$IGFX_SUSPEND_ONLY" -eq 1 ]; then
+	if [ "$HAVE_PRIV" -ne 1 ]; then
+		print -u2 "Root or pfexec authority is required for --igfx-suspend."
+		exit 1
+	fi
+	igfx_setup
+	run_test "$TESTDIR/gate_h_suspend" igfx "$IGFX_DISPLAY_NODE" \
+	    "$IGFX_RENDER_NODE"
+	igfx_cleanup
+	IGFX_RENDER_NODE=
+	IGFX_DISPLAY_NODE=
+	igfx_setup display-only
+	run_test "$TESTDIR/gate_h_suspend" igfx-display "$IGFX_DISPLAY_NODE"
 	igfx_cleanup
 elif [ "$IGFX_ZONE_ONLY" -eq 1 ]; then
 	if [ "$HAVE_PRIV" -ne 1 ]; then

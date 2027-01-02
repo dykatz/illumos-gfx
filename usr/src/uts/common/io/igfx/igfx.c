@@ -363,6 +363,10 @@ igfx_gt_irq_clear_bank(igfx_state_t *st, uint32_t bank)
 static int igfx_accel_submit_job(void *, const gdi_accel_job_desc_t *);
 static void igfx_accel_cancel(void *, uint64_t);
 static int igfx_accel_reset(void *, uint32_t);
+static int igfx_accel_suspend(void *, uint32_t);
+static int igfx_accel_resume(void *, uint32_t);
+static int igfx_display_suspend(void *, uint32_t);
+static int igfx_display_resume(void *, uint32_t);
 static void igfx_job_worker(void *);
 static void igfx_irq_worker(void *);
 static uint_t igfx_intr_handler(caddr_t, caddr_t);
@@ -1279,6 +1283,10 @@ igfx_event_reason_code(const char *reason)
 		return (GDI_ROLE_REASON_OPERATOR);
 	if (strstr(reason, "timeout") != NULL)
 		return (GDI_ROLE_REASON_TIMEOUT);
+	if (strstr(reason, "suspend") != NULL)
+		return (GDI_ROLE_REASON_SUSPEND_FAILED);
+	if (strstr(reason, "resume") != NULL)
+		return (GDI_ROLE_REASON_RESUME_FAILED);
 	if (strstr(reason, "stop") != NULL)
 		return (GDI_ROLE_REASON_ENGINE_STOP_FAILED);
 	if (strstr(reason, "test") != NULL)
@@ -1985,6 +1993,10 @@ igfx_accel_reset(void *arg, uint32_t flags)
 	if (st == NULL || (flags & ~GDI_RESET_FLAGS_MASK) != 0)
 		return (EINVAL);
 	mutex_enter(&st->is_job_lock);
+	if (st->is_accel_role_suspended) {
+		mutex_exit(&st->is_job_lock);
+		return (EIO);
+	}
 	for (job = list_head(&st->is_jobs); job != NULL;
 	    job = list_next(&st->is_jobs, job)) {
 		job->ij_canceled = B_TRUE;
@@ -2057,6 +2069,91 @@ igfx_accel_reset(void *arg, uint32_t flags)
 	    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_ONLINE,
 	    GDI_ROLE_REASON_NONE, IGFX_ENGINE_NONE,
 	    GDI_PROVIDER_EVENT_FLAG_NOTIFY_ONLY);
+	return (0);
+}
+
+static int
+igfx_accel_suspend(void *arg, uint32_t flags)
+{
+	igfx_state_t *st = arg;
+	igfx_job_t *job;
+	uint32_t e;
+	int rc = 0;
+
+	if (st == NULL || (flags & ~GDI_ROLE_POWER_FLAGS_MASK) != 0)
+		return (EINVAL);
+	mutex_enter(&st->is_job_lock);
+	if (st->is_suspended || st->is_wedged) {
+		mutex_exit(&st->is_job_lock);
+		return (EIO);
+	}
+	if (st->is_accel_role_suspended) {
+		mutex_exit(&st->is_job_lock);
+		return (0);
+	}
+	if (st->is_display_role_suspended) {
+		mutex_exit(&st->is_job_lock);
+		return (ENOTSUP);
+	}
+	for (job = list_head(&st->is_jobs); job != NULL;
+	    job = list_next(&st->is_jobs, job))
+		job->ij_canceled = B_TRUE;
+	cv_broadcast(&st->is_job_cv);
+	mutex_exit(&st->is_job_lock);
+
+	for (e = 0; e < IGFX_ENGINE_COUNT; e++)
+		mutex_enter(&st->is_engine_lock[e]);
+	mutex_enter(&st->is_gt_lock);
+	if (igfx_fw_hold_all(st) != 0) {
+		rc = -1;
+	} else {
+		for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
+			rc = igfx_engine_stop_gt_locked(st, e, B_TRUE);
+			if (rc != 0)
+				break;
+		}
+		igfx_fw_release_all(st);
+	}
+	mutex_exit(&st->is_gt_lock);
+	for (e = IGFX_ENGINE_COUNT; e > 0; e--)
+		mutex_exit(&st->is_engine_lock[e - 1]);
+	if (rc != 0) {
+		igfx_mark_wedged_flags(st, IGFX_ENGINE_NONE,
+		    "accelerator suspend engine stop failed",
+		    GDI_PROVIDER_EVENT_FLAG_NOTIFY_ONLY);
+		cmn_err(CE_WARN, "igfx: accelerator role suspend failed");
+		return (EIO);
+	}
+	mutex_enter(&st->is_job_lock);
+	st->is_accel_role_suspended = B_TRUE;
+	mutex_exit(&st->is_job_lock);
+	cmn_err(CE_NOTE, "igfx: accelerator role suspended");
+	return (0);
+}
+
+static int
+igfx_accel_resume(void *arg, uint32_t flags)
+{
+	igfx_state_t *st = arg;
+
+	if (st == NULL || (flags & ~GDI_ROLE_POWER_FLAGS_MASK) != 0)
+		return (EINVAL);
+	mutex_enter(&st->is_job_lock);
+	if (st->is_suspended || st->is_wedged) {
+		mutex_exit(&st->is_job_lock);
+		return (EIO);
+	}
+	if (!st->is_accel_role_suspended) {
+		mutex_exit(&st->is_job_lock);
+		return (0);
+	}
+	if (st->is_display_role_suspended) {
+		mutex_exit(&st->is_job_lock);
+		return (ENOTSUP);
+	}
+	st->is_accel_role_suspended = B_FALSE;
+	mutex_exit(&st->is_job_lock);
+	cmn_err(CE_NOTE, "igfx: accelerator role resumed");
 	return (0);
 }
 
@@ -4001,7 +4098,7 @@ igfx_display_power_idle_locked(igfx_state_t *st)
 static int
 igfx_display_power_get_locked(igfx_state_t *st)
 {
-	if (st->is_suspended)
+	if (st->is_suspended || st->is_display_role_suspended)
 		return (-1);
 	if (igfx_display_power_wake_locked(st) != 0)
 		return (-1);
@@ -4052,7 +4149,9 @@ igfx_power(dev_info_t *dip, int component, int level)
 		return (DDI_FAILURE);
 	if (component == 1 && !st->is_display_enabled)
 		return (DDI_FAILURE);
-	if (st->is_suspended)
+	if (st->is_suspended ||
+	    (component == 0 && st->is_accel_role_suspended) ||
+	    (component == 1 && st->is_display_role_suspended))
 		return (DDI_FAILURE);
 	if (component == 0) {
 		if (level == 0) {
@@ -5681,7 +5780,7 @@ igfx_accel_submit_job(void *arg, const gdi_accel_job_desc_t *desc)
 	if (st->is_taskq == NULL)
 		return (ENXIO);
 	mutex_enter(&st->is_job_lock);
-	if (st->is_suspended) {
+	if (st->is_suspended || st->is_accel_role_suspended) {
 		mutex_exit(&st->is_job_lock);
 		cmn_err(CE_WARN,
 		    "igfx: job submit rejected: device suspended");
@@ -5897,6 +5996,8 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_display_power_wake_count = 0;
 	st->is_power_bios_wells = 0;
 	st->is_suspended = B_FALSE;
+	st->is_accel_role_suspended = B_FALSE;
+	st->is_display_role_suspended = B_FALSE;
 	st->is_fw_probe_ok = B_FALSE;
 	(void) memset(&st->is_fw_dmc, 0, sizeof (st->is_fw_dmc));
 	(void) memset(&st->is_fw_dmc_image, 0,
@@ -6471,7 +6572,7 @@ igfx_display_audio_enable(void *priv, uint32_t connector_id,
 	if (st == NULL || config == NULL)
 		return (EINVAL);
 	mutex_enter(&st->is_display_lock);
-	if (st->is_suspended) {
+	if (st->is_suspended || st->is_display_role_suspended) {
 		mutex_exit(&st->is_display_lock);
 		return (EIO);
 	}
@@ -6507,7 +6608,7 @@ igfx_display_audio_disable(void *priv, uint32_t connector_id, uint32_t flags)
 	if (st == NULL)
 		return (EINVAL);
 	mutex_enter(&st->is_display_lock);
-	if (st->is_suspended) {
+	if (st->is_suspended || st->is_display_role_suspended) {
 		mutex_exit(&st->is_display_lock);
 		return (EIO);
 	}
@@ -8413,7 +8514,8 @@ igfx_display_commit_worker(void *arg)
 		mutex_exit(&st->is_display_lock);
 		goto out;
 	}
-	if (st->is_suspended || st->is_console_lost ||
+	if (st->is_suspended || st->is_display_role_suspended ||
+	    st->is_console_lost ||
 	    igfx_display_power_get_locked(st) != 0) {
 		mutex_exit(&st->is_display_lock);
 		goto out;
@@ -9013,7 +9115,7 @@ igfx_display_validate(void *priv, const gdi_display_state_t *state)
 	    state->gds_plane_count == 0 ||
 	    state->gds_plane_count > GDI_DISPLAY_MAX_PLANES)
 		return (EINVAL);
-	if (st->is_suspended)
+	if (st->is_suspended || st->is_display_role_suspended)
 		return (EIO);
 	if (st->is_console_lost)
 		return (EIO);
@@ -9267,7 +9369,7 @@ igfx_display_commit(void *priv, uint64_t commit_id,
 	(void) delay_ns;
 	if (st == NULL || state == NULL)
 		return (EINVAL);
-	if (st->is_suspended)
+	if (st->is_suspended || st->is_display_role_suspended)
 		return (EIO);
 	if (st->is_console_lost)
 		return (EIO);
@@ -9329,6 +9431,10 @@ igfx_display_disable_scanout(void *priv)
 	if (st == NULL)
 		return (EINVAL);
 	mutex_enter(&st->is_display_lock);
+	if (st->is_display_role_suspended) {
+		mutex_exit(&st->is_display_lock);
+		return (EIO);
+	}
 	rc = igfx_display_disable_locked(st, B_FALSE);
 	if (rc == 0)
 		(void) igfx_display_power_idle_locked(st);
@@ -9345,7 +9451,7 @@ igfx_display_set_power(void *priv, uint32_t on)
 	if (st == NULL)
 		return (EINVAL);
 	mutex_enter(&st->is_display_lock);
-	if (st->is_suspended) {
+	if (st->is_suspended || st->is_display_role_suspended) {
 		mutex_exit(&st->is_display_lock);
 		return (EIO);
 	}
@@ -9369,7 +9475,7 @@ igfx_display_reset(void *priv)
 	if (st == NULL)
 		return (EINVAL);
 	mutex_enter(&st->is_display_lock);
-	if (st->is_suspended) {
+	if (st->is_suspended || st->is_display_role_suspended) {
 		mutex_exit(&st->is_display_lock);
 		return (EIO);
 	}
@@ -9392,6 +9498,73 @@ igfx_display_reset(void *priv)
 		    GDI_PROVIDER_EVENT_FLAG_NOTIFY_ONLY);
 	}
 	return (rc);
+}
+
+static int
+igfx_display_suspend(void *arg, uint32_t flags)
+{
+	igfx_state_t *st = arg;
+	int rc;
+
+	if (st == NULL || (flags & ~GDI_ROLE_POWER_FLAGS_MASK) != 0)
+		return (EINVAL);
+	mutex_enter(&st->is_display_lock);
+	if (st->is_suspended || st->is_console_lost) {
+		mutex_exit(&st->is_display_lock);
+		return (EIO);
+	}
+	if (st->is_display_role_suspended) {
+		mutex_exit(&st->is_display_lock);
+		return (0);
+	}
+	if (st->is_accel_role_suspended) {
+		mutex_exit(&st->is_display_lock);
+		return (ENOTSUP);
+	}
+	rc = igfx_display_disable_locked(st, B_FALSE);
+	if (rc == 0) {
+		st->is_display_role_suspended = B_TRUE;
+		if (st->is_bringup_power && st->is_display_power_ready)
+			(void) igfx_display_power_idle_locked(st);
+	}
+	mutex_exit(&st->is_display_lock);
+	if (rc != 0) {
+		cmn_err(CE_WARN, "igfx: display role suspend failed");
+		return (EIO);
+	}
+	cmn_err(CE_NOTE, "igfx: display role suspended");
+	return (0);
+}
+
+static int
+igfx_display_resume(void *arg, uint32_t flags)
+{
+	igfx_state_t *st = arg;
+
+	if (st == NULL || (flags & ~GDI_ROLE_POWER_FLAGS_MASK) != 0)
+		return (EINVAL);
+	mutex_enter(&st->is_display_lock);
+	if (st->is_suspended) {
+		mutex_exit(&st->is_display_lock);
+		return (EIO);
+	}
+	if (!st->is_display_role_suspended) {
+		mutex_exit(&st->is_display_lock);
+		return (0);
+	}
+	if (st->is_accel_role_suspended) {
+		mutex_exit(&st->is_display_lock);
+		return (ENOTSUP);
+	}
+	if (st->is_bringup_power && st->is_display_power_ready &&
+	    igfx_display_power_wake_locked(st) != 0) {
+		mutex_exit(&st->is_display_lock);
+		return (EIO);
+	}
+	st->is_display_role_suspended = B_FALSE;
+	mutex_exit(&st->is_display_lock);
+	cmn_err(CE_NOTE, "igfx: display role resumed");
+	return (0);
 }
 
 static int
@@ -9833,6 +10006,8 @@ igfx_display_setup(igfx_state_t *st, const igfx_vbt_info_t *vbt)
 	st->is_display_ops.gdo_reset = igfx_display_reset;
 	st->is_display_ops.gdo_get_modes = igfx_display_get_modes;
 	st->is_display_ops.gdo_get_audio = igfx_display_get_audio;
+	st->is_display_ops.gdo_suspend = igfx_display_suspend;
+	st->is_display_ops.gdo_resume = igfx_display_resume;
 	if (st->is_bringup_audio) {
 		st->is_display_ops.gdo_audio_enable =
 		    igfx_display_audio_enable;
@@ -9908,7 +10083,8 @@ igfx_display_hotplug_poll(igfx_state_t *st)
 	boolean_t changed;
 
 	mutex_enter(&st->is_display_lock);
-	if (!st->is_display_registered || st->is_suspended) {
+	if (!st->is_display_registered || st->is_suspended ||
+	    st->is_display_role_suspended) {
 		mutex_exit(&st->is_display_lock);
 		return;
 	}
@@ -10017,7 +10193,7 @@ igfx_display_hotplug_worker(void *arg)
 			mutex_exit(&st->is_display_lock);
 			break;
 		}
-		if (st->is_suspended) {
+		if (st->is_suspended || st->is_display_role_suspended) {
 			mutex_exit(&st->is_display_lock);
 			continue;
 		}
@@ -10067,6 +10243,8 @@ igfx_init_provider(igfx_state_t *st, int instance)
 	st->is_accel_ops.gao_vm_bind = igfx_accel_vm_bind;
 	st->is_accel_ops.gao_vm_unbind = igfx_accel_vm_unbind;
 	st->is_accel_ops.gao_reset = igfx_accel_reset;
+	st->is_accel_ops.gao_suspend = igfx_accel_suspend;
+	st->is_accel_ops.gao_resume = igfx_accel_resume;
 
 	(void) memset(&st->is_accel_provider, 0,
 	    sizeof (st->is_accel_provider));
@@ -10734,6 +10912,20 @@ igfx_suspend(dev_info_t *dip)
 	igfx_power_shutdown_hw(st);
 	if (st->is_fw_hw_started || st->is_fw_hw_loaded)
 		igfx_firmware_hw_cleanup(st);
+	st->is_accel_role_suspended = B_TRUE;
+	st->is_display_role_suspended = B_TRUE;
+	if (st->is_provider_registered) {
+		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_STATE,
+		    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_SUSPENDED,
+		    GDI_ROLE_REASON_SUSPEND, IGFX_ENGINE_NONE,
+		    GDI_PROVIDER_EVENT_FLAG_NONE);
+	}
+	if (st->is_display_registered) {
+		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_STATE,
+		    GDI_PROVIDER_ROLE_DISPLAY, GDI_ROLE_STATE_SUSPENDED,
+		    GDI_ROLE_REASON_SUSPEND, IGFX_ENGINE_NONE,
+		    GDI_PROVIDER_EVENT_FLAG_NONE);
+	}
 	cmn_err(CE_NOTE, "igfx: suspend complete");
 	return (DDI_SUCCESS);
 
@@ -10837,6 +11029,28 @@ igfx_resume(dev_info_t *dip)
 	mutex_enter(&st->is_job_lock);
 	st->is_suspended = B_FALSE;
 	mutex_exit(&st->is_job_lock);
+	st->is_accel_role_suspended = B_FALSE;
+	st->is_display_role_suspended = B_FALSE;
+	if (st->is_display_registered) {
+		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_STATE,
+		    GDI_PROVIDER_ROLE_DISPLAY, GDI_ROLE_STATE_RESUMING,
+		    GDI_ROLE_REASON_RESUME, IGFX_ENGINE_NONE,
+		    GDI_PROVIDER_EVENT_FLAG_NONE);
+		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_STATE,
+		    GDI_PROVIDER_ROLE_DISPLAY, GDI_ROLE_STATE_ONLINE,
+		    GDI_ROLE_REASON_NONE, IGFX_ENGINE_NONE,
+		    GDI_PROVIDER_EVENT_FLAG_NONE);
+	}
+	if (st->is_provider_registered) {
+		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_STATE,
+		    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_RESUMING,
+		    GDI_ROLE_REASON_RESUME, IGFX_ENGINE_NONE,
+		    GDI_PROVIDER_EVENT_FLAG_NONE);
+		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_STATE,
+		    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_ONLINE,
+		    GDI_ROLE_REASON_NONE, IGFX_ENGINE_NONE,
+		    GDI_PROVIDER_EVENT_FLAG_NONE);
+	}
 	if (st->is_display_power_pm) {
 		(void) pm_raise_power(dip, 0, 1);
 		if (st->is_display_enabled)

@@ -15,8 +15,8 @@
 #include <sys/gdi/gdi_audio.h>
 #include <sys/gdi/gdi_memory_provider.h>
 
-#define	GDI_DISPLAY_PROVIDER_VERSION	4
-#define	GDI_DISPLAY_OPS_VERSION		6
+#define	GDI_DISPLAY_PROVIDER_VERSION	5
+#define	GDI_DISPLAY_OPS_VERSION		7
 
 #define	GDI_DISPLAY_COMPLETE_OK		0U
 #define	GDI_DISPLAY_COMPLETE_ERROR	1U
@@ -71,6 +71,13 @@ typedef struct gdi_display_provider gdi_display_provider_t;
  * Commit completion is reported asynchronously through
  * gdi_display_commit_complete(), which is safe from thread or high-level
  * interrupt context; late, duplicate or post-reset completions are ignored.
+ *
+ * Optional gdo_suspend and gdo_resume (either both or none) follow the same
+ * execution rules as the accelerator role callbacks: invoked with the core
+ * lock held, must not sleep or call core entry points, return 0 only after
+ * display quiescence/resume, and return ENOTSUP for unsupported shared-power
+ * combinations without changing role state.  Any other suspend failure marks
+ * the display role WEDGED; resume failure wedges the role.
  */
 struct gdi_display_ops {
 	uint32_t gdo_size;
@@ -92,6 +99,8 @@ struct gdi_display_ops {
 	    const gdi_audio_config_t *config);
 	int (*gdo_audio_disable)(void *priv, uint32_t connector_id,
 	    uint32_t flags);
+	int (*gdo_suspend)(void *priv, uint32_t flags);
+	int (*gdo_resume)(void *priv, uint32_t flags);
 };
 
 struct gdi_display_provider {

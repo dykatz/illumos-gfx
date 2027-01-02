@@ -6,6 +6,8 @@ SYMBOL_VERSION GFX_1.0 {
         gfx_display_query;
         gfx_accel_query;
         gfx_provider_status;
+        gfx_role_suspend;
+        gfx_role_resume;
         gfx_export_object;
         gfx_import_object;
         gfx_bo_create;

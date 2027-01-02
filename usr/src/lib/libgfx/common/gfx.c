@@ -84,6 +84,32 @@ gfx_provider_status(int fd, gdi_ioc_provider_status_t *status)
 	return (0);
 }
 
+static int
+gfx_role_power(int fd, uint32_t flags, unsigned long request)
+{
+	gdi_ioc_role_power_t ent;
+
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.grp_size = sizeof (ent);
+	ent.grp_version = GDI_ROLE_POWER_VERSION;
+	ent.grp_flags = flags;
+	if (ioctl(fd, request, &ent) != 0)
+		return (-1);
+	return (0);
+}
+
+int
+gfx_role_suspend(int fd, uint32_t flags)
+{
+	return (gfx_role_power(fd, flags, GDI_IOC_ROLE_SUSPEND));
+}
+
+int
+gfx_role_resume(int fd, uint32_t flags)
+{
+	return (gfx_role_power(fd, flags, GDI_IOC_ROLE_RESUME));
+}
+
 int
 gfx_export_object(int fd, uint32_t type, uint32_t rights,
     uint32_t *object_id, int *out_fd)
