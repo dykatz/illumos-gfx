@@ -433,7 +433,8 @@ test_timeout_timer_release(int fd)
 	tbo.gbc_handle = 0;
 	if (expect_ok(gfx_bo_accounting(fd, "", &acct),
 	    "timer accounting final") != 0 ||
-	    acct.gbz_client_bytes != 0 || acct.gbz_client_handles != 0 ||
+	    acct.gbz_client_bytes != base.gbz_client_bytes ||
+	    acct.gbz_client_handles != base.gbz_client_handles ||
 	    acct.gbz_domain_bytes != base.gbz_domain_bytes ||
 	    acct.gbz_global_bytes != base.gbz_global_bytes) {
 		(void) fprintf(stderr,
