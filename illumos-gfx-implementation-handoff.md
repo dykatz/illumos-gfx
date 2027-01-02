@@ -552,8 +552,9 @@ Remaining work:
    are implemented, statically validated and synthetic runtime-validated;
    `igfx` provider event queue and FMA/wedged reporting are implemented,
    statically validated and hardware runtime-validated; console recovery is
-   implemented and statically validated with runtime validation pending
-   approved runs; remaining work is zone delegation/accounting, independent
+   implemented, statically validated and synthetic/hardware runtime-validated
+   (normal and dedicated negative modes; visual console observation remains
+   manual); remaining work is zone delegation/accounting, independent
    suspend/resume, mdb diagnostics, DTrace, performance baselines and broader
    stress/hostile-client acceptance.
 7. **Gate I:** stabilize interfaces incrementally as evidence and consumers

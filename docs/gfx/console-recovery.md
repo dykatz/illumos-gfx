@@ -62,5 +62,20 @@ restore failures/mismatches.  The dedicated negative test
 `gate_h_console_fault` is run only by `./run-tests.sh --igfx-console-fault`,
 which requires explicit approval, SSH/serial recovery access and visual
 console observation; it is never run or silently skipped by the normal suite.
-Implementation and static validation are complete; synthetic and hardware
-runtime validation remain pending until the approved runs complete.
+
+Approved runtime evidence:
+
+- synthetic `./run-tests.sh` (`rc=0`), including `gate-h-role-state`;
+- normal hardware `./run-tests.sh --igfx` (`rc=0`), including
+  `gate-h-console: ok commit disable reset restore` with no restore
+  failures/mismatches across full, repeated-full and display-only cycles;
+- dedicated negative `./run-tests.sh --igfx-console-fault` (`rc=0`),
+  including `gate-h-console-fault: ok wedged fail-closed recovered`, the
+  bounded failure diagnostic `igfx: display restore failed count=1
+  attempts=3 role=display reason=6 console_lost=1`, FMA `gfx-reason = 0x6`
+  (`device.inval_state`), fail-closed commit rejection, verified recovery
+  `igfx: display restore ok ... console_lost=0`, and clean host teardown.
+
+The automated runs were SSH-only and did not include a separate visual console
+observation; visual console/panel restoration remains a manual acceptance
+item.

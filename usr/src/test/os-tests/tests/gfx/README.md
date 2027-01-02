@@ -141,7 +141,10 @@ readback failure, verifies display WEDGED with
 `GDI_ROLE_REASON_CONSOLE_RESTORE_FAILED`, fail-closed commits, FMA
 `device.inval_state` and verified reset recovery. It is run only by
 `run-tests.sh --igfx-console-fault` with explicit approval, recovery access
-and visual console observation, never by normal `--igfx`.
+and visual console observation, never by normal `--igfx`. Both tests passed
+in approved runs (`gate-h-console: ok commit disable reset restore`,
+`gate-h-console-fault: ok wedged fail-closed recovered`); the negative run was
+SSH-only and does not substitute for manual visual console observation.
 
 The cross-zone test is driven by `run-tests.sh --zones` (or `--igfx --zones`)
 because it requires a temporary non-global zone and zone-visible device nodes.
