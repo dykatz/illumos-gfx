@@ -1092,7 +1092,6 @@ igfx_intr_handler(caddr_t arg1, caddr_t arg2)
 {
 	igfx_state_t *st = (igfx_state_t *)arg1;
 	uint32_t iir[IGFX_GT_IRQ_BANK_COUNT];
-	uint32_t clear[IGFX_GT_IRQ_BANK_COUNT];
 	uint32_t e;
 	uint32_t bank;
 	uint32_t mask;
@@ -1106,7 +1105,6 @@ igfx_intr_handler(caddr_t arg1, caddr_t arg2)
 	 */
 	igfx_mmio_write32(st, IGFX_GEN8_MASTER_IRQ, 0);
 	(void) memset(iir, 0, sizeof (iir));
-	(void) memset(clear, 0, sizeof (clear));
 	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
 		if (igfx_gt_irq_bank_mask(bank) == 0)
 			continue;
@@ -1122,7 +1120,6 @@ igfx_intr_handler(caddr_t arg1, caddr_t arg2)
 		    (iir[bank] & mask) == 0)
 			continue;
 		claimed = B_TRUE;
-		clear[bank] |= mask;
 		if (st->is_irq_taskq != NULL) {
 			(void) ddi_taskq_dispatch(st->is_irq_taskq,
 			    igfx_irq_worker, &st->is_irq_work[e],
@@ -1130,9 +1127,9 @@ igfx_intr_handler(caddr_t arg1, caddr_t arg2)
 		}
 	}
 	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
-		if (clear[bank] != 0) {
+		if (iir[bank] != 0) {
 			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR(bank),
-			    clear[bank]);
+			    iir[bank]);
 		}
 	}
 	igfx_mmio_write32(st, IGFX_GEN8_MASTER_IRQ,
@@ -1602,7 +1599,7 @@ igfx_engine_reset(igfx_state_t *st, uint32_t engine)
 			    ~(uint32_t)1);
 			igfx_mmio_write32(st,
 			    IGFX_GEN8_GT_IIR(info->iei_irq_bank),
-			    info->iei_irq_bit);
+			    0xffffffffU);
 			if (st->is_rc6_enabled)
 				(void) igfx_rc6_arm_locked(st);
 			(void) igfx_firmware_health(st);
@@ -4566,7 +4563,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		if (use_irq) {
 			igfx_mmio_write32(st,
 			    IGFX_GEN8_GT_IIR(info->iei_irq_bank),
-			    info->iei_irq_bit);
+			    0xffffffffU);
 			mutex_enter(&st->is_job_lock);
 			irq_seq = st->is_irq_seq[engine];
 			mutex_exit(&st->is_job_lock);
