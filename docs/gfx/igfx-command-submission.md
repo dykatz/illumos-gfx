@@ -20,17 +20,14 @@ Implemented, statically validated and hardware runtime-validated for the
 - Synthetic `gate_d_command` and hardware `gate_f_igfx_command` tests wired
   into the test build and harness.
 
-Runtime validation: an approved `./run-tests.sh --igfx` run executed the
-synthetic `gate-d-command: ok capability store reject validation pending
-retry` test and the hardware
-`gate-f-igfx-command: ok bcs rcs store reject readonly unmapped` test.  Both
-`igfx-bcs0` and `igfx-rcs0` executed validated command-buffer stores into the
-caller's VM and rejected invalid, out-of-VM, read-only and unmapped command
-submissions.  The same full-suite run later stopped at
-`gate_f_igfx_display_full` because the host firmware display window was
-unavailable (`igfx: firmware display window unavailable; scanout commits
-disabled`), so display-dependent and later combined/display-only cycles were
-not revalidated in that run; host teardown was clean.
+Runtime validation: an approved `./run-tests.sh --igfx` run passed (`rc=0`),
+including the synthetic `gate-d-command: ok capability store reject
+validation pending retry` test, the hardware
+`gate-f-igfx-command: ok bcs rcs store reject readonly unmapped` test, the
+full display/accelerator/combined/repeated-full/display-only cycles, and clean
+host teardown.  Both `igfx-bcs0` and `igfx-rcs0` executed validated
+command-buffer stores into the caller's VM and rejected invalid, out-of-VM,
+read-only and unmapped command submissions.
 
 ## UAPI
 

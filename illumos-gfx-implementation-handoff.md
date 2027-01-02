@@ -528,11 +528,9 @@ Remaining work:
    `libgfx` `gfx_job_submit_command()`) and the `igfx` validated allowlist
    adapter are implemented and hardware runtime-validated; `gate_d_command`
    and `gate_f_igfx_command` passed in an approved `./run-tests.sh --igfx`
-   run (`gate-f-igfx-command: ok bcs rcs store reject readonly unmapped`).
-   That full-suite run later stopped at `gate_f_igfx_display_full` because
-   the host firmware display window was unavailable; display-dependent and
-   later combined/display-only cycles were not revalidated in that run
-   (`docs/gfx/igfx-command-submission.md`).
+   run (`rc=0`; `gate-f-igfx-command: ok bcs rcs store reject readonly
+   unmapped`), including all existing display/accelerator/combined cycles and
+   clean host teardown (`docs/gfx/igfx-command-submission.md`).
    Remaining: deciding whether GuC scheduling/logging or HuC media use the
    firmware, optional concurrent multi-engine execution, optional RPS/GuC
    power features, RC6/DC5 follow-up, suspend/resume hardware validation,

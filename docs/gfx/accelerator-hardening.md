@@ -333,12 +333,9 @@ The standard user command-buffer submission contract and `igfx` adapter were
 statically validated (`cstyle`, `smatch` on `gdi.c`/`igfx.c`/`vgfx.c`, kernel
 install, `libgfx` install, test builds with `-Werror`, 32/64-bit layout check,
 `ksh93 -n run-tests.sh`, `git diff --check`).  An approved
-`./run-tests.sh --igfx` runtime run passed the synthetic
-`gate-d-command: ok capability store reject validation pending retry` test
-and the hardware
-`gate-f-igfx-command: ok bcs rcs store reject readonly unmapped` test, along
-with the preceding accelerator tests.  The same run later stopped at
-`gate_f_igfx_display_full` because the host firmware display window was
-unavailable (`igfx: firmware display window unavailable; scanout commits
-disabled`); display-dependent and later combined/display-only cycles were
-therefore not revalidated in that run.  Host teardown was clean.
+`./run-tests.sh --igfx` runtime run passed (`rc=0`), including the synthetic
+`gate-d-command: ok capability store reject validation pending retry` test,
+the hardware
+`gate-f-igfx-command: ok bcs rcs store reject readonly unmapped` test, all
+existing accelerator/display/combined/repeated-full/display-only cycles, and
+clean host teardown.
