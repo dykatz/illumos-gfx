@@ -168,9 +168,15 @@ the `--igfx` hardware cycle.
 `gate_h_zone` runs in the temporary non-global zone created by
 `run-tests.sh --zones` or `--igfx --zones`.  It verifies role-aware
 `GDI_IOC_ZONE_ACCOUNTING`, total/display/accel byte/count quotas, cross-role
-total quota denial, zone charge retention across export/import, per-zone
-delegation quotas and same-zone binding, global/zone isolation, and (for the
-synthetic `vgfx` provider) charge retention across provider withdrawal.
+total quota denial, zone charge retention across export/import, global-zone
+delegation quotas and zone delegation denial/binding, global/zone isolation,
+and (for the synthetic `vgfx` provider) charge retention across provider
+withdrawal.  Cross-zone delegation import remains covered by `gate_e_zone`.
+Approved runs passed with `gate-h-zone: ok vgfx accounting quotas transfers
+delegations zone withdraw` in the synthetic cycle and `gate-h-zone: ok vgfx
+accounting quotas transfers delegations zone withdraw` plus `gate-h-zone: ok
+igfx accounting quotas transfers delegations zone` in the `--igfx --zones`
+hardware cycle.
 
 Approved runs passed with `gate-h-dtrace: ok gdi probes kstats`,
 `gate-h-dtrace: ok gdi trace fired`, `gate-h-dtrace: ok igfx probes kstats`

@@ -232,3 +232,13 @@ provider withdrawal and are released only when the final object reference
 drops.  Delegation capability checks also require the delegation's bound zone
 to match the using open's zone.  The fixed table fails closed when a new zone
 cannot be recorded (`gdi_zone_accounting_dropped`).
+
+Approved runtime runs passed: `./run-tests.sh --zones` (`rc=0`) reported
+`gate-h-zone: ok vgfx accounting quotas transfers delegations zone
+withdraw`; `./run-tests.sh --igfx --zones` (`rc=0`) reported `gate-h-zone:
+ok vgfx accounting quotas transfers delegations zone withdraw` and
+`gate-h-zone: ok igfx accounting quotas transfers delegations zone`, with the
+existing igfx withdrawal checks passing afterward.  Non-global zone root lacks
+the global device privilege, so delegation creation inside the test zone is
+denied `EACCES` and cross-zone delegation import remains covered by
+`gate_e_zone`.

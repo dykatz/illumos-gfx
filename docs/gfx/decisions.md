@@ -332,8 +332,9 @@ approved runtime runs.  Gate H Phase 6 adds role-aware per-zone BO accounting
 and quotas (`GDI_IOC_ZONE_ACCOUNTING`, `gfx.conf` policy properties) and
 zone-bound delegation quotas/binding; charges are stored on objects and
 survive export/import and provider withdrawal until final release.  It is
-implemented and statically validated with runtime validation pending.
-Performance baselines and independent suspend/resume remain phased per
+implemented, statically validated and synthetic/hardware runtime-validated
+via `--zones` and `--igfx --zones` runs.  Performance baselines and
+independent suspend/resume remain phased per
 `docs/gfx/gate-h-acceptance.md` and the focused documents in `docs/gfx/`.
 
 ## Render delegation, privileged controls and FD zones (Gate E)
