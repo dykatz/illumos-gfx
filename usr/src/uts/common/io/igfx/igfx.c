@@ -4740,6 +4740,13 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		igfx_mark_wedged(st, "engine stop failed after submit");
 		return (-1);
 	}
+	/*
+	 * Drain any remaining GT interrupt status from this job.  A command
+	 * job may complete via the kernel completion store before its ring
+	 * user interrupt is delivered; leaving that status pending would keep
+	 * the master IRQ indication asserted and prevent later MSI edges.
+	 */
+	igfx_gt_irq_clear_bank(st, info->iei_irq_bank);
 	return (0);
 }
 
