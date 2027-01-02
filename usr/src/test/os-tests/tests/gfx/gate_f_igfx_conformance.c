@@ -120,7 +120,7 @@ test_engine_queue(int fd)
 	(void) memset(js, 0, sizeof (js));
 	if (expect_ok(gfx_engine_query(fd, &eq), "engine query") != 0)
 		return (-1);
-	if (eq.geq_count != 2 ||
+	if (eq.geq_count != 4 ||
 	    eq.geq_engines[0].gei_id != 0 ||
 	    eq.geq_engines[0].gei_capabilities !=
 	    (GDI_ENGINE_CAP_SOFTWARE_SCHED |
@@ -136,7 +136,23 @@ test_engine_queue(int fd)
 	    eq.geq_engines[1].gei_priorities != 1 ||
 	    eq.geq_engines[1].gei_max_queue_depth != 16 ||
 	    eq.geq_engines[1].gei_max_active != 1 ||
-	    strcmp(eq.geq_engines[1].gei_name, "igfx-rcs0") != 0) {
+	    strcmp(eq.geq_engines[1].gei_name, "igfx-rcs0") != 0 ||
+	    eq.geq_engines[2].gei_id != 2 ||
+	    eq.geq_engines[2].gei_capabilities !=
+	    (GDI_ENGINE_CAP_SOFTWARE_SCHED |
+	    GDI_ENGINE_CAP_USER_COMMAND) ||
+	    eq.geq_engines[2].gei_priorities != 1 ||
+	    eq.geq_engines[2].gei_max_queue_depth != 16 ||
+	    eq.geq_engines[2].gei_max_active != 1 ||
+	    strcmp(eq.geq_engines[2].gei_name, "igfx-vcs0") != 0 ||
+	    eq.geq_engines[3].gei_id != 3 ||
+	    eq.geq_engines[3].gei_capabilities !=
+	    (GDI_ENGINE_CAP_SOFTWARE_SCHED |
+	    GDI_ENGINE_CAP_USER_COMMAND) ||
+	    eq.geq_engines[3].gei_priorities != 1 ||
+	    eq.geq_engines[3].gei_max_queue_depth != 16 ||
+	    eq.geq_engines[3].gei_max_active != 1 ||
+	    strcmp(eq.geq_engines[3].gei_name, "igfx-vecs0") != 0) {
 		(void) fprintf(stderr, "unexpected engine descriptor\n");
 		return (-1);
 	}

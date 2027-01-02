@@ -62,7 +62,9 @@
 #define	IGFX_GEN6_GDRST			0x941c
 #define	IGFX_GEN6_GRDOM_FULL		(1U << 0)
 #define	IGFX_GEN6_GRDOM_RENDER		(1U << 1)
+#define	IGFX_GEN6_GRDOM_MEDIA		(1U << 2)
 #define	IGFX_GEN6_GRDOM_BLT		(1U << 3)
+#define	IGFX_GEN6_GRDOM_VECS		(1U << 4)
 #define	IGFX_GEN9_GRDOM_GUC		(1U << 5)
 
 /*
@@ -72,15 +74,20 @@
 #define	IGFX_FW_POLL_MAX		5000
 
 /*
- * Gen9 fixed engines: blitter (BCS) and render (RCS) MMIO and execlists
- * registers.  Both engines use the same per-engine register layout; only
- * the MMIO base, GT interrupt bank bit and reset bit differ.
+ * Gen9 fixed engines: blitter (BCS), render (RCS), video decode (VCS) and
+ * video enhancement (VECS) MMIO and execlists registers.  All engines use
+ * the same per-engine register layout; only the MMIO base, GT interrupt
+ * bank bit and reset bit differ.
  */
 #define	IGFX_BLT_MMIO_BASE		0x22000
 #define	IGFX_RENDER_MMIO_BASE		0x02000
+#define	IGFX_VIDEO_DECODE_MMIO_BASE	0x12000
+#define	IGFX_VIDEO_ENHANCE_MMIO_BASE	0x1a000
 #define	IGFX_ENGINE_BCS			0U
 #define	IGFX_ENGINE_RCS			1U
-#define	IGFX_ENGINE_COUNT		2U
+#define	IGFX_ENGINE_VCS			2U
+#define	IGFX_ENGINE_VECS		3U
+#define	IGFX_ENGINE_COUNT		4U
 #define	IGFX_RING_CONTEXT_CONTROL(base)	((base) + 0x244)
 #define	IGFX_RING_RPCS(base)		((base) + 0xc8)
 #define	IGFX_RING_TAIL(base)		((base) + 0x30)
@@ -105,16 +112,22 @@
 #define	IGFX_RING_ESR_ERROR_MASK	0x0000ffffU
 
 /*
- * Gen8+ GT interrupt controller registers and the BCS user-interrupt bit
- * (GT_RENDER_USER_INTERRUPT shifted into the BCS bank slot).
+ * Gen8+ GT interrupt controller registers.  Bank 0 carries RCS/BCS user
+ * interrupts, bank 1 carries VCS0/VCS1 and bank 3 carries VECS.
  */
 #define	IGFX_GEN8_MASTER_IRQ		0x44200
 #define	IGFX_GEN8_MASTER_IRQ_CONTROL	(1U << 31)
-#define	IGFX_GEN8_GT_IMR0		0x44304
-#define	IGFX_GEN8_GT_IIR0		0x44308
-#define	IGFX_GEN8_GT_IER0		0x4430c
+#define	IGFX_GEN8_GT_IMR(bank)		(0x44304U + ((bank) * 0x10U))
+#define	IGFX_GEN8_GT_IIR(bank)		(0x44308U + ((bank) * 0x10U))
+#define	IGFX_GEN8_GT_IER(bank)		(0x4430cU + ((bank) * 0x10U))
+#define	IGFX_GEN8_GT_IMR0		IGFX_GEN8_GT_IMR(0)
+#define	IGFX_GEN8_GT_IIR0		IGFX_GEN8_GT_IIR(0)
+#define	IGFX_GEN8_GT_IER0		IGFX_GEN8_GT_IER(0)
+#define	IGFX_GT_IRQ_BANK_COUNT		4U
 #define	IGFX_GT_BCS_USER_IRQ		(1U << 16)
 #define	IGFX_GT_RCS_USER_IRQ		(1U << 0)
+#define	IGFX_GT_VCS_USER_IRQ		(1U << 0)
+#define	IGFX_GT_VECS_USER_IRQ		(1U << 0)
 #define	IGFX_GT_USER_IRQ_MASK		\
 	(IGFX_GT_BCS_USER_IRQ | IGFX_GT_RCS_USER_IRQ)
 
@@ -151,6 +164,20 @@
 #define	IGFX_SELFTEST_DEST_OFF		0x8000
 #define	IGFX_SELFTEST_RING_SIZE		0x4000
 #define	IGFX_SELFTEST_PATTERN		0x5a5a1234U
+
+/*
+ * Gen9 non-render (BCS/VCS/VECS) logical context and scratch layout.  Each
+ * XCS context image is two pages (per-process HWS page followed by the
+ * register-state page).
+ */
+#define	IGFX_XCS_CONTEXT_PAGES		2U
+#define	IGFX_XCS_HWS_OFF		0x00000U
+#define	IGFX_XCS_CTX_OFF		0x01000U
+#define	IGFX_XCS_RING_OFF		0x03000U
+#define	IGFX_XCS_RING_SIZE		0x4000U
+#define	IGFX_XCS_BATCH_OFF		0x07000U
+#define	IGFX_XCS_DEST_OFF		0x08000U
+#define	IGFX_XCS_SCRATCH_PAGES		9U
 
 /*
  * Gen9 render engine (RCS) logical context and scratch layout.  The render

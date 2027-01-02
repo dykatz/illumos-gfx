@@ -96,7 +96,7 @@ main(int argc, char *argv[])
 		(void) fprintf(stderr, "engine query: %s\n", strerror(errno));
 		goto out;
 	}
-	if (eq.geq_count != 2 ||
+	if (eq.geq_count != 4 ||
 	    eq.geq_engines[0].gei_id != 0 ||
 	    eq.geq_engines[0].gei_capabilities !=
 	    (GDI_ENGINE_CAP_SOFTWARE_SCHED |
@@ -106,7 +106,17 @@ main(int argc, char *argv[])
 	    eq.geq_engines[1].gei_capabilities !=
 	    (GDI_ENGINE_CAP_SOFTWARE_SCHED |
 	    GDI_ENGINE_CAP_USER_COMMAND) ||
-	    strcmp(eq.geq_engines[1].gei_name, "igfx-rcs0") != 0) {
+	    strcmp(eq.geq_engines[1].gei_name, "igfx-rcs0") != 0 ||
+	    eq.geq_engines[2].gei_id != 2 ||
+	    eq.geq_engines[2].gei_capabilities !=
+	    (GDI_ENGINE_CAP_SOFTWARE_SCHED |
+	    GDI_ENGINE_CAP_USER_COMMAND) ||
+	    strcmp(eq.geq_engines[2].gei_name, "igfx-vcs0") != 0 ||
+	    eq.geq_engines[3].gei_id != 3 ||
+	    eq.geq_engines[3].gei_capabilities !=
+	    (GDI_ENGINE_CAP_SOFTWARE_SCHED |
+	    GDI_ENGINE_CAP_USER_COMMAND) ||
+	    strcmp(eq.geq_engines[3].gei_name, "igfx-vecs0") != 0) {
 		(void) fprintf(stderr, "unexpected engine descriptor\n");
 		goto out;
 	}

@@ -356,8 +356,9 @@ acceptance and Gate I ABI stabilization remain open.
   invocation cannot create privileged delegations. The synthetic hostile/soak
   and hardware security/conformance/soak tests are implemented, statically
   validated and hardware runtime-validated.
-- Accelerator conformance covers two software-scheduled engines
-  (`igfx-bcs0` blitter and `igfx-rcs0` render) with shared per-VM PPGTT/GGTT
+- Accelerator conformance covers four software-scheduled engines
+  (`igfx-bcs0` blitter, `igfx-rcs0` render, `igfx-vcs0` video decode and
+  `igfx-vecs0` video enhancement) with shared per-VM PPGTT/GGTT
   infrastructure.  Fixed jobs use kernel-built command streams; command jobs
   use the standard validated user command-buffer contract
   (`GDI_JOB_VERSION 4`, `GDI_JOB_FLAG_COMMAND`,
@@ -368,15 +369,20 @@ acceptance and Gate I ABI stabilization remain open.
   mapping and passes command metadata to the provider; `igfx` validates a
   narrow allowlist and executes a copy in kernel-owned GGTT scratch with the
   caller's PPGTT active.  The full contract is in
-  `docs/gfx/igfx-command-submission.md`; `gate_f_igfx_command` is hardware
-  runtime-validated for both engines and fail-closed command rejection.
+  `docs/gfx/igfx-command-submission.md`; `gate_f_igfx_command` was hardware
+  runtime-validated for BCS/RCS and fail-closed command rejection, and now
+  also covers VCS/VECS with hardware validation pending.
   RCS uses a 22-page Gen9 render context image, Gen9 render register-state
   initialization, GT2 RPCS state, RCS user interrupt and `GRDOM_RENDER`
-  reset; provider execution is serialized across engines through the existing
-  engine lock/job taskq.  The RCS path and `gate_f_igfx_engines` are
-  hardware runtime-validated (`gate-f-igfx-engines: ok bcs rcs queue ggtt
-  ppgtt cancel timeout fault reset`).  Parallel execution across engines
-  remains deferred per `docs/gfx/accelerator-hardening.md`.  Opt-in power management
+  reset.  VCS/VECS use Gen9 two-page XCS contexts, their per-engine MMIO
+  bases, GT interrupt banks 1 and 3 and `GRDOM_MEDIA`/`GRDOM_VECS` reset;
+  both are implemented and statically validated with hardware validation
+  pending.  Provider execution is serialized across engines through the
+  existing engine lock/job taskq.  The RCS path and `gate_f_igfx_engines`
+  were hardware runtime-validated for BCS/RCS (`gate-f-igfx-engines: ok bcs
+  rcs queue ggtt ppgtt cancel timeout fault reset`).  Parallel execution
+  across engines remains deferred per `docs/gfx/accelerator-hardening.md`.
+  Opt-in power management
   (`bringup_power=1`) is implemented and `./run-tests.sh --igfx-power` passed
   (`rc=0`): power-state probe, DMC/DC5/power-well management, illumos
   `pm-components`/`devo_power`, and `DDI_SUSPEND`/`DDI_RESUME` entry points.

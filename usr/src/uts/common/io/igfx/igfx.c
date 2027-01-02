@@ -32,9 +32,13 @@
  * validation of the positive firmware path, negative-image attach cases and
  * post-reset GuC/HuC health has passed.
  * Extended accelerator hardening and the follow-on hostile-client,
- * conformance and soak tests are hardware-validated.  Unprivileged
+ * conformance and soak tests are hardware-validated for the blitter and
+ * render paths.  The fixed engine set also includes video decode (VCS) and
+ * video enhancement (VECS) engines; those two engine paths are implemented
+ * and statically validated, with hardware validation pending.  Unprivileged
  * submission is advertised for the kernel-built fixed engine command paths
- * (blitter BCS and render RCS) with validated BO/VM mappings, and separately
+ * (blitter BCS, render RCS, video decode VCS and video enhancement VECS)
+ * with validated BO/VM mappings, and separately
  * for validated user command buffers submitted through the standard gdi job
  * contract (narrow MI allowlist and writable VM mappings; command stream
  * copied into kernel-owned GGTT scratch).  Opt-in power management
@@ -267,6 +271,7 @@ struct igfx_engine_info {
 	const char	*iei_label;
 	uint32_t	iei_mmio_base;
 	uint32_t	iei_irq_bit;
+	uint32_t	iei_irq_bank;
 	uint32_t	iei_reset_bit;
 	uint32_t	iei_scratch_pages;
 	uint32_t	iei_hws_off;
@@ -706,7 +711,7 @@ static const igfx_fw_expected_t igfx_fw_expected[] = {
 static const igfx_engine_info_t igfx_engine_info_table[IGFX_ENGINE_COUNT] = {
 	{
 		IGFX_ENGINE_BCS, "igfx-bcs0", "blitter",
-		IGFX_BLT_MMIO_BASE, IGFX_GT_BCS_USER_IRQ,
+		IGFX_BLT_MMIO_BASE, IGFX_GT_BCS_USER_IRQ, 0U,
 		IGFX_GEN6_GRDOM_BLT, IGFX_SELFTEST_PAGES,
 		IGFX_SELFTEST_HWS_OFF, IGFX_SELFTEST_CTX_OFF,
 		IGFX_SELFTEST_RING_OFF, IGFX_SELFTEST_RING_SIZE,
@@ -714,11 +719,27 @@ static const igfx_engine_info_t igfx_engine_info_table[IGFX_ENGINE_COUNT] = {
 	},
 	{
 		IGFX_ENGINE_RCS, "igfx-rcs0", "render",
-		IGFX_RENDER_MMIO_BASE, IGFX_GT_RCS_USER_IRQ,
+		IGFX_RENDER_MMIO_BASE, IGFX_GT_RCS_USER_IRQ, 0U,
 		IGFX_GEN6_GRDOM_RENDER, IGFX_RCS_SCRATCH_PAGES,
 		IGFX_RCS_HWS_OFF, IGFX_RCS_CTX_OFF,
 		IGFX_RCS_RING_OFF, IGFX_RCS_RING_SIZE,
 		IGFX_RCS_BATCH_OFF, IGFX_RCS_DEST_OFF, B_TRUE
+	},
+	{
+		IGFX_ENGINE_VCS, "igfx-vcs0", "video decode",
+		IGFX_VIDEO_DECODE_MMIO_BASE, IGFX_GT_VCS_USER_IRQ, 1U,
+		IGFX_GEN6_GRDOM_MEDIA, IGFX_XCS_SCRATCH_PAGES,
+		IGFX_XCS_HWS_OFF, IGFX_XCS_CTX_OFF,
+		IGFX_XCS_RING_OFF, IGFX_XCS_RING_SIZE,
+		IGFX_XCS_BATCH_OFF, IGFX_XCS_DEST_OFF, B_FALSE
+	},
+	{
+		IGFX_ENGINE_VECS, "igfx-vecs0", "video enhancement",
+		IGFX_VIDEO_ENHANCE_MMIO_BASE, IGFX_GT_VECS_USER_IRQ, 3U,
+		IGFX_GEN6_GRDOM_VECS, IGFX_XCS_SCRATCH_PAGES,
+		IGFX_XCS_HWS_OFF, IGFX_XCS_CTX_OFF,
+		IGFX_XCS_RING_OFF, IGFX_XCS_RING_SIZE,
+		IGFX_XCS_BATCH_OFF, IGFX_XCS_DEST_OFF, B_FALSE
 	}
 };
 
@@ -728,6 +749,19 @@ igfx_engine_info(uint32_t engine)
 	if (engine >= IGFX_ENGINE_COUNT)
 		return (NULL);
 	return (&igfx_engine_info_table[engine]);
+}
+
+static uint32_t
+igfx_gt_irq_bank_mask(uint32_t bank)
+{
+	uint32_t mask = 0;
+	uint32_t e;
+
+	for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
+		if (igfx_engine_info_table[e].iei_irq_bank == bank)
+			mask |= igfx_engine_info_table[e].iei_irq_bit;
+	}
+	return (mask);
 }
 
 static int igfx_accel_submit_job(void *, const gdi_accel_job_desc_t *);
@@ -1057,33 +1091,79 @@ static uint_t
 igfx_intr_handler(caddr_t arg1, caddr_t arg2)
 {
 	igfx_state_t *st = (igfx_state_t *)arg1;
-	uint32_t iir;
+	uint32_t iir[IGFX_GT_IRQ_BANK_COUNT];
+	uint32_t clear[IGFX_GT_IRQ_BANK_COUNT];
 	uint32_t e;
+	uint32_t bank;
+	uint32_t mask;
+	boolean_t claimed = B_FALSE;
 
 	(void) arg2;
-	iir = igfx_mmio_read32(st, IGFX_GEN8_GT_IIR0);
-	if ((iir & IGFX_GT_USER_IRQ_MASK) == 0)
-		return (DDI_INTR_UNCLAIMED);
-	igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0, iir);
-	if (st->is_irq_taskq != NULL) {
-		for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
-			const igfx_engine_info_t *info =
-			    &igfx_engine_info_table[e];
+	(void) memset(iir, 0, sizeof (iir));
+	(void) memset(clear, 0, sizeof (clear));
+	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
+		if (igfx_gt_irq_bank_mask(bank) == 0)
+			continue;
+		iir[bank] = igfx_mmio_read32(st, IGFX_GEN8_GT_IIR(bank));
+	}
+	for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
+		const igfx_engine_info_t *info =
+		    &igfx_engine_info_table[e];
 
-			if ((iir & info->iei_irq_bit) == 0)
-				continue;
+		bank = info->iei_irq_bank;
+		mask = info->iei_irq_bit;
+		if (bank >= IGFX_GT_IRQ_BANK_COUNT ||
+		    (iir[bank] & mask) == 0)
+			continue;
+		claimed = B_TRUE;
+		clear[bank] |= mask;
+		if (st->is_irq_taskq != NULL) {
 			(void) ddi_taskq_dispatch(st->is_irq_taskq,
 			    igfx_irq_worker, &st->is_irq_work[e],
 			    DDI_NOSLEEP);
 		}
 	}
-	return (DDI_INTR_CLAIMED);
+	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
+		if (clear[bank] != 0) {
+			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR(bank),
+			    clear[bank]);
+		}
+	}
+	return (claimed ? DDI_INTR_CLAIMED : DDI_INTR_UNCLAIMED);
+}
+
+static void
+igfx_gt_irq_configure(igfx_state_t *st, boolean_t enable)
+{
+	uint32_t bank;
+	uint32_t mask;
+
+	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
+		mask = igfx_gt_irq_bank_mask(bank);
+		if (mask == 0)
+			continue;
+		if (enable) {
+			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR(bank),
+			    0xffffffffU);
+			igfx_mmio_write32(st, IGFX_GEN8_GT_IER(bank),
+			    mask);
+			igfx_mmio_write32(st, IGFX_GEN8_GT_IMR(bank),
+			    ~mask);
+		} else {
+			igfx_mmio_write32(st, IGFX_GEN8_GT_IER(bank), 0);
+			igfx_mmio_write32(st, IGFX_GEN8_GT_IMR(bank),
+			    0xffffffffU);
+			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR(bank),
+			    0xffffffffU);
+		}
+	}
 }
 
 static int
 igfx_irq_hw_enable(igfx_state_t *st)
 {
 	int i;
+	uint32_t bank;
 
 	for (i = 0; i < (int)IGFX_FW_DOMAIN_COUNT; i++) {
 		if (igfx_fw_get(st, i) != 0) {
@@ -1110,12 +1190,14 @@ igfx_irq_hw_enable(igfx_state_t *st)
 		igfx_mmio_write32(st, IGFX_RING_IMR(info->iei_mmio_base),
 		    ~info->iei_irq_bit);
 	}
-	igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0, 0xffffffffU);
-	igfx_mmio_write32(st, IGFX_GEN8_GT_IER0, IGFX_GT_USER_IRQ_MASK);
-	igfx_mmio_write32(st, IGFX_GEN8_GT_IMR0, ~IGFX_GT_USER_IRQ_MASK);
+	igfx_gt_irq_configure(st, B_TRUE);
 	igfx_mmio_write32(st, IGFX_GEN8_MASTER_IRQ,
 	    IGFX_GEN8_MASTER_IRQ_CONTROL);
-	(void) igfx_mmio_read32(st, IGFX_GEN8_GT_IIR0);
+	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
+		if (igfx_gt_irq_bank_mask(bank) != 0)
+			(void) igfx_mmio_read32(st,
+			    IGFX_GEN8_GT_IIR(bank));
+	}
 	igfx_fw_release_all(st);
 	return (0);
 }
@@ -1140,9 +1222,7 @@ igfx_irq_mask_gt(igfx_state_t *st)
 		igfx_mmio_write32(st, IGFX_RING_IMR(info->iei_mmio_base),
 		    0xffffffffU);
 	}
-	igfx_mmio_write32(st, IGFX_GEN8_GT_IER0, 0);
-	igfx_mmio_write32(st, IGFX_GEN8_GT_IMR0, 0xffffffffU);
-	igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0, 0xffffffffU);
+	igfx_gt_irq_configure(st, B_FALSE);
 	igfx_fw_release_all(st);
 }
 
@@ -1150,6 +1230,7 @@ static void
 igfx_irq_unmask_gt(igfx_state_t *st)
 {
 	int i;
+	uint32_t bank;
 
 	if (st->is_intr_handle == NULL)
 		return;
@@ -1166,12 +1247,14 @@ igfx_irq_unmask_gt(igfx_state_t *st)
 		igfx_mmio_write32(st, IGFX_RING_IMR(info->iei_mmio_base),
 		    ~info->iei_irq_bit);
 	}
-	igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0, 0xffffffffU);
-	igfx_mmio_write32(st, IGFX_GEN8_GT_IER0, IGFX_GT_USER_IRQ_MASK);
-	igfx_mmio_write32(st, IGFX_GEN8_GT_IMR0, ~IGFX_GT_USER_IRQ_MASK);
+	igfx_gt_irq_configure(st, B_TRUE);
 	igfx_mmio_write32(st, IGFX_GEN8_MASTER_IRQ,
 	    IGFX_GEN8_MASTER_IRQ_CONTROL);
-	(void) igfx_mmio_read32(st, IGFX_GEN8_GT_IIR0);
+	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
+		if (igfx_gt_irq_bank_mask(bank) != 0)
+			(void) igfx_mmio_read32(st,
+			    IGFX_GEN8_GT_IIR(bank));
+	}
 	igfx_fw_release_all(st);
 }
 
@@ -1193,9 +1276,7 @@ igfx_irq_hw_disable(igfx_state_t *st)
 		igfx_mmio_write32(st, IGFX_RING_IMR(info->iei_mmio_base),
 		    0xffffffffU);
 	}
-	igfx_mmio_write32(st, IGFX_GEN8_GT_IER0, 0);
-	igfx_mmio_write32(st, IGFX_GEN8_GT_IMR0, 0xffffffffU);
-	igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0, 0xffffffffU);
+	igfx_gt_irq_configure(st, B_FALSE);
 	igfx_mmio_write32(st, IGFX_DEIMR, 0xffffffffU);
 	igfx_mmio_write32(st, IGFX_DEIIR, 0xffffffffU);
 	igfx_mmio_write32(st, IGFX_DEIER, 0);
@@ -1511,8 +1592,9 @@ igfx_engine_reset(igfx_state_t *st, uint32_t engine)
 			    0xffffffffU);
 			igfx_mmio_write32(st, IGFX_RING_EMR(base),
 			    ~(uint32_t)1);
-			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0,
-			    0xffffffffU);
+			igfx_mmio_write32(st,
+			    IGFX_GEN8_GT_IIR(info->iei_irq_bank),
+			    info->iei_irq_bit);
 			if (st->is_rc6_enabled)
 				(void) igfx_rc6_arm_locked(st);
 			(void) igfx_firmware_health(st);
@@ -3254,6 +3336,8 @@ igfx_rc6_arm_locked(igfx_state_t *st)
 	uint32_t ctl = IGFX_GEN6_RC_CTL_HW_ENABLE |
 	    IGFX_GEN6_RC_CTL_RC6_ENABLE | IGFX_GEN6_RC_CTL_EI_MODE(1);
 	uint32_t v;
+	uint32_t i;
+	uint32_t base;
 
 	if (!st->is_rc6_enabled)
 		return (0);
@@ -3262,7 +3346,10 @@ igfx_rc6_arm_locked(igfx_state_t *st)
 	igfx_mmio_write32(st, IGFX_GEN6_RC6_WAKE_RATE_LIMIT, 54U << 16);
 	igfx_mmio_write32(st, IGFX_GEN6_RC_EVALUATION_INTERVAL, 125000U);
 	igfx_mmio_write32(st, IGFX_GEN6_RC_IDLE_HYSTERSIS, 25U);
-	igfx_mmio_write32(st, IGFX_RING_MAX_IDLE(IGFX_BLT_MMIO_BASE), 10U);
+	for (i = 0; i < IGFX_ENGINE_COUNT; i++) {
+		base = igfx_engine_info_table[i].iei_mmio_base;
+		igfx_mmio_write32(st, IGFX_RING_MAX_IDLE(base), 10U);
+	}
 	igfx_mmio_write32(st, IGFX_GEN6_RC_SLEEP, 0);
 	igfx_mmio_write32(st, IGFX_GEN9_MEDIA_PG_IDLE_HYSTERESIS, 250U);
 	igfx_mmio_write32(st, IGFX_GEN9_RENDER_PG_IDLE_HYSTERESIS, 250U);
@@ -4469,8 +4556,9 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		igfx_mmio_write32(st, IGFX_RING_EMR(base), ~(uint32_t)1);
 		use_irq = st->is_irq_active;
 		if (use_irq) {
-			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR0,
-			    0xffffffffU);
+			igfx_mmio_write32(st,
+			    IGFX_GEN8_GT_IIR(info->iei_irq_bank),
+			    info->iei_irq_bit);
 			mutex_enter(&st->is_job_lock);
 			irq_seq = st->is_irq_seq[engine];
 			mutex_exit(&st->is_job_lock);

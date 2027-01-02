@@ -147,21 +147,22 @@ unvalidated GPU command streams remain outside the security boundary.  See
   - `gate_f_igfx_soak` (hardware): configurable multi-cycle mix of normal
     jobs, injected engine faults, stuck-job timeouts, cancels, explicit resets
     and VM mapping churn.
-  - `gate_f_igfx_engines` (hardware): verifies both engine descriptors
-    (`igfx-bcs0` and `igfx-rcs0`), per-engine queue creation/query, GGTT and
-    PPGTT execution on both engines, engine-1 cancel/timeout/fault recovery,
-    and normal execution on both engines after an RCS fault reset.
+  - `gate_f_igfx_engines` (hardware): verifies all four engine descriptors
+    (`igfx-bcs0`, `igfx-rcs0`, `igfx-vcs0` and `igfx-vecs0`), per-engine queue
+    creation/query, GGTT and PPGTT execution on each engine, and per-engine
+    cancel/timeout/fault reset recovery with normal execution afterwards.
   - `gate_d_command` (synthetic): command capability, valid command job,
     token retry, descriptor/mapping validation, provider rejection and
     dependency/cancel lifecycle.
-  - `gate_f_igfx_command` (hardware, runtime-validated): both engines execute
-    a validated command-buffer store into the caller's VM; invalid,
-    out-of-VM and read-only stores fail closed; unmapped VA/flags rejected
-    (`gate-f-igfx-command: ok bcs rcs store reject readonly unmapped`).
+  - `gate_f_igfx_command` (hardware): all four engines execute a validated
+    command-buffer store into the caller's VM; invalid, out-of-VM and
+    read-only stores fail closed; unmapped VA/flags rejected.  The BCS/RCS
+    path was hardware runtime-validated; VCS/VECS command execution is
+    implemented and statically validated with hardware validation pending.
 
 ## Conformance scope and follow-on evaluation
 
-The accelerator role exposes two software-scheduled engines with core
+The accelerator role exposes four software-scheduled engines with core
 scheduling.  Fixed jobs use kernel-built command streams; command jobs use
 the validated user command-buffer contract described in
 `docs/gfx/igfx-command-submission.md`:
@@ -174,21 +175,40 @@ the validated user command-buffer contract described in
   power/clock state, RCS user-interrupt delivery and `GRDOM_RENDER` reset.
   It executes the same bounded kernel-built `MI_STORE_DWORD` batch restricted
   to the caller's validated BO/VM mappings, and supports the validated
-  command-buffer allowlist described above.  Both engines share the existing
+  command-buffer allowlist described above.  All engines share the existing
   persistent per-VM PPGTT and scratch-mapping infrastructure.
+- **`igfx-vcs0` (engine 2, video decode VCS):** a fixed video-decode engine
+  path using VCS MMIO/ELSP registers, the Gen9 two-page XCS context layout,
+  GT interrupt bank 1, `GRDOM_MEDIA` reset and the shared scratch/GGTT/PPGTT
+  infrastructure.  It executes the same bounded kernel-built
+  `MI_STORE_DWORD` batch and validated command-buffer allowlist.
+- **`igfx-vecs0` (engine 3, video enhancement VECS):** a fixed video
+  enhancement engine path using VECS MMIO/ELSP registers, the Gen9 two-page
+  XCS context layout, GT interrupt bank 3, `GRDOM_VECS` reset and the shared
+  scratch/GGTT/PPGTT infrastructure.  It executes the same bounded
+  kernel-built batch and validated command-buffer allowlist.
+
+These are fixed engine execution paths only; they do not implement video
+decode/encode/enhancement command streams, codec surfaces/bitstreams, HuC
+media use or a video UAPI.  VCS/VECS are implemented and statically
+validated; hardware validation is pending.
 
 Core schedules queues independently per engine; the provider currently
-serializes hardware execution across engines through its existing engine lock
-and single job taskq, so parallel execution of both engines is not claimed.
-The conformance tests cover engine/queue/job path behavior within this
-boundary, including both GGTT and persistent PPGTT execution on both engines.
+serializes hardware execution across all engines through its existing engine
+lock and single job taskq, so parallel execution across engines is not
+claimed.  The conformance tests cover engine/queue/job path behavior within
+this boundary, including GGTT and persistent PPGTT execution on each engine.
 
 The following remain deferred rather than implemented here:
 
 - **Concurrent multi-engine execution:** the `igfx-rcs0` path and
-  `gate_f_igfx_engines` are hardware runtime-validated, but concurrent
-  execution across engines (multiple job taskq threads and per-engine locking)
-  is not implemented; the provider serializes execution.
+  `gate_f_igfx_engines` are hardware runtime-validated for BCS/RCS, and the
+  VCS/VECS engine paths are implemented and statically validated, but
+  concurrent execution across engines (multiple job taskq threads and
+  per-engine locking) is not implemented; the provider serializes execution.
+- **Video codec functionality:** VCS/VECS are fixed execution engines only.
+  Codec command streams, decode/encode/enhancement surfaces and bitstreams,
+  HuC media use and a video UAPI remain deferred.
 - **GuC/HuC firmware:** the unmodified Kaby Lake GuC/HuC images are vendored
   under `usr/src/uts/common/io/igfx/firmware` (installed under
   `kernel/firmware/igfx`, covered by `THIRDPARTYLICENSE.i915`).  The opt-in
@@ -236,11 +256,14 @@ The following remain deferred rather than implemented here:
 Static validation passed (`cstyle`, `smatch`, kernel install, `libgfx` install,
 test builds, `ksh93 -n run-tests.sh`, UAPI 32/64 layout check).
 
-The two-engine (`igfx-bcs0` + `igfx-rcs0`) change and
-`gate_f_igfx_engines` passed static validation (`cstyle`, `smatch`, kernel
-install, test builds with `-Werror`, `ksh93 -n run-tests.sh`,
-`git diff --check`).  An approved `./run-tests.sh --igfx` hardware validation
-run then passed (`rc=0`) with:
+The four-engine extension (`igfx-vcs0` + `igfx-vecs0`) passed static
+validation (`cstyle`, `smatch`, kernel install, test builds with `-Werror`,
+`ksh93 -n run-tests.sh`, `git diff --check`).  Hardware validation of the
+VCS/VECS paths is pending explicit approval.
+
+The earlier two-engine (`igfx-bcs0` + `igfx-rcs0`) change and
+`gate_f_igfx_engines` passed static validation and an approved
+`./run-tests.sh --igfx` hardware validation run (`rc=0`) with:
 
 - `gate-f-igfx-engines: ok bcs rcs queue ggtt ppgtt cancel timeout fault reset`
 

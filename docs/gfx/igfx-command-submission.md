@@ -15,8 +15,8 @@ Implemented, statically validated and hardware runtime-validated for the
   `GDI_ACCEL_PROVIDER_VERSION 6`, `GDI_ACCEL_JOB_DESC_VERSION 4`).
 - Core job validation, VM/BO pinning and provider command metadata.
 - `libgfx` `gfx_job_submit_command()` helper.
-- `igfx` adapter on `igfx-bcs0` and `igfx-rcs0` with a validated command
-  allowlist.
+- `igfx` adapter on `igfx-bcs0`, `igfx-rcs0`, `igfx-vcs0` and `igfx-vecs0`
+  with a validated command allowlist.
 - Synthetic `gate_d_command` and hardware `gate_f_igfx_command` tests wired
   into the test build and harness.
 
@@ -27,7 +27,9 @@ validation pending retry` test, the hardware
 full display/accelerator/combined/repeated-full/display-only cycles, and clean
 host teardown.  Both `igfx-bcs0` and `igfx-rcs0` executed validated
 command-buffer stores into the caller's VM and rejected invalid, out-of-VM,
-read-only and unmapped command submissions.
+read-only and unmapped command submissions.  The command test now covers
+`igfx-vcs0` and `igfx-vecs0` as well; those two engines are implemented and
+statically validated, with hardware validation pending.
 
 ## UAPI
 
@@ -107,8 +109,9 @@ job structure size/version and calls `gfx_job_submit()`.
 
 ## `igfx` adapter and validation policy
 
-Both `igfx-bcs0` (engine 0) and `igfx-rcs0` (engine 1) advertise
-`GDI_ENGINE_CAP_USER_COMMAND`.  `igfx` also advertises
+All four `igfx` engines (`igfx-bcs0`, `igfx-rcs0`, `igfx-vcs0` and
+`igfx-vecs0`) advertise `GDI_ENGINE_CAP_USER_COMMAND`.  `igfx` also
+advertises
 `GDI_ACCEL_PROVIDER_FLAG_UNPRIVILEGED_COMMAND` for the validated subset.
 
 The initial `igfx` command path copies the validated command stream into
@@ -137,11 +140,13 @@ validation policy and tests rather than bypassing it.
 - `gate_d_command` (synthetic): engine command capability, valid command job
   completion, token retry, command descriptor/mapping validation, provider
   rejection, dependency/cancel lifecycle and libgfx helper.
-- `gate_f_igfx_command` (hardware, runtime-validated): both engines execute
-  a command-buffer store into the caller's VM, invalid/out-of-VM/read-only
+- `gate_f_igfx_command` (hardware): all four engines execute a
+  command-buffer store into the caller's VM, invalid/out-of-VM/read-only
   stores fail closed without modifying memory, and unmapped command VA/flag
-  validation is rejected (`gate-f-igfx-command: ok bcs rcs store reject
-  readonly unmapped`).
+  validation is rejected.  BCS/RCS were hardware runtime-validated
+  (`gate-f-igfx-command: ok bcs rcs store reject readonly unmapped`);
+  VCS/VECS coverage is implemented and statically validated with hardware
+  validation pending.
 
 ## Deferred
 

@@ -8,7 +8,7 @@
 /* Copyright 2026 Dylan Katz */
 
 /*
- * Gate F igfx user command-buffer submission: both fixed engines advertise
+ * Gate F igfx user command-buffer submission: all fixed engines advertise
  * GDI_ENGINE_CAP_USER_COMMAND, execute a validated command buffer that
  * stores into the caller's VM mapping, reject invalid/out-of-VM/read-only
  * writes fail-closed, and preserve core mapping validation.
@@ -137,32 +137,28 @@ submit_command(int fd, uint32_t queue, uint32_t vm, uint32_t cmd_bo,
 }
 
 static int
-test_engines(int fd, uint32_t q0, uint32_t q1, uint32_t vm, uint32_t cmd_bo,
-    uint32_t data_bo, volatile uint32_t *cmd_words,
+test_engines(int fd, const uint32_t *q, uint32_t count, uint32_t vm,
+    uint32_t cmd_bo, uint32_t data_bo, volatile uint32_t *cmd_words,
     volatile uint32_t *data_words)
 {
 	gdi_ioc_job_submit_t js;
-	uint32_t q[2];
-	uint32_t pattern[2];
+	uint32_t pattern;
 	uint32_t e;
 	int rc = -1;
 
-	q[0] = q0;
-	q[1] = q1;
-	pattern[0] = 0x1111a1a1U;
-	pattern[1] = 0x2222b2b2U;
-	for (e = 0; e < 2; e++) {
-		build_store_cmd(cmd_words, DATA_VA, pattern[e]);
+	for (e = 0; e < count; e++) {
+		pattern = 0x1111a1a1U + e;
+		build_store_cmd(cmd_words, DATA_VA, pattern);
 		data_words[0] = 0;
 		__sync_synchronize();
 		if (expect_ok(submit_command(fd, q[e], vm, cmd_bo, CMD_VA,
 		    7U * sizeof (uint32_t), 0x3000 + e, &js),
 		    "command submit") != 0 ||
 		    wait_job(fd, &js, GDI_JOB_STATE_COMPLETED) != 0 ||
-		    data_words[0] != pattern[e]) {
+		    data_words[0] != pattern) {
 			(void) fprintf(stderr,
 			    "engine %u command result=0x%x expected=0x%x\n",
-			    e, data_words[0], pattern[e]);
+			    e, data_words[0], pattern);
 			finish_job(fd, &js);
 			return (-1);
 		}
@@ -258,8 +254,7 @@ main(int argc, char *argv[])
 {
 	const char *render_path = argc > 1 ? argv[1] : "/dev/gfx/render0";
 	gdi_ioc_engine_query_t eq;
-	gdi_ioc_queue_create_t qc0;
-	gdi_ioc_queue_create_t qc1;
+	gdi_ioc_queue_create_t qc;
 	gdi_ioc_vm_create_t vmc;
 	gdi_ioc_bo_create_t cmd_bo;
 	gdi_ioc_bo_create_t data_bo;
@@ -267,42 +262,43 @@ main(int argc, char *argv[])
 	volatile uint32_t *cmd_words = NULL;
 	volatile uint32_t *data_words = NULL;
 	volatile uint32_t *ro_words = NULL;
-	uint32_t q0 = 0;
-	uint32_t q1 = 0;
+	uint32_t q[4];
 	uint32_t vm = 0;
 	uint32_t cmd_map = 0;
 	uint32_t data_map = 0;
 	uint32_t ro_map = 0;
+	uint32_t e;
 	int render = -1;
 	int rc = EXIT_FAILURE;
 
 	(void) memset(&eq, 0, sizeof (eq));
-	(void) memset(&qc0, 0, sizeof (qc0));
-	(void) memset(&qc1, 0, sizeof (qc1));
+	(void) memset(&qc, 0, sizeof (qc));
 	(void) memset(&vmc, 0, sizeof (vmc));
 	(void) memset(&cmd_bo, 0, sizeof (cmd_bo));
 	(void) memset(&data_bo, 0, sizeof (data_bo));
 	(void) memset(&ro_bo, 0, sizeof (ro_bo));
+	(void) memset(q, 0, sizeof (q));
 	render = open_node(render_path);
 	if (render < 0)
 		goto out;
 	if (expect_ok(gfx_engine_query(render, &eq), "engine query") != 0 ||
-	    eq.geq_count != 2 ||
-	    (eq.geq_engines[0].gei_capabilities &
-	    GDI_ENGINE_CAP_USER_COMMAND) == 0 ||
-	    (eq.geq_engines[1].gei_capabilities &
-	    GDI_ENGINE_CAP_USER_COMMAND) == 0) {
-		(void) fprintf(stderr,
-		    "igfx engines lack command capability\n");
+	    eq.geq_count != 4) {
+		(void) fprintf(stderr, "unexpected igfx engine count\n");
 		goto out;
 	}
-	if (expect_ok(gfx_queue_create(render, 0, 0, 4, &qc0),
-	    "engine 0 queue") != 0 ||
-	    expect_ok(gfx_queue_create(render, 1, 0, 4, &qc1),
-	    "engine 1 queue") != 0)
-		goto out;
-	q0 = qc0.gqc_handle;
-	q1 = qc1.gqc_handle;
+	for (e = 0; e < 4; e++) {
+		if ((eq.geq_engines[e].gei_capabilities &
+		    GDI_ENGINE_CAP_USER_COMMAND) == 0) {
+			(void) fprintf(stderr,
+			    "igfx engine %u lacks command capability\n", e);
+			goto out;
+		}
+		(void) memset(&qc, 0, sizeof (qc));
+		if (expect_ok(gfx_queue_create(render, e, 0, 4, &qc),
+		    "engine queue") != 0)
+			goto out;
+		q[e] = qc.gqc_handle;
+	}
 	if (expect_ok(gfx_vm_create(render, CMD_VM_BYTES, &vmc),
 	    "VM create") != 0)
 		goto out;
@@ -340,12 +336,12 @@ main(int argc, char *argv[])
 	    CMD_BO_BYTES, GDI_VM_PROT_READ, 0, &ro_map),
 	    "readonly VM bind") != 0)
 		goto out;
-	if (test_engines(render, q0, q1, vm, cmd_bo.gbc_handle,
+	if (test_engines(render, q, 4, vm, cmd_bo.gbc_handle,
 	    data_bo.gbc_handle, cmd_words, data_words) != 0 ||
-	    test_rejections(render, q0, vm, cmd_bo.gbc_handle,
+	    test_rejections(render, q[0], vm, cmd_bo.gbc_handle,
 	    ro_bo.gbc_handle, cmd_words, data_words) != 0)
 		goto out;
-	(void) printf("gate-f-igfx-command: ok bcs rcs store reject "
+	(void) printf("gate-f-igfx-command: ok bcs rcs vcs vecs store reject "
 	    "readonly unmapped\n");
 	rc = EXIT_SUCCESS;
 out:
@@ -364,10 +360,10 @@ out:
 		(void) gfx_bo_destroy(render, data_bo.gbc_handle);
 	if (ro_bo.gbc_handle != 0)
 		(void) gfx_bo_destroy(render, ro_bo.gbc_handle);
-	if (q1 != 0)
-		(void) gfx_queue_destroy(render, q1);
-	if (q0 != 0)
-		(void) gfx_queue_destroy(render, q0);
+	for (e = 0; e < 4; e++) {
+		if (q[e] != 0)
+			(void) gfx_queue_destroy(render, q[e]);
+	}
 	if (render >= 0)
 		(void) close(render);
 	return (rc);

@@ -520,21 +520,27 @@ Remaining work:
    did not advance on this host despite matching control programming, DC5
    idle/wake was observed only in a pipe-off diagnostic, and real
    suspend/resume has not been runtime-tested (needs a separate approved
-   run).  A second fixed render engine (`igfx-rcs0`) path is implemented and
-   hardware-validated with `gate_f_igfx_engines`; execution across engines is
-   serialized.  Standard user command-buffer submission
+   run).  A fixed render engine (`igfx-rcs0`) path is implemented and
+   hardware-validated with `gate_f_igfx_engines`; fixed video decode
+   (`igfx-vcs0`) and video enhancement (`igfx-vecs0`) engine paths are
+   implemented and statically validated (hardware validation pending; fixed
+   engine execution only, no codec command streams or video UAPI).  Execution
+   across engines is serialized.  Standard user command-buffer submission
    (`GDI_JOB_VERSION 4`, `GDI_ENGINE_CAP_USER_COMMAND`,
    `GDI_ACCEL_PROVIDER_VERSION 6`, `GDI_ACCEL_JOB_DESC_VERSION 4`,
    `libgfx` `gfx_job_submit_command()`) and the `igfx` validated allowlist
-   adapter are implemented and hardware runtime-validated; `gate_d_command`
-   and `gate_f_igfx_command` passed in an approved `./run-tests.sh --igfx`
-   run (`rc=0`; `gate-f-igfx-command: ok bcs rcs store reject readonly
-   unmapped`), including all existing display/accelerator/combined cycles and
-   clean host teardown (`docs/gfx/igfx-command-submission.md`).
-   Remaining: deciding whether GuC scheduling/logging or HuC media use the
-   firmware, optional concurrent multi-engine execution, optional RPS/GuC
-   power features, RC6/DC5 follow-up, suspend/resume hardware validation,
-   and broader command-stream instruction/relocation coverage.
+   adapter are implemented and hardware runtime-validated for BCS/RCS;
+   `gate_d_command` and `gate_f_igfx_command` passed in an approved
+   `./run-tests.sh --igfx` run (`rc=0`; `gate-f-igfx-command: ok bcs rcs
+   store reject readonly unmapped`), including all existing
+   display/accelerator/combined cycles and clean host teardown
+   (`docs/gfx/igfx-command-submission.md`).  The updated command test now
+   covers VCS/VECS too; hardware validation of those paths is pending.
+   Remaining: hardware validation of VCS/VECS fixed engines, deciding whether
+   GuC scheduling/logging or HuC media use the firmware, optional concurrent
+   multi-engine execution, optional RPS/GuC power features, RC6/DC5 follow-up,
+   suspend/resume hardware validation, video codec command streams/UAPI, and
+   broader command-stream instruction/relocation coverage.
 4. **Gate F other targets:** select and validate NVIDIA Turing, VirtualBox and
    ARM Rockchip/Mali hardware/configuration.
 5. **Gate G:** pin external userspace integration repositories and validate a
