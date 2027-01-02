@@ -844,7 +844,7 @@ static void igfx_watchdog_stop(igfx_state_t *);
 static void igfx_event_start(igfx_state_t *);
 static void igfx_event_stop(igfx_state_t *);
 static void igfx_event_enqueue(igfx_state_t *, uint32_t, uint32_t,
-    uint32_t, uint32_t, uint32_t);
+    uint32_t, uint32_t, uint32_t, uint32_t);
 static void igfx_job_stage(igfx_job_t *, uint32_t);
 static int igfx_display_power_wake_locked(igfx_state_t *);
 static int igfx_display_power_idle_locked(igfx_state_t *);
@@ -1886,7 +1886,7 @@ igfx_event_stop(igfx_state_t *st)
 
 static void
 igfx_event_enqueue(igfx_state_t *st, uint32_t type, uint32_t role,
-    uint32_t state, uint32_t reason, uint32_t engine)
+    uint32_t state, uint32_t reason, uint32_t engine, uint32_t flags)
 {
 	gdi_provider_event_t ev;
 	boolean_t dispatch = B_FALSE;
@@ -1899,6 +1899,7 @@ igfx_event_enqueue(igfx_state_t *st, uint32_t type, uint32_t role,
 	ev.gpe_state = state;
 	ev.gpe_reason = reason;
 	ev.gpe_engine = engine;
+	ev.gpe_flags = flags;
 	mutex_enter(&st->is_event_lock);
 	if (st->is_event_taskq == NULL ||
 	    st->is_event_count >= IGFX_EVENT_QUEUE_MAX) {
@@ -1965,7 +1966,8 @@ igfx_mark_wedged(igfx_state_t *st, uint32_t engine, const char *reason)
 		cmn_err(CE_WARN, "igfx: accelerator wedged: %s", reason);
 	igfx_event_enqueue(st, GDI_PROVIDER_EVENT_WEDGED,
 	    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_WEDGED,
-	    igfx_event_reason_code(reason), engine);
+	    igfx_event_reason_code(reason), engine,
+	    GDI_PROVIDER_EVENT_FLAG_NONE);
 }
 
 /* Requires is_gt_lock and forcewake to be held. */
@@ -2395,7 +2397,8 @@ igfx_accel_reset(void *arg, uint32_t flags)
 	if ((flags & GDI_RESET_FLAG_TEST_FAIL) != 0) {
 		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_RESET,
 		    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_WEDGED,
-		    GDI_ROLE_REASON_RESET_FAILED, IGFX_ENGINE_NONE);
+		    GDI_ROLE_REASON_RESET_FAILED, IGFX_ENGINE_NONE,
+		    GDI_PROVIDER_EVENT_FLAG_NOTIFY_ONLY);
 		igfx_mark_wedged(st, IGFX_ENGINE_NONE, "test reset failure");
 		return (EIO);
 	}
@@ -2413,7 +2416,8 @@ igfx_accel_reset(void *arg, uint32_t flags)
 			mutex_exit(&st->is_engine_lock[e - 1]);
 		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_RESET,
 		    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_WEDGED,
-		    GDI_ROLE_REASON_RESET_FAILED, IGFX_ENGINE_NONE);
+		    GDI_ROLE_REASON_RESET_FAILED, IGFX_ENGINE_NONE,
+		    GDI_PROVIDER_EVENT_FLAG_NOTIFY_ONLY);
 		igfx_mark_wedged(st, IGFX_ENGINE_NONE,
 		    "forcewake failed during reset");
 		return (EIO);
@@ -2433,7 +2437,8 @@ igfx_accel_reset(void *arg, uint32_t flags)
 	if (rc != 0) {
 		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_RESET,
 		    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_WEDGED,
-		    GDI_ROLE_REASON_RESET_FAILED, IGFX_ENGINE_NONE);
+		    GDI_ROLE_REASON_RESET_FAILED, IGFX_ENGINE_NONE,
+		    GDI_PROVIDER_EVENT_FLAG_NOTIFY_ONLY);
 		igfx_mark_wedged(st, IGFX_ENGINE_NONE,
 		    "engine reset failed");
 		return (EIO);
@@ -2451,7 +2456,8 @@ igfx_accel_reset(void *arg, uint32_t flags)
 	mutex_exit(&st->is_job_lock);
 	igfx_event_enqueue(st, GDI_PROVIDER_EVENT_RESET,
 	    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_ONLINE,
-	    GDI_ROLE_REASON_NONE, IGFX_ENGINE_NONE);
+	    GDI_ROLE_REASON_NONE, IGFX_ENGINE_NONE,
+	    GDI_PROVIDER_EVENT_FLAG_NOTIFY_ONLY);
 	return (0);
 }
 
@@ -3762,7 +3768,8 @@ igfx_firmware_health(igfx_state_t *st)
 			    GDI_PROVIDER_EVENT_FIRMWARE_DEGRADED,
 			    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_ONLINE,
 			    GDI_ROLE_REASON_FIRMWARE_DEGRADED,
-			    IGFX_ENGINE_NONE);
+			    IGFX_ENGINE_NONE,
+			    GDI_PROVIDER_EVENT_FLAG_NONE);
 		}
 		return (-1);
 	}
@@ -3774,7 +3781,8 @@ igfx_firmware_health(igfx_state_t *st)
 		igfx_event_enqueue(st,
 		    GDI_PROVIDER_EVENT_FIRMWARE_RECOVERED,
 		    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_ONLINE,
-		    GDI_ROLE_REASON_RECOVERED, IGFX_ENGINE_NONE);
+		    GDI_ROLE_REASON_RECOVERED, IGFX_ENGINE_NONE,
+		    GDI_PROVIDER_EVENT_FLAG_NONE);
 	}
 	cmn_err(CE_NOTE, "igfx: firmware health ok guc_status=0x%x "
 	    "huc_status=0x%x", guc, huc);
@@ -9269,17 +9277,19 @@ igfx_display_reset(void *priv)
 	if (rc == 0) {
 		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_RESET,
 		    GDI_PROVIDER_ROLE_DISPLAY, GDI_ROLE_STATE_ONLINE,
-		    GDI_ROLE_REASON_NONE, IGFX_ENGINE_NONE);
+		    GDI_ROLE_REASON_NONE, IGFX_ENGINE_NONE,
+		    GDI_PROVIDER_EVENT_FLAG_NOTIFY_ONLY);
 	} else {
 		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_RESET,
 		    GDI_PROVIDER_ROLE_DISPLAY, GDI_ROLE_STATE_WEDGED,
 		    GDI_ROLE_REASON_CONSOLE_RESTORE_FAILED,
-		    IGFX_ENGINE_NONE);
+		    IGFX_ENGINE_NONE,
+		    GDI_PROVIDER_EVENT_FLAG_NOTIFY_ONLY);
 		igfx_event_enqueue(st,
 		    GDI_PROVIDER_EVENT_CONSOLE_RESTORE_FAILED,
 		    GDI_PROVIDER_ROLE_DISPLAY, GDI_ROLE_STATE_WEDGED,
 		    GDI_ROLE_REASON_CONSOLE_RESTORE_FAILED,
-		    IGFX_ENGINE_NONE);
+		    IGFX_ENGINE_NONE, GDI_PROVIDER_EVENT_FLAG_NONE);
 	}
 	return (rc);
 }
@@ -10856,7 +10866,7 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		goto fail;
 	{
 		ddi_iblock_cookie_t ibc;
-		int fmcap = DDI_FM_NOT_CAPABLE;
+		int fmcap = DDI_FM_EREPORT_CAPABLE;
 
 		ddi_fm_init(dip, &fmcap, &ibc);
 		st->is_fm_capable = fmcap;

@@ -1810,8 +1810,8 @@ gdi_provider_event_common(gdi_provider_role_t role, const void *desc,
 		return (EINVAL);
 	if (event->gpe_size != sizeof (*event) ||
 	    event->gpe_version != GDI_PROVIDER_EVENT_VERSION ||
-	    event->gpe_flags != 0 || event->gpe_reserved[0] != 0 ||
-	    event->gpe_reserved[1] != 0)
+	    (event->gpe_flags & ~GDI_PROVIDER_EVENT_FLAGS_MASK) != 0 ||
+	    event->gpe_reserved[0] != 0 || event->gpe_reserved[1] != 0)
 		return (EINVAL);
 	if (event->gpe_role != 0 && event->gpe_role != role)
 		return (EINVAL);
@@ -1834,6 +1834,10 @@ gdi_provider_event_common(gdi_provider_role_t role, const void *desc,
 	    event->gpe_generation != p->gpi_role_generation) {
 		mutex_exit(&gdi_lock);
 		return (ESTALE);
+	}
+	if ((event->gpe_flags & GDI_PROVIDER_EVENT_FLAG_NOTIFY_ONLY) != 0) {
+		mutex_exit(&gdi_lock);
+		return (0);
 	}
 	error = gdi_provider_role_event_locked(p, event->gpe_type,
 	    event->gpe_state, event->gpe_reason, event->gpe_engine);

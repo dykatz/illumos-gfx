@@ -42,7 +42,10 @@ Providers report role health with `gdi_accel_provider_event()` and
 holding any provider locks.  Event types are state, reset, wedged, recovered,
 fault and console-restore-failed.  The core validates provider identity, role,
 transition legality, reserved fields and generation.  Late events from
-withdrawn providers are ignored.
+withdrawn providers are ignored.  Events with
+`GDI_PROVIDER_EVENT_FLAG_NOTIFY_ONLY` are validated but do not mutate core
+state or counters; providers use them when the core reset path already owns
+the reset transition and the provider is reporting telemetry for FMA/DTrace.
 
 ## Status query
 
