@@ -133,7 +133,7 @@ main(int argc, char *argv[])
 	if (expect_errno(gfx_accel_reset(render, GDI_RESET_FLAG_TEST_FAIL),
 	    EIO, "failed accel reset") != 0 ||
 	    wait_state(render, GDI_ROLE_STATE_WEDGED,
-	    GDI_ROLE_REASON_TEST_FAULT, 1, 1, 0, &br,
+	    GDI_ROLE_REASON_RESET_FAILED, 1, 1, 0, &br,
 	    "render wedged status") != 0 ||
 	    wait_state(display, GDI_ROLE_STATE_ONLINE,
 	    GDI_ROLE_REASON_NONE, 0, 0, 0, &bd,
