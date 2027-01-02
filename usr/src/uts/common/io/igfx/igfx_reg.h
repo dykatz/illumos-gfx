@@ -167,7 +167,11 @@
 #define	IGFX_RCS_BATCH_OFF		0x1b000U
 #define	IGFX_RCS_DEST_OFF		0x1c000U
 #define	IGFX_RCS_SCRATCH_PAGES		29U
-#define	IGFX_ENGINE_SCRATCH_MAX_PAGES	IGFX_RCS_SCRATCH_PAGES
+/*
+ * Engine scratch must hold the fixed context/ring/destination pages plus a
+ * maximum-size command buffer and its kernel completion tail.
+ */
+#define	IGFX_ENGINE_SCRATCH_MAX_PAGES	(IGFX_RCS_SCRATCH_PAGES + 17U)
 
 /*
  * Kaby Lake GT2 render power/clock state (RPCS) request for full enablement:

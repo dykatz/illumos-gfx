@@ -8,7 +8,8 @@ lifecycle.
 
 ## Status
 
-Implemented and statically validated:
+Implemented, statically validated and hardware runtime-validated for the
+`gate_f_igfx_command` test:
 
 - `gdi` UAPI/provider contract (`GDI_JOB_VERSION 4`,
   `GDI_ACCEL_PROVIDER_VERSION 6`, `GDI_ACCEL_JOB_DESC_VERSION 4`).
@@ -19,8 +20,17 @@ Implemented and statically validated:
 - Synthetic `gate_d_command` and hardware `gate_f_igfx_command` tests wired
   into the test build and harness.
 
-Hardware runtime validation of `gate_f_igfx_command` is pending explicit
-approval; static validation is not hardware execution evidence.
+Runtime validation: an approved `./run-tests.sh --igfx` run executed the
+synthetic `gate-d-command: ok capability store reject validation pending
+retry` test and the hardware
+`gate-f-igfx-command: ok bcs rcs store reject readonly unmapped` test.  Both
+`igfx-bcs0` and `igfx-rcs0` executed validated command-buffer stores into the
+caller's VM and rejected invalid, out-of-VM, read-only and unmapped command
+submissions.  The same full-suite run later stopped at
+`gate_f_igfx_display_full` because the host firmware display window was
+unavailable (`igfx: firmware display window unavailable; scanout commits
+disabled`), so display-dependent and later combined/display-only cycles were
+not revalidated in that run; host teardown was clean.
 
 ## UAPI
 
@@ -130,10 +140,11 @@ validation policy and tests rather than bypassing it.
 - `gate_d_command` (synthetic): engine command capability, valid command job
   completion, token retry, command descriptor/mapping validation, provider
   rejection, dependency/cancel lifecycle and libgfx helper.
-- `gate_f_igfx_command` (hardware, runtime pending): both engines execute a
-  command-buffer store into the caller's VM, invalid/out-of-VM/read-only
+- `gate_f_igfx_command` (hardware, runtime-validated): both engines execute
+  a command-buffer store into the caller's VM, invalid/out-of-VM/read-only
   stores fail closed without modifying memory, and unmapped command VA/flag
-  validation is rejected.
+  validation is rejected (`gate-f-igfx-command: ok bcs rcs store reject
+  readonly unmapped`).
 
 ## Deferred
 

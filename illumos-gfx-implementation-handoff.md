@@ -334,9 +334,10 @@ Implemented and hardware-validated for `igfx`:
   display-survival/reset-stress coverage. Standard user command-buffer
   submission (`GDI_JOB_VERSION 4`, `GDI_JOB_FLAG_COMMAND`,
   `GDI_ENGINE_CAP_USER_COMMAND`, `libgfx` `gfx_job_submit_command()`) and the
-  `igfx` validated allowlist adapter are implemented and statically
-  validated; hardware validation is pending
-  (`docs/gfx/igfx-command-submission.md`). Contract and error matrix:
+  `igfx` validated allowlist adapter are implemented and hardware
+  runtime-validated (`gate-f-igfx-command: ok bcs rcs store reject readonly
+  unmapped`; `docs/gfx/igfx-command-submission.md`). Contract and error
+  matrix:
   `docs/gfx/accelerator-hardening.md`.
 - Display role: canonical full display contract, VBT/EDID topology and mode
   discovery, DPLL/DDI/pipe modesetting, hotplug (including physical
@@ -525,9 +526,13 @@ Remaining work:
    (`GDI_JOB_VERSION 4`, `GDI_ENGINE_CAP_USER_COMMAND`,
    `GDI_ACCEL_PROVIDER_VERSION 6`, `GDI_ACCEL_JOB_DESC_VERSION 4`,
    `libgfx` `gfx_job_submit_command()`) and the `igfx` validated allowlist
-   adapter are implemented and statically validated; `gate_d_command` and
-   `gate_f_igfx_command` are built and wired into the harness, with hardware
-   validation pending explicit approval (`docs/gfx/igfx-command-submission.md`).
+   adapter are implemented and hardware runtime-validated; `gate_d_command`
+   and `gate_f_igfx_command` passed in an approved `./run-tests.sh --igfx`
+   run (`gate-f-igfx-command: ok bcs rcs store reject readonly unmapped`).
+   That full-suite run later stopped at `gate_f_igfx_display_full` because
+   the host firmware display window was unavailable; display-dependent and
+   later combined/display-only cycles were not revalidated in that run
+   (`docs/gfx/igfx-command-submission.md`).
    Remaining: deciding whether GuC scheduling/logging or HuC media use the
    firmware, optional concurrent multi-engine execution, optional RPS/GuC
    power features, RC6/DC5 follow-up, suspend/resume hardware validation,

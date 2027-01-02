@@ -137,8 +137,9 @@ and accelerator operation must not depend on a display role being active.
   implemented and hardware-validated (22-page Gen9 RCS context, RCS
   interrupt/reset, GGTT/PPGTT jobs, `gate_f_igfx_engines`); standard user
   command-buffer submission and `igfx` allowlist adapter are implemented and
-  statically validated, with hardware validation pending
-  (`docs/gfx/igfx-command-submission.md`); provider serializes execution
+  hardware runtime-validated (`gate-f-igfx-command: ok bcs rcs store reject
+  readonly unmapped`; `docs/gfx/igfx-command-submission.md`); provider
+  serializes execution
   across engines and concurrent execution remains open;
   GuC/HuC firmware loading path implemented, statically validated and
   hardware-validated for load/startup/HuC authentication via the targeted

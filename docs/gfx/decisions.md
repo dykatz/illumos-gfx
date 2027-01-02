@@ -368,7 +368,8 @@ acceptance and Gate I ABI stabilization remain open.
   mapping and passes command metadata to the provider; `igfx` validates a
   narrow allowlist and executes a copy in kernel-owned GGTT scratch with the
   caller's PPGTT active.  The full contract is in
-  `docs/gfx/igfx-command-submission.md`; hardware validation is pending.
+  `docs/gfx/igfx-command-submission.md`; `gate_f_igfx_command` is hardware
+  runtime-validated for both engines and fail-closed command rejection.
   RCS uses a 22-page Gen9 render context image, Gen9 render register-state
   initialization, GT2 RPCS state, RCS user interrupt and `GRDOM_RENDER`
   reset; provider execution is serialized across engines through the existing

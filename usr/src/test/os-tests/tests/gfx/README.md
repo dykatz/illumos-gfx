@@ -575,8 +575,9 @@ reset`). `gate_d_command` covers the synthetic command-submission contract
 provider rejection and dependency/cancel lifecycle).
 `gate_f_igfx_command` covers both engines executing a validated command
 buffer store into the caller's VM and fail-closed rejection of invalid,
-out-of-VM, read-only and unmapped command submissions; it is statically
-validated and built, with hardware runtime validation pending.
+out-of-VM, read-only and unmapped command submissions; it passed hardware
+runtime validation (`gate-f-igfx-command: ok bcs rcs store reject readonly
+unmapped`).
 `gate_f_igfx_soak` runs a configurable
 mix of normal jobs, injected faults, timeouts, cancels, explicit resets and VM
 mapping churn.
