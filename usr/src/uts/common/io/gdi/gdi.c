@@ -1067,6 +1067,11 @@ gdi_provider_role_event_locked(gdi_provider_inst_t *p, uint32_t type,
 	case GDI_PROVIDER_EVENT_FAULT:
 		p->gpi_role_fault_count++;
 		break;
+	case GDI_PROVIDER_EVENT_FIRMWARE_DEGRADED:
+	case GDI_PROVIDER_EVENT_FIRMWARE_RECOVERED:
+		if (p->gpi_role != GDI_PROVIDER_ROLE_ACCEL)
+			return (EINVAL);
+		break;
 	case GDI_PROVIDER_EVENT_CONSOLE_RESTORE_FAILED:
 		if (p->gpi_role != GDI_PROVIDER_ROLE_DISPLAY)
 			return (EINVAL);
@@ -1811,7 +1816,7 @@ gdi_provider_event_common(gdi_provider_role_t role, const void *desc,
 	if (event->gpe_role != 0 && event->gpe_role != role)
 		return (EINVAL);
 	if (event->gpe_type < GDI_PROVIDER_EVENT_STATE ||
-	    event->gpe_type > GDI_PROVIDER_EVENT_CONSOLE_RESTORE_FAILED)
+	    event->gpe_type > GDI_PROVIDER_EVENT_FIRMWARE_RECOVERED)
 		return (EINVAL);
 
 	mutex_enter(&gdi_lock);

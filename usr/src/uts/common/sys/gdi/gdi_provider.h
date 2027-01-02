@@ -28,6 +28,8 @@ typedef enum gdi_provider_role {
 #define	GDI_PROVIDER_EVENT_RECOVERED		4U
 #define	GDI_PROVIDER_EVENT_FAULT		5U
 #define	GDI_PROVIDER_EVENT_CONSOLE_RESTORE_FAILED	6U
+#define	GDI_PROVIDER_EVENT_FIRMWARE_DEGRADED	7U
+#define	GDI_PROVIDER_EVENT_FIRMWARE_RECOVERED	8U
 
 /*
  * Provider health event.  Providers report role state changes and reset,

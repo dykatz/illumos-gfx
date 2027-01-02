@@ -333,6 +333,9 @@ cleanup()
 		    "$TESTDIR/gate_f_igfx_command" \
 		    "$TESTDIR/gate_f_igfx_command.o" \
 		    "$TESTDIR/gate_f_igfx_command.d" \
+		    "$TESTDIR/gate_f_igfx_status" \
+		    "$TESTDIR/gate_f_igfx_status.o" \
+		    "$TESTDIR/gate_f_igfx_status.d" \
 		    "$TESTDIR/gate_f_igfx_soak" \
 		    "$TESTDIR/gate_f_igfx_soak.o" \
 		    "$TESTDIR/gate_f_igfx_soak.d" \
@@ -1847,6 +1850,26 @@ run_igfx_tests()
 	run_test "$TESTDIR/gate_f_igfx_engines" "$IGFX_RENDER_NODE"
 	run_test "$TESTDIR/gate_f_igfx_concurrent" "$IGFX_RENDER_NODE"
 	run_test "$TESTDIR/gate_f_igfx_command" "$IGFX_RENDER_NODE"
+	fma_before=$(/usr/sbin/fmdump -e -V -n gfx-provider-name=igfx \
+	    2>/dev/null | grep -c 'gfx-event-sequence' || true)
+	run_test "$TESTDIR/gate_f_igfx_status" "$IGFX_RENDER_NODE" \
+	    "$IGFX_DISPLAY_NODE"
+	fma_after=0
+	tries=0
+	while [ "$tries" -lt 20 ]; do
+		fma_after=$(/usr/sbin/fmdump -e -V \
+		    -n gfx-provider-name=igfx 2>/dev/null | \
+		    grep -c 'gfx-event-sequence' || true)
+		if [ "$fma_after" -gt "$fma_before" ]; then
+			break
+		fi
+		sleep 0.1
+		tries=$((tries + 1))
+	done
+	if [ "$fma_after" -le "$fma_before" ]; then
+		print -u2 "igfx status test did not post FMA ereport."
+		return 1
+	fi
 	run_test "$TESTDIR/gate_f_igfx_security" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
 	stop_fail_before=$(igfx_audio_log_count \

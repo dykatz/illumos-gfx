@@ -66,6 +66,7 @@ typedef struct gdi_ioc_query {
 #define	GDI_ROLE_REASON_RESUME			9U
 #define	GDI_ROLE_REASON_RECOVERED		10U
 #define	GDI_ROLE_REASON_OPERATOR		11U
+#define	GDI_ROLE_REASON_REPEATED_RESET		12U
 
 #define	GDI_ROLE_ENGINE_NONE		0xffffffffU
 

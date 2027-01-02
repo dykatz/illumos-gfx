@@ -61,6 +61,8 @@
 #include <sys/list.h>
 #include <sys/ddi_intr.h>
 #include <sys/time.h>
+#include <sys/ddifm.h>
+#include <sys/fm/protocol.h>
 #include <sys/stddef.h>
 #include <sys/sunpm.h>
 
@@ -221,6 +223,8 @@
 #define	IGFX_GUC_CTB_MSG_LEN(hdr)	\
 	(((hdr) & IGFX_GUC_CTB_MSG_NUM_DWORDS) + 1U)
 #define	IGFX_GUC_CTB_FENCE(hdr)		(((hdr) >> 16) & 0xffffU)
+
+#define	IGFX_EVENT_QUEUE_MAX		16U
 
 typedef struct igfx_state igfx_state_t;
 typedef struct igfx_vm igfx_vm_t;
@@ -642,6 +646,20 @@ struct igfx_state {
 	ddi_taskq_t	*is_irq_taskq;
 	ddi_taskq_t	*is_watchdog_taskq;
 	kmutex_t	is_watchdog_lock;
+	kmutex_t	is_event_lock;
+	gdi_provider_event_t is_event_queue[IGFX_EVENT_QUEUE_MAX];
+	uint32_t	is_event_head;
+	uint32_t	is_event_tail;
+	uint32_t	is_event_count;
+	uint32_t	is_event_dropped;
+	boolean_t	is_event_draining;
+	ddi_taskq_t	*is_event_taskq;
+	boolean_t	is_fm_initialized;
+	int		is_fm_capable;
+	boolean_t	is_fm_service_degraded;
+	uint64_t	is_fm_event_seq;
+	hrtime_t	is_fm_reset_window_ns;
+	uint32_t	is_fm_reset_window_count;
 	kcondvar_t	is_watchdog_cv;
 	boolean_t	is_watchdog_stop;
 	hrtime_t	is_watchdog_log_ns;
@@ -823,6 +841,10 @@ static int igfx_engine_stop_gt_locked(igfx_state_t *, uint32_t,
 static void igfx_mark_wedged(igfx_state_t *, uint32_t, const char *);
 static void igfx_watchdog_start(igfx_state_t *);
 static void igfx_watchdog_stop(igfx_state_t *);
+static void igfx_event_start(igfx_state_t *);
+static void igfx_event_stop(igfx_state_t *);
+static void igfx_event_enqueue(igfx_state_t *, uint32_t, uint32_t,
+    uint32_t, uint32_t, uint32_t);
 static void igfx_job_stage(igfx_job_t *, uint32_t);
 static int igfx_display_power_wake_locked(igfx_state_t *);
 static int igfx_display_power_idle_locked(igfx_state_t *);
@@ -1691,6 +1713,217 @@ igfx_other_engine_busy(igfx_state_t *st, uint32_t engine)
 	return (busy);
 }
 
+static uint32_t
+igfx_event_reason_code(const char *reason)
+{
+	if (reason == NULL)
+		return (GDI_ROLE_REASON_OPERATOR);
+	if (strstr(reason, "timeout") != NULL)
+		return (GDI_ROLE_REASON_TIMEOUT);
+	if (strstr(reason, "stop") != NULL)
+		return (GDI_ROLE_REASON_ENGINE_STOP_FAILED);
+	if (strstr(reason, "test") != NULL)
+		return (GDI_ROLE_REASON_TEST_FAULT);
+	if (strstr(reason, "firmware") != NULL)
+		return (GDI_ROLE_REASON_FIRMWARE_DEGRADED);
+	if (strstr(reason, "reset") != NULL)
+		return (GDI_ROLE_REASON_RESET_FAILED);
+	return (GDI_ROLE_REASON_OPERATOR);
+}
+
+static void
+igfx_fm_post(igfx_state_t *st, uint32_t role, uint32_t type,
+    uint32_t state, uint32_t reason, uint32_t engine)
+{
+	const char *class;
+	uint8_t vers = FM_EREPORT_VERS0;
+	uint32_t role32 = role;
+	uint32_t instance = (uint32_t)ddi_get_instance(st->is_dip);
+	uint32_t reason32 = reason;
+	uint32_t engine32 = engine;
+	uint32_t reset_count = st->is_reset_count;
+	uint32_t fault_count = st->is_fault_count;
+	uint64_t seq;
+	uint64_t reset64 = reset_count;
+	uint64_t fault64 = fault_count;
+	boolean_t degraded = B_FALSE;
+	boolean_t lost = B_FALSE;
+
+	if (!st->is_fm_initialized || !DDI_FM_EREPORT_CAP(st->is_fm_capable))
+		return;
+	if (reason == GDI_ROLE_REASON_REPEATED_RESET) {
+		class = "device.inval_state";
+		degraded = B_TRUE;
+	} else if (type == GDI_PROVIDER_EVENT_WEDGED) {
+		if (reason == GDI_ROLE_REASON_TIMEOUT ||
+		    reason == GDI_ROLE_REASON_ENGINE_STOP_FAILED)
+			class = "device.stall";
+		else
+			class = "device.no_response";
+		degraded = B_TRUE;
+		if (role == GDI_PROVIDER_ROLE_DISPLAY)
+			lost = B_TRUE;
+	} else if (type == GDI_PROVIDER_EVENT_CONSOLE_RESTORE_FAILED) {
+		class = "device.inval_state";
+		reason32 = GDI_ROLE_REASON_CONSOLE_RESTORE_FAILED;
+		lost = B_TRUE;
+	} else if (type == GDI_PROVIDER_EVENT_FIRMWARE_DEGRADED) {
+		class = "device.fw_mismatch";
+		degraded = B_TRUE;
+	} else if (type == GDI_PROVIDER_EVENT_FIRMWARE_RECOVERED) {
+		return;
+	} else if (type == GDI_PROVIDER_EVENT_RESET &&
+	    state == GDI_ROLE_STATE_ONLINE) {
+		if (st->is_fm_service_degraded) {
+			st->is_fm_service_degraded = B_FALSE;
+			ddi_fm_service_impact(st->is_dip, DDI_SERVICE_RESTORED);
+		}
+		return;
+	} else {
+		return;
+	}
+	seq = ++st->is_fm_event_seq;
+	ddi_fm_ereport_post(st->is_dip, class, 0, KM_SLEEP,
+	    FM_VERSION, DATA_TYPE_UINT8, &vers,
+	    "gfx-provider-role", DATA_TYPE_UINT32, &role32,
+	    "gfx-provider-name", DATA_TYPE_STRING, st->is_name,
+	    "gfx-provider-instance", DATA_TYPE_UINT32, &instance,
+	    "gfx-reason", DATA_TYPE_UINT32, &reason32,
+	    "gfx-engine", DATA_TYPE_UINT32, &engine32,
+	    "gfx-reset-count", DATA_TYPE_UINT64, &reset64,
+	    "gfx-fault-count", DATA_TYPE_UINT64, &fault64,
+	    "gfx-event-sequence", DATA_TYPE_UINT64, &seq,
+	    NULL);
+	if (degraded || lost) {
+		st->is_fm_service_degraded = B_TRUE;
+		ddi_fm_service_impact(st->is_dip,
+		    lost ? DDI_SERVICE_LOST : DDI_SERVICE_DEGRADED);
+	}
+}
+
+static void
+igfx_event_deliver(igfx_state_t *st, const gdi_provider_event_t *ev)
+{
+	int error;
+	hrtime_t now;
+
+	if (ev->gpe_role == GDI_PROVIDER_ROLE_ACCEL) {
+		error = gdi_accel_provider_event(&st->is_accel_provider, ev);
+	} else if (ev->gpe_role == GDI_PROVIDER_ROLE_DISPLAY) {
+		error = gdi_display_provider_event(&st->is_display_provider,
+		    ev);
+	} else {
+		return;
+	}
+	if (error != 0 && error != ENXIO)
+		cmn_err(CE_WARN, "igfx: provider event type=%u failed rc=%d",
+		    ev->gpe_type, error);
+
+	if (ev->gpe_type == GDI_PROVIDER_EVENT_RESET) {
+		now = gethrtime();
+		if (st->is_fm_reset_window_ns == 0 ||
+		    now - st->is_fm_reset_window_ns >
+		    (hrtime_t)60 * 1000000000LL) {
+			st->is_fm_reset_window_ns = now;
+			st->is_fm_reset_window_count = 0;
+		}
+		st->is_fm_reset_window_count++;
+		if (st->is_fm_reset_window_count == 3)
+			igfx_fm_post(st, ev->gpe_role, ev->gpe_type,
+			    ev->gpe_state, GDI_ROLE_REASON_REPEATED_RESET,
+			    ev->gpe_engine);
+	}
+	igfx_fm_post(st, ev->gpe_role, ev->gpe_type, ev->gpe_state,
+	    ev->gpe_reason, ev->gpe_engine);
+}
+
+static void
+igfx_event_worker(void *arg)
+{
+	igfx_state_t *st = arg;
+	gdi_provider_event_t ev;
+
+	for (;;) {
+		mutex_enter(&st->is_event_lock);
+		if (st->is_event_count == 0) {
+			st->is_event_draining = B_FALSE;
+			mutex_exit(&st->is_event_lock);
+			break;
+		}
+		ev = st->is_event_queue[st->is_event_head];
+		st->is_event_head = (st->is_event_head + 1) %
+		    IGFX_EVENT_QUEUE_MAX;
+		st->is_event_count--;
+		mutex_exit(&st->is_event_lock);
+		igfx_event_deliver(st, &ev);
+	}
+}
+
+static void
+igfx_event_start(igfx_state_t *st)
+{
+	char name[32];
+	int instance = ddi_get_instance(st->is_dip);
+
+	if (st->is_event_taskq != NULL)
+		return;
+	(void) snprintf(name, sizeof (name), "igfx%u_events", instance);
+	st->is_event_taskq = ddi_taskq_create(st->is_dip, name, 1,
+	    TASKQ_DEFAULTPRI, 0);
+	if (st->is_event_taskq == NULL)
+		cmn_err(CE_WARN, "igfx: cannot create event taskq");
+}
+
+static void
+igfx_event_stop(igfx_state_t *st)
+{
+	if (st->is_event_taskq == NULL)
+		return;
+	ddi_taskq_wait(st->is_event_taskq);
+	ddi_taskq_destroy(st->is_event_taskq);
+	st->is_event_taskq = NULL;
+}
+
+static void
+igfx_event_enqueue(igfx_state_t *st, uint32_t type, uint32_t role,
+    uint32_t state, uint32_t reason, uint32_t engine)
+{
+	gdi_provider_event_t ev;
+	boolean_t dispatch = B_FALSE;
+
+	(void) memset(&ev, 0, sizeof (ev));
+	ev.gpe_size = sizeof (ev);
+	ev.gpe_version = GDI_PROVIDER_EVENT_VERSION;
+	ev.gpe_type = type;
+	ev.gpe_role = role;
+	ev.gpe_state = state;
+	ev.gpe_reason = reason;
+	ev.gpe_engine = engine;
+	mutex_enter(&st->is_event_lock);
+	if (st->is_event_taskq == NULL ||
+	    st->is_event_count >= IGFX_EVENT_QUEUE_MAX) {
+		st->is_event_dropped++;
+		mutex_exit(&st->is_event_lock);
+		return;
+	}
+	st->is_event_queue[st->is_event_tail] = ev;
+	st->is_event_tail = (st->is_event_tail + 1) %
+	    IGFX_EVENT_QUEUE_MAX;
+	st->is_event_count++;
+	if (!st->is_event_draining) {
+		st->is_event_draining = B_TRUE;
+		dispatch = B_TRUE;
+	}
+	mutex_exit(&st->is_event_lock);
+	if (dispatch && ddi_taskq_dispatch(st->is_event_taskq,
+	    igfx_event_worker, st, DDI_NOSLEEP) != DDI_SUCCESS) {
+		mutex_enter(&st->is_event_lock);
+		st->is_event_draining = B_FALSE;
+		st->is_event_dropped++;
+		mutex_exit(&st->is_event_lock);
+	}
+}
+
 static void
 igfx_mark_wedged(igfx_state_t *st, uint32_t engine, const char *reason)
 {
@@ -1730,6 +1963,9 @@ igfx_mark_wedged(igfx_state_t *st, uint32_t engine, const char *reason)
 	}
 	if (!was_wedged)
 		cmn_err(CE_WARN, "igfx: accelerator wedged: %s", reason);
+	igfx_event_enqueue(st, GDI_PROVIDER_EVENT_WEDGED,
+	    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_WEDGED,
+	    igfx_event_reason_code(reason), engine);
 }
 
 /* Requires is_gt_lock and forcewake to be held. */
@@ -1870,7 +2106,6 @@ igfx_engine_stop_locked(igfx_state_t *st, uint32_t engine)
 #define	IGFX_JOB_STAGE_ENGINE_STOP_POST	17U
 #define	IGFX_JOB_STAGE_CLEANUP		18U
 #define	IGFX_JOB_STAGE_DONE		19U
-
 static const char *
 igfx_job_stage_name(uint32_t stage)
 {
@@ -2158,6 +2393,9 @@ igfx_accel_reset(void *arg, uint32_t flags)
 	cv_broadcast(&st->is_job_cv);
 	mutex_exit(&st->is_job_lock);
 	if ((flags & GDI_RESET_FLAG_TEST_FAIL) != 0) {
+		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_RESET,
+		    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_WEDGED,
+		    GDI_ROLE_REASON_RESET_FAILED, IGFX_ENGINE_NONE);
 		igfx_mark_wedged(st, IGFX_ENGINE_NONE, "test reset failure");
 		return (EIO);
 	}
@@ -2173,6 +2411,9 @@ igfx_accel_reset(void *arg, uint32_t flags)
 		mutex_exit(&st->is_gt_lock);
 		for (e = IGFX_ENGINE_COUNT; e > 0; e--)
 			mutex_exit(&st->is_engine_lock[e - 1]);
+		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_RESET,
+		    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_WEDGED,
+		    GDI_ROLE_REASON_RESET_FAILED, IGFX_ENGINE_NONE);
 		igfx_mark_wedged(st, IGFX_ENGINE_NONE,
 		    "forcewake failed during reset");
 		return (EIO);
@@ -2190,6 +2431,9 @@ igfx_accel_reset(void *arg, uint32_t flags)
 	for (e = IGFX_ENGINE_COUNT; e > 0; e--)
 		mutex_exit(&st->is_engine_lock[e - 1]);
 	if (rc != 0) {
+		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_RESET,
+		    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_WEDGED,
+		    GDI_ROLE_REASON_RESET_FAILED, IGFX_ENGINE_NONE);
 		igfx_mark_wedged(st, IGFX_ENGINE_NONE,
 		    "engine reset failed");
 		return (EIO);
@@ -2205,6 +2449,9 @@ igfx_accel_reset(void *arg, uint32_t flags)
 	cmn_err(CE_NOTE, "igfx: accelerator reset ok count=%u faults=%u",
 	    st->is_reset_count, st->is_fault_count);
 	mutex_exit(&st->is_job_lock);
+	igfx_event_enqueue(st, GDI_PROVIDER_EVENT_RESET,
+	    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_ONLINE,
+	    GDI_ROLE_REASON_NONE, IGFX_ENGINE_NONE);
 	return (0);
 }
 
@@ -3511,6 +3758,11 @@ igfx_firmware_health(igfx_state_t *st)
 			    "igfx: firmware health degraded "
 			    "guc_status=0x%x huc_status=0x%x", guc, huc);
 			st->is_fw_degraded = B_TRUE;
+			igfx_event_enqueue(st,
+			    GDI_PROVIDER_EVENT_FIRMWARE_DEGRADED,
+			    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_ONLINE,
+			    GDI_ROLE_REASON_FIRMWARE_DEGRADED,
+			    IGFX_ENGINE_NONE);
 		}
 		return (-1);
 	}
@@ -3519,6 +3771,10 @@ igfx_firmware_health(igfx_state_t *st)
 		cmn_err(CE_NOTE,
 		    "igfx: firmware health recovered "
 		    "guc_status=0x%x huc_status=0x%x", guc, huc);
+		igfx_event_enqueue(st,
+		    GDI_PROVIDER_EVENT_FIRMWARE_RECOVERED,
+		    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_ONLINE,
+		    GDI_ROLE_REASON_RECOVERED, IGFX_ENGINE_NONE);
 	}
 	cmn_err(CE_NOTE, "igfx: firmware health ok guc_status=0x%x "
 	    "huc_status=0x%x", guc, huc);
@@ -5947,6 +6203,19 @@ igfx_init_jobs(igfx_state_t *st)
 	mutex_init(&st->is_job_lock, NULL, MUTEX_DRIVER, NULL);
 	mutex_init(&st->is_gt_lock, NULL, MUTEX_DRIVER, NULL);
 	mutex_init(&st->is_watchdog_lock, NULL, MUTEX_DRIVER, NULL);
+	mutex_init(&st->is_event_lock, NULL, MUTEX_DRIVER, NULL);
+	st->is_event_head = 0;
+	st->is_event_tail = 0;
+	st->is_event_count = 0;
+	st->is_event_dropped = 0;
+	st->is_event_draining = B_FALSE;
+	st->is_event_taskq = NULL;
+	st->is_fm_initialized = B_FALSE;
+	st->is_fm_capable = 0;
+	st->is_fm_service_degraded = B_FALSE;
+	st->is_fm_event_seq = 0;
+	st->is_fm_reset_window_ns = 0;
+	st->is_fm_reset_window_count = 0;
 	cv_init(&st->is_watchdog_cv, NULL, CV_DEFAULT, NULL);
 	cv_init(&st->is_job_cv, NULL, CV_DEFAULT, NULL);
 	list_create(&st->is_jobs, sizeof (igfx_job_t),
@@ -6091,6 +6360,7 @@ igfx_cleanup_jobs(igfx_state_t *st)
 	mutex_destroy(&st->is_job_lock);
 	cv_destroy(&st->is_watchdog_cv);
 	mutex_destroy(&st->is_watchdog_lock);
+	mutex_destroy(&st->is_event_lock);
 	mutex_enter(&st->is_vm_lock);
 	while ((vm = list_head(&st->is_vms)) != NULL) {
 		list_remove(&st->is_vms, vm);
@@ -8996,6 +9266,21 @@ igfx_display_reset(void *priv)
 	if (rc == 0)
 		(void) igfx_display_power_idle_locked(st);
 	mutex_exit(&st->is_display_lock);
+	if (rc == 0) {
+		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_RESET,
+		    GDI_PROVIDER_ROLE_DISPLAY, GDI_ROLE_STATE_ONLINE,
+		    GDI_ROLE_REASON_NONE, IGFX_ENGINE_NONE);
+	} else {
+		igfx_event_enqueue(st, GDI_PROVIDER_EVENT_RESET,
+		    GDI_PROVIDER_ROLE_DISPLAY, GDI_ROLE_STATE_WEDGED,
+		    GDI_ROLE_REASON_CONSOLE_RESTORE_FAILED,
+		    IGFX_ENGINE_NONE);
+		igfx_event_enqueue(st,
+		    GDI_PROVIDER_EVENT_CONSOLE_RESTORE_FAILED,
+		    GDI_PROVIDER_ROLE_DISPLAY, GDI_ROLE_STATE_WEDGED,
+		    GDI_ROLE_REASON_CONSOLE_RESTORE_FAILED,
+		    IGFX_ENGINE_NONE);
+	}
 	return (rc);
 }
 
@@ -9967,6 +10252,7 @@ static void
 igfx_cleanup_registration(igfx_state_t *st)
 {
 	igfx_watchdog_stop(st);
+	igfx_event_stop(st);
 	igfx_display_shutdown(st);
 	if (st->is_display_registered) {
 		(void) gdi_display_provider_unregister(
@@ -10192,6 +10478,10 @@ igfx_release(igfx_state_t *st)
 {
 	int i;
 
+	if (st->is_fm_initialized) {
+		ddi_fm_fini(st->is_dip);
+		st->is_fm_initialized = B_FALSE;
+	}
 	igfx_fw_unload(&st->is_fw_guc);
 	igfx_fw_unload(&st->is_fw_huc);
 	igfx_fw_unload(&st->is_fw_dmc);
@@ -10561,6 +10851,17 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	st->is_dip = dip;
 	igfx_init_provider(st, instance);
 	igfx_init_jobs(st);
+	igfx_event_start(st);
+	if (st->is_event_taskq == NULL)
+		goto fail;
+	{
+		ddi_iblock_cookie_t ibc;
+		int fmcap = DDI_FM_NOT_CAPABLE;
+
+		ddi_fm_init(dip, &fmcap, &ibc);
+		st->is_fm_capable = fmcap;
+		st->is_fm_initialized = B_TRUE;
+	}
 	st->is_bringup_audio = ddi_prop_get_int(DDI_DEV_T_ANY, dip,
 	    DDI_PROP_DONTPASS, "bringup_audio", 0) != 0;
 	st->is_bringup_fault_inject = ddi_prop_get_int(DDI_DEV_T_ANY, dip,

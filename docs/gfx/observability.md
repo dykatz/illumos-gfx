@@ -66,12 +66,14 @@ Physical providers with a `dev_info_t` (currently `igfx`) initialize FMA with
 
 Each ereport carries the mandatory FMA version tuple plus fixed nvpair fields:
 `gfx-provider-role`, `gfx-provider-name`, `gfx-provider-instance`,
-`gfx-role-generation`, `gfx-reason`, `gfx-engine`, `gfx-reset-count`,
-`gfx-fault-count`.  No register dumps, BO contents or pointers are included.
+`gfx-reason`, `gfx-engine`, `gfx-reset-count`, `gfx-fault-count` and
+`gfx-event-sequence`.  No register dumps, BO contents or pointers are included.
 Ereports are paired with `ddi_fm_service_impact()` (`degraded`, `lost` or
 `restored`).  This repository does not add an fmd plugin or automatic retire
 policy; `fmdump -e` records the telemetry and `fmadm faulty` only diagnoses
-with installed fmd rules.
+with installed fmd rules.  Repeated provider resets within a 60 second window
+post an additional `device.inval_state` ereport with reason
+`GDI_ROLE_REASON_REPEATED_RESET`.
 
 ## DTrace probes
 

@@ -162,6 +162,7 @@ display node explicitly:
 ./gate_f_igfx_conformance /dev/gfx/render0
 ./gate_f_igfx_concurrent /dev/gfx/render0
 ./gate_f_igfx_command /dev/gfx/render0
+./gate_f_igfx_status /dev/gfx/render0 /dev/gfx/display0
 ./gate_f_igfx_security /dev/gfx/display0 /dev/gfx/render0
 ./gate_f_igfx_soak /dev/gfx/render0 24
 ./gate_f_igfx_reset_stress /dev/gfx/render0
