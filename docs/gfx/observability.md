@@ -156,7 +156,8 @@ kernel using the proto-area mdb module path.  Approved runtime runs passed:
 synthetic `./run-tests.sh` (`rc=0`) reported `gate-h-mdb: ok gdi dcmds
 walkers`; hardware `./run-tests.sh --igfx` (`rc=0`) reported `gate-h-mdb: ok
 gdi dcmds walkers` and `gate-h-mdb: ok igfx dcmds walkers` while igfx was
-attached.
+attached.  The `gdi_zones` dcmd also reports role-specific bytes/counts,
+delegation counts and denial counters.
 
 ## kstats and bounded storage
 
@@ -197,4 +198,37 @@ Bounded-storage audit:
   reported through provider kstats/status; quarantine/release probes carry
   only scalar IDs and byte counts.
 
-Per-zone quota policy and delegation binding remain Phase 6 work.
+### Role-aware zone accounting, quotas and delegation binding
+
+`GDI_IOC_ZONE_ACCOUNTING` (`gdi_ioc_zone_accounting_t`, version
+`GDI_ZONE_ACCOUNTING_VERSION`) returns the caller zone's total/display/accel
+BO bytes and counts, effective policy limits, active delegation count and
+per-zone BO/delegation denial counters.  The input `gza_zoneid` must be zero
+or the caller's zone ID; another zone is rejected with `EACCES`.  No other
+open's or zone's data is returned.
+
+Policy properties are read by the gdi core from the controlling gfx device
+configuration (`/kernel/drv/gfx.conf`; gdi is a misc module attached by the
+gfx pseudo driver, so it has no separate driver.conf):
+
+- `gdi_zone_max_bytes` / `gdi_zone_max_bos` — zone total BO bytes/count;
+- `gdi_zone_display_max_bytes` / `gdi_zone_display_max_bos` — display-role
+  BO bytes/count;
+- `gdi_zone_accel_max_bytes` / `gdi_zone_accel_max_bos` — accelerator-role
+  BO bytes/count;
+- `gdi_zone_max_delegations` — active/revoked-but-live delegation objects
+  bound to the zone.
+
+Prototype defaults in `gfx.conf` are 68 MiB total/display, 8 MiB accel,
+256/128/128 BO counts and 32 delegations.  Invalid property values are
+rejected with a warning and the defaults are used.  BO creation checks total
+and role bytes/counts atomically under the core lock; delegation creation
+checks the zone delegation limit.  Denials return `ENOSPC`, increment the
+global and per-zone denial counters and emit `gdi-zone-denied`.
+
+BO charges are stored on the BO (`gbo_zoneid`, `gbo_role`) and delegation
+charges on the delegation (`gdlg_zoneid`) so they survive export/import and
+provider withdrawal and are released only when the final object reference
+drops.  Delegation capability checks also require the delegation's bound zone
+to match the using open's zone.  The fixed table fails closed when a new zone
+cannot be recorded (`gdi_zone_accounting_dropped`).

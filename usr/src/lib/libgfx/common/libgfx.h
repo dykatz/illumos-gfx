@@ -44,6 +44,7 @@ extern int gfx_bo_attach_flags(int, uint32_t, const char *, uint32_t,
 extern int gfx_bo_detach(int, uint32_t);
 extern int gfx_bo_accounting(int, const char *,
     gdi_ioc_bo_accounting_t *);
+extern int gfx_zone_accounting(int, gdi_ioc_zone_accounting_t *);
 extern int gfx_bo_export(int, uint32_t, uint32_t, uint32_t *, int *);
 extern int gfx_bo_import(int, uint32_t, int, uint32_t *, uint32_t *,
     uint32_t *);

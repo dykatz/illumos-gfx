@@ -211,6 +211,8 @@ typedef struct gdi_bo {
 	gdi_memory_domain_entry_t *gbo_domain;
 	gdi_provider_inst_t *gbo_provider;
 	gdi_open_t *gbo_client;
+	zoneid_t gbo_zoneid;
+	uint32_t gbo_role;
 	ddi_umem_cookie_t gbo_cookie;
 	void *gbo_kvaddr;
 } gdi_bo_t;
@@ -422,6 +424,7 @@ typedef struct gdi_accel_delegation {
 	uint32_t gdlg_handle_count;
 	uint32_t gdlg_export_count;
 	uint64_t gdlg_generation;
+	zoneid_t gdlg_zoneid;
 	gdi_provider_inst_t *gdlg_provider;
 	gdi_open_t *gdlg_creator;
 } gdi_accel_delegation_t;
@@ -457,7 +460,14 @@ struct gdi_audio_endpoint_inst {
 typedef struct gdi_zone_accounting {
 	zoneid_t	gza_zoneid;
 	uint64_t	gza_bo_bytes;
+	uint64_t	gza_display_bo_bytes;
+	uint64_t	gza_accel_bo_bytes;
 	uint32_t	gza_bo_count;
+	uint32_t	gza_display_bo_count;
+	uint32_t	gza_accel_bo_count;
+	uint32_t	gza_delegation_count;
+	uint64_t	gza_denied_bo;
+	uint64_t	gza_denied_delegation;
 	boolean_t	gza_used;
 } gdi_zone_accounting_t;
 

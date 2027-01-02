@@ -1175,9 +1175,20 @@ gdi_zones(uintptr_t addr, uint_t flags, int argc, const mdb_arg_t *argv)
 				continue;
 		}
 		mdb_printf("zone=%d bo_bytes=%llu bo_count=%u "
-		    "dropped=%llu\n", (int)entries[i].gza_zoneid,
+		    "display_bytes=%llu display_count=%u "
+		    "accel_bytes=%llu accel_count=%u delegations=%u "
+		    "denied_bo=%llu denied_delegation=%llu dropped=%llu\n",
+		    (int)entries[i].gza_zoneid,
 		    (u_longlong_t)entries[i].gza_bo_bytes,
-		    entries[i].gza_bo_count, (u_longlong_t)dropped);
+		    entries[i].gza_bo_count,
+		    (u_longlong_t)entries[i].gza_display_bo_bytes,
+		    entries[i].gza_display_bo_count,
+		    (u_longlong_t)entries[i].gza_accel_bo_bytes,
+		    entries[i].gza_accel_bo_count,
+		    entries[i].gza_delegation_count,
+		    (u_longlong_t)entries[i].gza_denied_bo,
+		    (u_longlong_t)entries[i].gza_denied_delegation,
+		    (u_longlong_t)dropped);
 		if (verbose)
 			mdb_printf("  slot=%u\n", i);
 	}

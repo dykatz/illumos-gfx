@@ -164,6 +164,14 @@ with `-v`; no command writes kernel memory.  Approved runs passed with
 `gate-h-mdb: ok gdi dcmds walkers` in the synthetic cycle and
 `gate-h-mdb: ok gdi dcmds walkers` / `gate-h-mdb: ok igfx dcmds walkers` in
 the `--igfx` hardware cycle.
+
+`gate_h_zone` runs in the temporary non-global zone created by
+`run-tests.sh --zones` or `--igfx --zones`.  It verifies role-aware
+`GDI_IOC_ZONE_ACCOUNTING`, total/display/accel byte/count quotas, cross-role
+total quota denial, zone charge retention across export/import, per-zone
+delegation quotas and same-zone binding, global/zone isolation, and (for the
+synthetic `vgfx` provider) charge retention across provider withdrawal.
+
 Approved runs passed with `gate-h-dtrace: ok gdi probes kstats`,
 `gate-h-dtrace: ok gdi trace fired`, `gate-h-dtrace: ok igfx probes kstats`
 and `gate-h-dtrace: ok igfx trace fired`.

@@ -251,6 +251,25 @@ gfx_bo_accounting(int fd, const char *domain,
 }
 
 int
+gfx_zone_accounting(int fd, gdi_ioc_zone_accounting_t *out)
+{
+	gdi_ioc_zone_accounting_t ent;
+
+	if (out == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gza_size = sizeof (ent);
+	ent.gza_version = GDI_ZONE_ACCOUNTING_VERSION;
+	ent.gza_flags = GDI_ZONE_ACCOUNTING_FLAG_NONE;
+	if (ioctl(fd, GDI_IOC_ZONE_ACCOUNTING, &ent) != 0)
+		return (-1);
+	*out = ent;
+	return (0);
+}
+
+int
 gfx_bo_export(int fd, uint32_t handle, uint32_t rights,
     uint32_t *object_id, int *out_fd)
 {

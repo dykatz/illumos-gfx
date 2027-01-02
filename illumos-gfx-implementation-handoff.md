@@ -558,9 +558,11 @@ Remaining work:
    storage/denial counters (implemented, statically validated and
    synthetic/hardware runtime-validated); Phase 5 adds read-only `gdi` and
    `igfx` mdb/kmdb walkers/dcmds (implemented, statically validated and
-   synthetic/hardware runtime-validated); remaining work is zone
-   delegation/accounting, independent suspend/resume, performance baselines
-   and broader stress/hostile-client acceptance.
+   synthetic/hardware runtime-validated); Phase 6 adds role-aware per-zone
+   BO accounting/quotas and zone-bound delegation quotas/binding (implemented
+   and statically validated, runtime validation pending); remaining work is
+   independent suspend/resume, performance baselines and broader
+   stress/hostile-client acceptance.
 7. **Gate I:** stabilize interfaces incrementally as evidence and consumers
    support it; publish supported matrices and recovery instructions.
 

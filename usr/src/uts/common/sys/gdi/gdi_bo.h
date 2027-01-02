@@ -127,4 +127,40 @@ typedef struct gdi_ioc_bo_accounting {
 #define	GDI_IOC_BO_DETACH	_IOW('G', 0x24, gdi_ioc_bo_detach_t)
 #define	GDI_IOC_BO_ACCOUNTING	_IOWR('G', 0x25, gdi_ioc_bo_accounting_t)
 
+/*
+ * Role-aware zone accounting and quota query.  The query is restricted to
+ * the caller's zone; gza_zoneid is an output field on entry and must be zero
+ * or the caller's zone ID.  Display and accelerator BO charges are tracked
+ * separately and are not released by export/import or provider withdrawal;
+ * they are released only when the final BO reference drops.
+ */
+#define	GDI_ZONE_ACCOUNTING_VERSION	1
+#define	GDI_ZONE_ACCOUNTING_FLAG_NONE	0U
+
+typedef struct gdi_ioc_zone_accounting {
+	uint32_t gza_size;
+	uint32_t gza_version;
+	uint32_t gza_zoneid;
+	uint32_t gza_flags;
+	uint64_t gza_bo_bytes;
+	uint64_t gza_bo_limit_bytes;
+	uint64_t gza_display_bo_bytes;
+	uint64_t gza_display_bo_limit_bytes;
+	uint64_t gza_accel_bo_bytes;
+	uint64_t gza_accel_bo_limit_bytes;
+	uint32_t gza_bo_count;
+	uint32_t gza_bo_limit_count;
+	uint32_t gza_display_bo_count;
+	uint32_t gza_display_bo_limit_count;
+	uint32_t gza_accel_bo_count;
+	uint32_t gza_accel_bo_limit_count;
+	uint32_t gza_delegation_count;
+	uint32_t gza_delegation_limit_count;
+	uint64_t gza_denied_bo;
+	uint64_t gza_denied_delegation;
+	uint64_t gza_reserved[2];
+} gdi_ioc_zone_accounting_t;
+
+#define	GDI_IOC_ZONE_ACCOUNTING	_IOWR('G', 0x26, gdi_ioc_zone_accounting_t)
+
 #endif /* _SYS_GDI_GDI_BO_H */

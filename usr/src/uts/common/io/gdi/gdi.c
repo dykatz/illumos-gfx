@@ -140,6 +140,34 @@ static kstat_t *gdi_core_kstat;
 
 static gdi_zone_accounting_t gdi_zone_accounting[GDI_ZONE_ACCOUNTING_MAX];
 
+#define	GDI_ZONE_DEFAULT_MAX_BYTES	(68ULL * 1024ULL * 1024ULL)
+#define	GDI_ZONE_DEFAULT_DISPLAY_MAX_BYTES (68ULL * 1024ULL * 1024ULL)
+#define	GDI_ZONE_DEFAULT_ACCEL_MAX_BYTES (8ULL * 1024ULL * 1024ULL)
+#define	GDI_ZONE_DEFAULT_MAX_BOS	256U
+#define	GDI_ZONE_DEFAULT_DISPLAY_MAX_BOS	128U
+#define	GDI_ZONE_DEFAULT_ACCEL_MAX_BOS	128U
+#define	GDI_ZONE_DEFAULT_MAX_DELEGATIONS	32U
+
+typedef struct gdi_zone_policy {
+	uint64_t	gzp_max_bytes;
+	uint64_t	gzp_display_max_bytes;
+	uint64_t	gzp_accel_max_bytes;
+	uint32_t	gzp_max_bos;
+	uint32_t	gzp_display_max_bos;
+	uint32_t	gzp_accel_max_bos;
+	uint32_t	gzp_max_delegations;
+} gdi_zone_policy_t;
+
+static gdi_zone_policy_t gdi_zone_policy = {
+	GDI_ZONE_DEFAULT_MAX_BYTES,
+	GDI_ZONE_DEFAULT_DISPLAY_MAX_BYTES,
+	GDI_ZONE_DEFAULT_ACCEL_MAX_BYTES,
+	GDI_ZONE_DEFAULT_MAX_BOS,
+	GDI_ZONE_DEFAULT_DISPLAY_MAX_BOS,
+	GDI_ZONE_DEFAULT_ACCEL_MAX_BOS,
+	GDI_ZONE_DEFAULT_MAX_DELEGATIONS
+};
+
 typedef struct gdi_kstat_desc {
 	const char	*gkd_name;
 	uchar_t		gkd_type;
@@ -536,63 +564,203 @@ _info(struct modinfo *modinfop)
 	return (mod_info(&modlinkage, modinfop));
 }
 
-static void
-gdi_zone_accounting_update_locked(zoneid_t zoneid, int64_t bytes_delta,
-    int32_t count_delta)
+static gdi_zone_accounting_t *
+gdi_zone_accounting_find_locked(zoneid_t zoneid)
 {
-	gdi_zone_accounting_t *rec = NULL;
-	gdi_zone_accounting_t *free_rec = NULL;
-	int64_t new_bytes;
-	int64_t new_count;
 	uint32_t i;
 
 	for (i = 0; i < GDI_ZONE_ACCOUNTING_MAX; i++) {
-		if (gdi_zone_accounting[i].gza_used) {
-			if (gdi_zone_accounting[i].gza_zoneid == zoneid) {
-				rec = &gdi_zone_accounting[i];
-				break;
-			}
-		} else if (free_rec == NULL) {
-			free_rec = &gdi_zone_accounting[i];
+		if (gdi_zone_accounting[i].gza_used &&
+		    gdi_zone_accounting[i].gza_zoneid == zoneid)
+			return (&gdi_zone_accounting[i]);
+	}
+	return (NULL);
+}
+
+static gdi_zone_accounting_t *
+gdi_zone_accounting_ensure_locked(zoneid_t zoneid)
+{
+	gdi_zone_accounting_t *rec;
+	uint32_t i;
+
+	rec = gdi_zone_accounting_find_locked(zoneid);
+	if (rec != NULL)
+		return (rec);
+	for (i = 0; i < GDI_ZONE_ACCOUNTING_MAX; i++) {
+		if (!gdi_zone_accounting[i].gza_used) {
+			rec = &gdi_zone_accounting[i];
+			(void) memset(rec, 0, sizeof (*rec));
+			rec->gza_zoneid = zoneid;
+			rec->gza_used = B_TRUE;
+			return (rec);
 		}
 	}
+	gdi_zone_accounting_dropped++;
+	return (NULL);
+}
+
+static void
+gdi_zone_accounting_maybe_release_locked(gdi_zone_accounting_t *rec)
+{
+	if (rec == NULL)
+		return;
+	if (rec->gza_bo_bytes == 0 && rec->gza_bo_count == 0 &&
+	    rec->gza_display_bo_bytes == 0 &&
+	    rec->gza_display_bo_count == 0 &&
+	    rec->gza_accel_bo_bytes == 0 &&
+	    rec->gza_accel_bo_count == 0 &&
+	    rec->gza_delegation_count == 0 &&
+	    rec->gza_denied_bo == 0 &&
+	    rec->gza_denied_delegation == 0)
+		rec->gza_used = B_FALSE;
+}
+
+static void
+gdi_zone_accounting_update_locked(zoneid_t zoneid, uint32_t role,
+    int64_t bytes_delta, int32_t count_delta)
+{
+	gdi_zone_accounting_t *rec;
+	int64_t new_bytes;
+	int64_t new_count;
+
+	rec = gdi_zone_accounting_find_locked(zoneid);
 	if (rec == NULL) {
 		if (bytes_delta <= 0 && count_delta <= 0)
 			return;
-		if (free_rec == NULL) {
-			gdi_zone_accounting_dropped++;
+		rec = gdi_zone_accounting_ensure_locked(zoneid);
+		if (rec == NULL)
 			return;
-		}
-		rec = free_rec;
-		rec->gza_zoneid = zoneid;
-		rec->gza_bo_bytes = 0;
-		rec->gza_bo_count = 0;
-		rec->gza_used = B_TRUE;
 	}
 	new_bytes = (int64_t)rec->gza_bo_bytes + bytes_delta;
 	new_count = (int64_t)rec->gza_bo_count + count_delta;
 	rec->gza_bo_bytes = new_bytes > 0 ? (uint64_t)new_bytes : 0;
 	rec->gza_bo_count = new_count > 0 ? (uint32_t)new_count : 0;
-	if (rec->gza_bo_bytes == 0 && rec->gza_bo_count == 0)
-		rec->gza_used = B_FALSE;
+	if (role == GDI_PROVIDER_ROLE_DISPLAY) {
+		new_bytes = (int64_t)rec->gza_display_bo_bytes + bytes_delta;
+		new_count = (int64_t)rec->gza_display_bo_count + count_delta;
+		rec->gza_display_bo_bytes =
+		    new_bytes > 0 ? (uint64_t)new_bytes : 0;
+		rec->gza_display_bo_count =
+		    new_count > 0 ? (uint32_t)new_count : 0;
+	} else if (role == GDI_PROVIDER_ROLE_ACCEL) {
+		new_bytes = (int64_t)rec->gza_accel_bo_bytes + bytes_delta;
+		new_count = (int64_t)rec->gza_accel_bo_count + count_delta;
+		rec->gza_accel_bo_bytes =
+		    new_bytes > 0 ? (uint64_t)new_bytes : 0;
+		rec->gza_accel_bo_count =
+		    new_count > 0 ? (uint32_t)new_count : 0;
+	}
+	gdi_zone_accounting_maybe_release_locked(rec);
+}
+
+static void
+gdi_zone_accounting_delegation_update_locked(zoneid_t zoneid, int32_t delta)
+{
+	gdi_zone_accounting_t *rec;
+	int64_t new_count;
+
+	rec = gdi_zone_accounting_find_locked(zoneid);
+	if (rec == NULL) {
+		if (delta <= 0)
+			return;
+		rec = gdi_zone_accounting_ensure_locked(zoneid);
+		if (rec == NULL)
+			return;
+	}
+	new_count = (int64_t)rec->gza_delegation_count + delta;
+	rec->gza_delegation_count =
+	    new_count > 0 ? (uint32_t)new_count : 0;
+	gdi_zone_accounting_maybe_release_locked(rec);
+}
+
+static void
+gdi_zone_accounting_denied_locked(zoneid_t zoneid, uint32_t kind)
+{
+	gdi_zone_accounting_t *rec;
+
+	rec = gdi_zone_accounting_find_locked(zoneid);
+	if (rec == NULL)
+		rec = gdi_zone_accounting_ensure_locked(zoneid);
+	if (rec == NULL)
+		return;
+	if (kind == GDI_DENY_BO)
+		rec->gza_denied_bo++;
+	else if (kind == GDI_DENY_DELEGATION)
+		rec->gza_denied_delegation++;
 }
 
 static void
 gdi_zone_accounting_lookup_locked(zoneid_t zoneid, uint64_t *bytes,
     uint32_t *count)
 {
-	uint32_t i;
+	gdi_zone_accounting_t *rec = gdi_zone_accounting_find_locked(zoneid);
 
-	*bytes = 0;
-	*count = 0;
-	for (i = 0; i < GDI_ZONE_ACCOUNTING_MAX; i++) {
-		if (gdi_zone_accounting[i].gza_used &&
-		    gdi_zone_accounting[i].gza_zoneid == zoneid) {
-			*bytes = gdi_zone_accounting[i].gza_bo_bytes;
-			*count = gdi_zone_accounting[i].gza_bo_count;
-			return;
-		}
+	if (rec == NULL) {
+		*bytes = 0;
+		*count = 0;
+		return;
 	}
+	*bytes = rec->gza_bo_bytes;
+	*count = rec->gza_bo_count;
+}
+
+static boolean_t
+gdi_zone_bo_quota_allowed_locked(const gdi_zone_accounting_t *rec,
+    uint32_t role, uint64_t size, uint64_t *current, uint64_t *limit)
+{
+	uint64_t role_bytes;
+	uint64_t role_limit;
+	uint32_t role_count;
+	uint32_t role_count_limit;
+
+	if (size > gdi_zone_policy.gzp_max_bytes ||
+	    rec->gza_bo_bytes > gdi_zone_policy.gzp_max_bytes - size) {
+		*current = rec->gza_bo_bytes;
+		*limit = gdi_zone_policy.gzp_max_bytes;
+		return (B_FALSE);
+	}
+	if (rec->gza_bo_count >= gdi_zone_policy.gzp_max_bos) {
+		*current = rec->gza_bo_count;
+		*limit = gdi_zone_policy.gzp_max_bos;
+		return (B_FALSE);
+	}
+	if (role == GDI_PROVIDER_ROLE_DISPLAY) {
+		role_bytes = rec->gza_display_bo_bytes;
+		role_limit = gdi_zone_policy.gzp_display_max_bytes;
+		role_count = rec->gza_display_bo_count;
+		role_count_limit = gdi_zone_policy.gzp_display_max_bos;
+	} else if (role == GDI_PROVIDER_ROLE_ACCEL) {
+		role_bytes = rec->gza_accel_bo_bytes;
+		role_limit = gdi_zone_policy.gzp_accel_max_bytes;
+		role_count = rec->gza_accel_bo_count;
+		role_count_limit = gdi_zone_policy.gzp_accel_max_bos;
+	} else {
+		*current = rec->gza_bo_bytes;
+		*limit = gdi_zone_policy.gzp_max_bytes;
+		return (B_FALSE);
+	}
+	if (size > role_limit || role_bytes > role_limit - size) {
+		*current = role_bytes;
+		*limit = role_limit;
+		return (B_FALSE);
+	}
+	if (role_count >= role_count_limit) {
+		*current = role_count;
+		*limit = role_count_limit;
+		return (B_FALSE);
+	}
+	return (B_TRUE);
+}
+
+static void
+gdi_zone_accounting_get_locked(zoneid_t zoneid, gdi_zone_accounting_t *out)
+{
+	gdi_zone_accounting_t *rec = gdi_zone_accounting_find_locked(zoneid);
+
+	if (rec != NULL)
+		*out = *rec;
+	else
+		(void) memset(out, 0, sizeof (*out));
 }
 
 static void
@@ -603,6 +771,9 @@ gdi_limit_denied_locked(gdi_open_t *op, uint32_t kind, uint64_t current,
 
 	if (kind >= 1 && kind <= GDI_DENY_MAX)
 		gdi_denial_count[kind]++;
+	if (op != NULL && (kind == GDI_DENY_BO ||
+	    kind == GDI_DENY_DELEGATION))
+		gdi_zone_accounting_denied_locked(zoneid, kind);
 	GDI_SDT5(zone__denied, zoneid, kind, current, limit, ENOSPC);
 }
 
@@ -2185,7 +2356,7 @@ gdi_bo_release_locked(gdi_bo_t *bo)
 		GDI_SDT4(object__release, 1, bo->gbo_id, bo->gbo_size,
 		    provider->gpi_instance);
 	}
-	gdi_zone_accounting_update_locked(client->go_zoneid,
+	gdi_zone_accounting_update_locked(bo->gbo_zoneid, bo->gbo_role,
 	    -(int64_t)bo->gbo_size, -1);
 	if (domain->gmde_bo_count > 0)
 		domain->gmde_bo_count--;
@@ -2405,8 +2576,12 @@ gdi_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
 	gdi_memory_domain_entry_t *domain;
 	gdi_bo_t *bo;
 	gdi_bo_handle_t *gbh;
+	gdi_zone_accounting_t *zone_rec;
 	uint64_t align;
 	uint64_t alloc_size;
+	uint64_t zone_current;
+	uint64_t zone_limit;
+	uint32_t role;
 	uint32_t handle;
 	int error = 0;
 
@@ -2455,7 +2630,8 @@ gdi_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
 		error = ENOENT;
 		goto fail;
 	}
-	if (!gdi_bo_domain_role_allowed(domain, op->go_provider->gpi_role)) {
+	role = op->go_provider->gpi_role;
+	if (!gdi_bo_domain_role_allowed(domain, role)) {
 		mutex_exit(&gdi_lock);
 		error = EACCES;
 		goto fail;
@@ -2477,6 +2653,24 @@ gdi_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
 	    domain->gmde_bytes + alloc_size > domain->gmde_max_bytes) {
 		gdi_limit_denied_locked(op, GDI_DENY_BO,
 		    op->go_bo_bytes, GDI_BO_CLIENT_MAX_BYTES);
+		mutex_exit(&gdi_lock);
+		error = ENOSPC;
+		goto fail;
+	}
+	zone_rec = gdi_zone_accounting_find_locked(op->go_zoneid);
+	if (zone_rec == NULL) {
+		zone_rec = gdi_zone_accounting_ensure_locked(op->go_zoneid);
+		if (zone_rec == NULL) {
+			gdi_limit_denied_locked(op, GDI_DENY_BO, 0, 0);
+			mutex_exit(&gdi_lock);
+			error = ENOSPC;
+			goto fail;
+		}
+	}
+	if (!gdi_zone_bo_quota_allowed_locked(zone_rec, role, alloc_size,
+	    &zone_current, &zone_limit)) {
+		gdi_limit_denied_locked(op, GDI_DENY_BO, zone_current,
+		    zone_limit);
 		mutex_exit(&gdi_lock);
 		error = ENOSPC;
 		goto fail;
@@ -2530,6 +2724,8 @@ gdi_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
 	bo->gbo_flags = ent.gbc_flags;
 	bo->gbo_domain = domain;
 	bo->gbo_client = op;
+	bo->gbo_zoneid = op->go_zoneid;
+	bo->gbo_role = role;
 	if (domain->gmde_owner != GDI_MEMORY_OWNER_CORE) {
 		bo->gbo_provider = op->go_provider;
 		bo->gbo_provider->gpi_bo_count++;
@@ -2537,7 +2733,7 @@ gdi_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
 	}
 	list_insert_tail(&gdi_bos, bo);
 	domain->gmde_bo_count++;
-	gdi_zone_accounting_update_locked(op->go_zoneid,
+	gdi_zone_accounting_update_locked(bo->gbo_zoneid, bo->gbo_role,
 	    (int64_t)alloc_size, 1);
 	GDI_SDT5(bo__create, bo->gbo_id, bo->gbo_size, bo->gbo_flags,
 	    domain->gmde_owner, op->go_zoneid);
@@ -2865,6 +3061,66 @@ gdi_ioc_bo_accounting(dev_t dev, intptr_t arg, int mode)
 	    &ent.gbz_zone_bytes, &ent.gbz_zone_bos);
 	(void) strlcpy(ent.gbz_domain, domain->gmde_name,
 	    sizeof (ent.gbz_domain));
+	mutex_exit(&gdi_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+static int
+gdi_ioc_zone_accounting(dev_t dev, intptr_t arg, int mode)
+{
+	gdi_ioc_zone_accounting_t ent;
+	gdi_open_t *op;
+	gdi_zone_accounting_t rec;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gza_size != sizeof (ent) ||
+	    ent.gza_version != GDI_ZONE_ACCOUNTING_VERSION ||
+	    ent.gza_flags != GDI_ZONE_ACCOUNTING_FLAG_NONE ||
+	    ent.gza_reserved[0] != 0 || ent.gza_reserved[1] != 0)
+		return (EINVAL);
+
+	mutex_enter(&gdi_lock);
+	op = gdi_open_find_locked(getminor(dev));
+	if (op == NULL || op->go_closed || op->go_provider == NULL) {
+		mutex_exit(&gdi_lock);
+		return (ENXIO);
+	}
+	if (ent.gza_zoneid != 0 &&
+	    ent.gza_zoneid != (uint32_t)op->go_zoneid) {
+		mutex_exit(&gdi_lock);
+		return (EACCES);
+	}
+	gdi_zone_accounting_get_locked(op->go_zoneid, &rec);
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gza_size = sizeof (ent);
+	ent.gza_version = GDI_ZONE_ACCOUNTING_VERSION;
+	ent.gza_zoneid = (uint32_t)op->go_zoneid;
+	ent.gza_flags = GDI_ZONE_ACCOUNTING_FLAG_NONE;
+	ent.gza_bo_bytes = rec.gza_bo_bytes;
+	ent.gza_bo_limit_bytes = gdi_zone_policy.gzp_max_bytes;
+	ent.gza_display_bo_bytes = rec.gza_display_bo_bytes;
+	ent.gza_display_bo_limit_bytes =
+	    gdi_zone_policy.gzp_display_max_bytes;
+	ent.gza_accel_bo_bytes = rec.gza_accel_bo_bytes;
+	ent.gza_accel_bo_limit_bytes =
+	    gdi_zone_policy.gzp_accel_max_bytes;
+	ent.gza_bo_count = rec.gza_bo_count;
+	ent.gza_bo_limit_count = gdi_zone_policy.gzp_max_bos;
+	ent.gza_display_bo_count = rec.gza_display_bo_count;
+	ent.gza_display_bo_limit_count =
+	    gdi_zone_policy.gzp_display_max_bos;
+	ent.gza_accel_bo_count = rec.gza_accel_bo_count;
+	ent.gza_accel_bo_limit_count =
+	    gdi_zone_policy.gzp_accel_max_bos;
+	ent.gza_delegation_count = rec.gza_delegation_count;
+	ent.gza_delegation_limit_count =
+	    gdi_zone_policy.gzp_max_delegations;
+	ent.gza_denied_bo = rec.gza_denied_bo;
+	ent.gza_denied_delegation = rec.gza_denied_delegation;
 	mutex_exit(&gdi_lock);
 
 	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
@@ -5583,6 +5839,7 @@ gdi_ioc_accel_delegation_create(dev_t dev, intptr_t arg, int mode,
 	gdi_provider_inst_t *p;
 	gdi_accel_delegation_t *d;
 	gdi_delegation_handle_t *h;
+	gdi_zone_accounting_t *zone_rec = NULL;
 	uint32_t handle;
 	uint32_t count;
 	gdi_delegation_handle_t *it;
@@ -5631,6 +5888,24 @@ gdi_ioc_accel_delegation_create(dev_t dev, intptr_t arg, int mode,
 		error = ENOSPC;
 		goto fail;
 	}
+	zone_rec = gdi_zone_accounting_find_locked(op->go_zoneid);
+	if (zone_rec == NULL) {
+		zone_rec = gdi_zone_accounting_ensure_locked(op->go_zoneid);
+		if (zone_rec == NULL) {
+			gdi_limit_denied_locked(op, GDI_DENY_DELEGATION, 0,
+			    0);
+			error = ENOSPC;
+			goto fail;
+		}
+	}
+	if (zone_rec->gza_delegation_count >=
+	    gdi_zone_policy.gzp_max_delegations) {
+		gdi_limit_denied_locked(op, GDI_DENY_DELEGATION,
+		    zone_rec->gza_delegation_count,
+		    gdi_zone_policy.gzp_max_delegations);
+		error = ENOSPC;
+		goto fail;
+	}
 	if (gdi_delegation_handle_alloc_locked(op) == 0) {
 		error = EMFILE;
 		goto fail;
@@ -5641,12 +5916,14 @@ gdi_ioc_accel_delegation_create(dev_t dev, intptr_t arg, int mode,
 	d->gdlg_state = GDI_DELEGATION_STATE_ACTIVE;
 	d->gdlg_caps = ent.gdlg_caps;
 	d->gdlg_generation = 1;
+	d->gdlg_zoneid = op->go_zoneid;
 	d->gdlg_provider = p;
 	d->gdlg_creator = op;
 	gdi_provider_hold_locked(p);
 	gdi_open_hold_locked(op);
 	list_insert_tail(&gdi_delegations, d);
 	gdi_delegation_count++;
+	gdi_zone_accounting_delegation_update_locked(d->gdlg_zoneid, 1);
 	GDI_SDT5(delegation__create, d->gdlg_id, d->gdlg_caps,
 	    p->gpi_instance, op->go_zoneid, d->gdlg_state);
 	handle = gdi_delegation_handle_add_locked(op, d, h,
@@ -5666,6 +5943,8 @@ gdi_ioc_accel_delegation_create(dev_t dev, intptr_t arg, int mode,
 	return (error == 0 ? 0 : EFAULT);
 
 fail:
+	if (zone_rec != NULL)
+		gdi_zone_accounting_maybe_release_locked(zone_rec);
 	mutex_exit(&gdi_lock);
 	kmem_free(d, sizeof (*d));
 	if (h != NULL)
@@ -5895,6 +6174,7 @@ gdi_delegation_release_locked(gdi_accel_delegation_t *d)
 	creator = d->gdlg_creator;
 	if (gdi_delegation_count > 0)
 		gdi_delegation_count--;
+	gdi_zone_accounting_delegation_update_locked(d->gdlg_zoneid, -1);
 	if (provider != NULL)
 		gdi_provider_release_locked(provider);
 	if (creator != NULL)
@@ -6008,6 +6288,8 @@ gdi_open_has_delegation_locked(gdi_open_t *op, gdi_provider_inst_t *provider,
 	    h = list_next(&op->go_delegation_handles, h)) {
 		d = h->gdlgh_delegation;
 		if (d->gdlg_provider != provider)
+			continue;
+		if (d->gdlg_zoneid != op->go_zoneid)
 			continue;
 		if (d->gdlg_state != GDI_DELEGATION_STATE_ACTIVE)
 			continue;
@@ -9865,9 +10147,82 @@ gdi_alloc_clone_id_locked(void)
 	return (0);
 }
 
+static uint64_t
+gdi_zone_policy_get_u64(dev_info_t *dip, const char *name, uint64_t def)
+{
+	int64_t v;
+
+	v = ddi_prop_get_int64(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    (char *)name, (int64_t)def);
+	if (v <= 0 || (uint64_t)v > GDI_BO_MAX_BYTES) {
+		if (v != (int64_t)def)
+			cmn_err(CE_WARN, "gdi: invalid zone policy %s=%ld; "
+			    "using default", name, (long)v);
+		return (def);
+	}
+	return ((uint64_t)v);
+}
+
+static uint32_t
+gdi_zone_policy_get_u32(dev_info_t *dip, const char *name, uint32_t def,
+    uint32_t max)
+{
+	int v;
+
+	v = ddi_prop_get_int(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    (char *)name, (int)def);
+	if (v <= 0 || (uint32_t)v > max) {
+		if (v != (int)def)
+			cmn_err(CE_WARN, "gdi: invalid zone policy %s=%d; "
+			    "using default", name, v);
+		return (def);
+	}
+	return ((uint32_t)v);
+}
+
+static void
+gdi_zone_policy_load(dev_info_t *dip)
+{
+	gdi_zone_policy.gzp_max_bytes = GDI_ZONE_DEFAULT_MAX_BYTES;
+	gdi_zone_policy.gzp_display_max_bytes =
+	    GDI_ZONE_DEFAULT_DISPLAY_MAX_BYTES;
+	gdi_zone_policy.gzp_accel_max_bytes =
+	    GDI_ZONE_DEFAULT_ACCEL_MAX_BYTES;
+	gdi_zone_policy.gzp_max_bos = GDI_ZONE_DEFAULT_MAX_BOS;
+	gdi_zone_policy.gzp_display_max_bos =
+	    GDI_ZONE_DEFAULT_DISPLAY_MAX_BOS;
+	gdi_zone_policy.gzp_accel_max_bos =
+	    GDI_ZONE_DEFAULT_ACCEL_MAX_BOS;
+	gdi_zone_policy.gzp_max_delegations =
+	    GDI_ZONE_DEFAULT_MAX_DELEGATIONS;
+	if (dip == NULL)
+		return;
+	gdi_zone_policy.gzp_max_bytes = gdi_zone_policy_get_u64(dip,
+	    "gdi_zone_max_bytes", gdi_zone_policy.gzp_max_bytes);
+	gdi_zone_policy.gzp_display_max_bytes = gdi_zone_policy_get_u64(dip,
+	    "gdi_zone_display_max_bytes",
+	    gdi_zone_policy.gzp_display_max_bytes);
+	gdi_zone_policy.gzp_accel_max_bytes = gdi_zone_policy_get_u64(dip,
+	    "gdi_zone_accel_max_bytes",
+	    gdi_zone_policy.gzp_accel_max_bytes);
+	gdi_zone_policy.gzp_max_bos = gdi_zone_policy_get_u32(dip,
+	    "gdi_zone_max_bos", gdi_zone_policy.gzp_max_bos, 65536U);
+	gdi_zone_policy.gzp_display_max_bos = gdi_zone_policy_get_u32(dip,
+	    "gdi_zone_display_max_bos",
+	    gdi_zone_policy.gzp_display_max_bos, 65536U);
+	gdi_zone_policy.gzp_accel_max_bos = gdi_zone_policy_get_u32(dip,
+	    "gdi_zone_accel_max_bos",
+	    gdi_zone_policy.gzp_accel_max_bos, 65536U);
+	gdi_zone_policy.gzp_max_delegations = gdi_zone_policy_get_u32(dip,
+	    "gdi_zone_max_delegations",
+	    gdi_zone_policy.gzp_max_delegations,
+	    GDI_DELEGATION_MAX_GLOBAL);
+}
+
 int
 gdi_gfx_attach(dev_info_t *dip)
 {
+	gdi_zone_policy_load(dip);
 	mutex_enter(&gdi_lock);
 	if (gdi_dip != NULL) {
 		mutex_exit(&gdi_lock);
@@ -10292,6 +10647,8 @@ gdi_gfx_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gdi_ioc_bo_detach(dev, arg, mode));
 	if (cmd == GDI_IOC_BO_ACCOUNTING)
 		return (gdi_ioc_bo_accounting(dev, arg, mode));
+	if (cmd == GDI_IOC_ZONE_ACCOUNTING)
+		return (gdi_ioc_zone_accounting(dev, arg, mode));
 	if (cmd == GDI_IOC_EXPORT)
 		return (gdi_ioc_export_common(dev, arg, mode));
 	if (cmd == GDI_IOC_IMPORT)

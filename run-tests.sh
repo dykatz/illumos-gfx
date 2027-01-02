@@ -295,6 +295,9 @@ cleanup()
 		    "$TESTDIR/gate_h_role_state" \
 		    "$TESTDIR/gate_h_role_state.o" \
 		    "$TESTDIR/gate_h_role_state.d" \
+		    "$TESTDIR/gate_h_zone" \
+		    "$TESTDIR/gate_h_zone.o" \
+		    "$TESTDIR/gate_h_zone.d" \
 		    "$TESTDIR/gate_h_console" \
 		    "$TESTDIR/gate_h_console.o" \
 		    "$TESTDIR/gate_h_console.d" \
@@ -755,6 +758,8 @@ run_zone_case()
 	fi
 	zrender=$ZONE_RESOLVED_PATH
 	run_test "$TESTDIR/gate_e_zone" "$ZONE_NAME" "$gdisp" "$grender" \
+	    "$zdisp" "$zrender" "$label"
+	run_test "$TESTDIR/gate_h_zone" "$ZONE_NAME" "$gdisp" "$grender" \
 	    "$zdisp" "$zrender" "$label"
 }
 

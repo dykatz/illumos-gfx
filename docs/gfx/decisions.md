@@ -328,9 +328,13 @@ fired in approved runs).  Gate H Phase 5 adds read-only core `gdi` and
 provider `igfx` mdb/kmdb modules sharing private layout headers with the
 kernel implementations; they print stable IDs/states and expose raw addresses
 only with `-v`; synthetic gdi and live igfx dcmd/walker checks passed in
-approved runtime runs.  Zone accounting/delegation policy, performance baselines and
-independent suspend/resume remain phased per `docs/gfx/gate-h-acceptance.md`
-and the focused documents in `docs/gfx/`.
+approved runtime runs.  Gate H Phase 6 adds role-aware per-zone BO accounting
+and quotas (`GDI_IOC_ZONE_ACCOUNTING`, `gfx.conf` policy properties) and
+zone-bound delegation quotas/binding; charges are stored on objects and
+survive export/import and provider withdrawal until final release.  It is
+implemented and statically validated with runtime validation pending.
+Performance baselines and independent suspend/resume remain phased per
+`docs/gfx/gate-h-acceptance.md` and the focused documents in `docs/gfx/`.
 
 ## Render delegation, privileged controls and FD zones (Gate E)
 
