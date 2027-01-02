@@ -2200,7 +2200,7 @@ elif [ "$IGFX_HOTPLUG_WAIT" -eq 1 ]; then
 	igfx_cleanup
 elif [ "$PERF_ONLY" -eq 1 ]; then
 	run_test "$TESTDIR/gate_h_perf" /dev/gfx/display0 \
-	    /dev/gfx/render0 synthetic
+	    /dev/gfx/render0 vgfx
 elif [ "$IGFX_PERF_ONLY" -eq 1 ]; then
 	if [ "$HAVE_PRIV" -ne 1 ]; then
 		print -u2 "Root or pfexec authority is required for --igfx-perf."

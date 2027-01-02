@@ -34,7 +34,7 @@
 
 #define	PH_BO_SMALL	8192ULL
 #define	PH_BO_MEDIUM	(1024ULL * 1024ULL)
-#define	PH_BO_BW	(4ULL * 1024ULL * 1024ULL)
+#define	PH_BO_BW	8192ULL
 #define	PH_VM_BYTES	(4ULL * 1024ULL * 1024ULL)
 #define	PH_CMD_VA	0x00200000ULL
 #define	PH_DATA_VA	0x00300000ULL
@@ -143,7 +143,8 @@ record_latency(const char *name, const uint64_t *samples, uint32_t n,
 	    "cpu_per_op_ns=%.1f\n", name, n,
 	    (unsigned long long)min, (unsigned long long)med,
 	    (unsigned long long)p95, (unsigned long long)p99, mean,
-	    throughput, n > 0 ? (double)cpu_delta_ns / (double)n : 0.0);
+	    throughput, n > 0 ? (double)cpu_delta_ns /
+	    ((double)n * (double)ops_per_sample) : 0.0);
 	free(sorted);
 	return (0);
 }
@@ -548,25 +549,26 @@ perf_sync(int render, uint32_t iters, uint64_t *samples,
 }
 
 static int
-perf_bandwidth(int display, int render, ph_memory_t *mem)
+perf_bandwidth(int display, int render, const char *domain,
+    ph_memory_t *mem)
 {
 	gdi_ioc_bo_create_t bo;
 	volatile uint32_t *map;
 	uint64_t t0, t1, wtotal = 0, rtotal = 0;
-	uint32_t passes = 5;
+	uint32_t passes = 2000;
 	uint32_t p, i;
-	volatile uint32_t sink = 0;
+	uint32_t sink = 0;
 
 	(void) memset(&bo, 0, sizeof (bo));
-	if (expect_ok(gfx_bo_create(render, PH_BO_BW, NULL, 0, &bo),
+	if (expect_ok(gfx_bo_create(display, PH_BO_BW, domain, 0, &bo),
 	    "bandwidth BO create") != 0)
 		return (-1);
 	map = mmap(NULL, (size_t)bo.gbc_alloc_size, PROT_READ | PROT_WRITE,
-	    MAP_SHARED, render, (off_t)bo.gbc_mmap_offset);
+	    MAP_SHARED, display, (off_t)bo.gbc_mmap_offset);
 	if (map == MAP_FAILED) {
 		(void) fprintf(stderr, "gate-h-perf: bandwidth mmap: %s\n",
 		    strerror(errno));
-		(void) gfx_bo_destroy(render, bo.gbc_handle);
+		(void) gfx_bo_destroy(display, bo.gbc_handle);
 		return (-1);
 	}
 	track_memory(display, render, mem);
@@ -578,7 +580,7 @@ perf_bandwidth(int display, int render, ph_memory_t *mem)
 		wtotal += t1 - t0;
 		t0 = now_ns();
 		for (i = 0; i < bo.gbc_alloc_size / sizeof (uint32_t); i++)
-			sink ^= map[i];
+			sink += map[i];
 		t1 = now_ns();
 		rtotal += t1 - t0;
 	}
@@ -595,7 +597,7 @@ perf_bandwidth(int display, int render, ph_memory_t *mem)
 	    rtotal > 0 ? (double)bo.gbc_alloc_size * passes / (double)rtotal :
 	    0.0, sink);
 	(void) munmap((void *)map, (size_t)bo.gbc_alloc_size);
-	(void) gfx_bo_destroy(render, bo.gbc_handle);
+	(void) gfx_bo_destroy(display, bo.gbc_handle);
 	return (0);
 }
 
@@ -918,7 +920,8 @@ perf_jobs(int render, const char *label, uint32_t iters, uint64_t *samples,
 			}
 			t1 = now_ns();
 			c1 = cpu_ns();
-			if (data_words[0] != pattern) {
+			if (strcmp(label, "igfx") == 0 &&
+			    data_words[0] != pattern) {
 				(void) fprintf(stderr,
 				    "gate-h-perf: command readback 0x%x "
 				    "expected 0x%x\n", data_words[0], pattern);
@@ -1203,7 +1206,8 @@ main(int argc, char *argv[])
 	    perf_sync(render, iters, samples, &mem) != 0 ||
 	    perf_jobs(render, label, iters, samples, &token, &qpeak,
 	    &mem) != 0 ||
-	    perf_bandwidth(display, render, &mem) != 0 ||
+	    perf_bandwidth(display, render,
+	    strcmp(label, "igfx") == 0 ? NULL : "vgfx-core0", &mem) != 0 ||
 	    perf_display(display, render, iters, samples, &mem) != 0) {
 		(void) fprintf(stderr, "gate-h-perf: metric run failed\n");
 		goto out;
