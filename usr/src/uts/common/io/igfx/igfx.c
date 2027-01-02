@@ -1138,50 +1138,67 @@ igfx_intr_handler(caddr_t arg1, caddr_t arg2)
 	uint32_t e;
 	uint32_t bank;
 	uint32_t mask;
+	uint32_t iter;
 	boolean_t claimed = B_FALSE;
 
 	(void) arg2;
-	(void) memset(iir, 0, sizeof (iir));
-	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
-		if (igfx_gt_irq_bank_mask(bank) == 0)
-			continue;
-		iir[bank] = igfx_mmio_read32(st, IGFX_GEN8_GT_IIR(bank));
-	}
-	for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
-		const igfx_engine_info_t *info =
-		    &igfx_engine_info_table[e];
-
-		bank = info->iei_irq_bank;
-		mask = info->iei_irq_bit;
-		if (bank < IGFX_GT_IRQ_BANK_COUNT &&
-		    (iir[bank] & mask) != 0)
-			claimed = B_TRUE;
-	}
 	/*
-	 * Clear status before dispatching the per-engine workers.  A job
-	 * waiting for this interrupt cannot complete until a worker
-	 * increments its sequence, so clearing first prevents a delayed
-	 * status clear from dropping a subsequent job's interrupt.
+	 * Re-read and clear in a bounded loop.  A new engine interrupt can
+	 * assert between the IIR read and the write-to-clear; if that leaves
+	 * the master IRQ asserted, the MSI edge has already been consumed and
+	 * no second handler invocation arrives.  Re-reading catches those
+	 * bits in the same handler.
 	 */
-	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
-		if (iir[bank] != 0) {
-			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR(bank),
-			    iir[bank]);
-		}
-	}
-	for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
-		const igfx_engine_info_t *info =
-		    &igfx_engine_info_table[e];
+	for (iter = 0; iter < 32; iter++) {
+		boolean_t any = B_FALSE;
 
-		bank = info->iei_irq_bank;
-		mask = info->iei_irq_bit;
-		if (bank >= IGFX_GT_IRQ_BANK_COUNT ||
-		    (iir[bank] & mask) == 0)
-			continue;
-		if (st->is_irq_taskq != NULL) {
-			(void) ddi_taskq_dispatch(st->is_irq_taskq,
-			    igfx_irq_worker, &st->is_irq_work[e],
-			    DDI_NOSLEEP);
+		(void) memset(iir, 0, sizeof (iir));
+		for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
+			if (igfx_gt_irq_bank_mask(bank) == 0)
+				continue;
+			iir[bank] = igfx_mmio_read32(st,
+			    IGFX_GEN8_GT_IIR(bank));
+		}
+		for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
+			const igfx_engine_info_t *info =
+			    &igfx_engine_info_table[e];
+
+			bank = info->iei_irq_bank;
+			mask = info->iei_irq_bit;
+			if (bank < IGFX_GT_IRQ_BANK_COUNT &&
+			    (iir[bank] & mask) != 0) {
+				claimed = B_TRUE;
+				any = B_TRUE;
+			}
+		}
+		if (!any)
+			break;
+		/*
+		 * Clear status before dispatching the per-engine workers.  A
+		 * job waiting for this interrupt cannot complete until a worker
+		 * increments its sequence, so clearing first prevents a delayed
+		 * status clear from dropping a subsequent job's interrupt.
+		 */
+		for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
+			if (iir[bank] != 0) {
+				igfx_mmio_write32(st, IGFX_GEN8_GT_IIR(bank),
+				    iir[bank]);
+			}
+		}
+		for (e = 0; e < IGFX_ENGINE_COUNT; e++) {
+			const igfx_engine_info_t *info =
+			    &igfx_engine_info_table[e];
+
+			bank = info->iei_irq_bank;
+			mask = info->iei_irq_bit;
+			if (bank >= IGFX_GT_IRQ_BANK_COUNT ||
+			    (iir[bank] & mask) == 0)
+				continue;
+			if (st->is_irq_taskq != NULL) {
+				(void) ddi_taskq_dispatch(st->is_irq_taskq,
+				    igfx_irq_worker, &st->is_irq_work[e],
+				    DDI_NOSLEEP);
+			}
 		}
 	}
 	return (claimed ? DDI_INTR_CLAIMED : DDI_INTR_UNCLAIMED);
