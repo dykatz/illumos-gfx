@@ -120,16 +120,40 @@ probe/kstat checks and `gate-h-dtrace: ok igfx trace fired`.
 
 ## mdb
 
-Planned privileged mdb/kmdb modules:
+Implemented privileged read-only mdb/kmdb modules are installed as
+`usr/lib/mdb/kvm/amd64/gdi.so` and `igfx.so`, with kmdb variants under
+`kernel/kmdb/amd64/`.  Private layout headers (`io/gdi/gdi_impl.h` and
+`io/igfx/igfx_impl.h`) are shared with the kernel implementations and are not
+part of the UAPI or packaged headers.
 
-- core `gdi`: provider/role, open, domain, BO, VM, job, queue, sync, display,
-  lease, delegation, zone and dependency walkers;
-- provider `igfx`: summary, engines, jobs, VMs, GGTT, display, firmware,
-  wedged and watchdog walkers.
+Core `gdi` module:
 
-Walkers are read-only, print stable IDs/state by default, and treat raw
-addresses as optional verbose output.  They must handle withdrawn or
-quarantined objects and missing modules gracefully.
+- dcmds: `gdi_summary`, `gdi_providers`/`gdi_roles`, `gdi_opens`,
+  `gdi_domains`, `gdi_bos`, `gdi_vms`, `gdi_jobs`, `gdi_dependencies`,
+  `gdi_queues`, `gdi_syncs`, `gdi_displays`, `gdi_leases`,
+  `gdi_delegations`, `gdi_exports`, `gdi_zones`;
+- walkers: `gdi_role`, `gdi_provider`, `gdi_accel_provider`, `gdi_open`,
+  `gdi_domain`, `gdi_bo`, `gdi_vm`, `gdi_job`, `gdi_queue`, `gdi_sync`,
+  `gdi_display`, `gdi_lease`, `gdi_delegation`, `gdi_zone`,
+  `gdi_dependency` (jobs with pending dependencies).
+
+Provider `igfx` module:
+
+- dcmds: `igfx_summary`, `igfx_engines`, `igfx_jobs`, `igfx_vms`,
+  `igfx_ggtt`, `igfx_display`, `igfx_firmware`, `igfx_wedged`,
+  `igfx_watchdog`;
+- walkers: `igfx_engine`, `igfx_job`, `igfx_watchdog`, `igfx_vm`,
+  `igfx_ggtt` (used pages), `igfx_display` (active heads),
+  `igfx_firmware` (staging stages), `igfx_wedged` (per-instance wedged
+  summary).
+
+Walkers are read-only and use `mdb_vread()`/`mdb_readsym()`; they never
+write target memory.  Dcmds print stable IDs, states and counters by default
+and treat raw addresses as optional `-v` output.  They tolerate withdrawn or
+quarantined objects and report missing modules/instances gracefully.
+`gate_h_mdb.sh check gdi|igfx` verifies every dcmd and walker against the live
+kernel using the proto-area mdb module path.  Runtime validation is pending an
+approved test run.
 
 ## kstats and bounded storage
 

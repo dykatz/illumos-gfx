@@ -930,6 +930,7 @@ run_synthetic_tests()
 	run_test "$TESTDIR/gate_e_leases" "$@"
 	run_test "$TESTDIR/gate_e_authority" "$@"
 	run_test "$TESTDIR/gate_h_role_state" "$@"
+	run_test "$TESTDIR/gate_h_mdb.sh" check gdi
 	run_test "$TESTDIR/gate_f_igfx_edid"
 	run_test "$TESTDIR/gate_f_igfx_firmware"
 }
@@ -1894,6 +1895,8 @@ run_igfx_tests()
 		print -u2 "igfx status test did not post FMA ereport."
 		return 1
 	fi
+	run_test "$TESTDIR/gate_h_mdb.sh" check gdi
+	run_test "$TESTDIR/gate_h_mdb.sh" check igfx
 	run_test "$TESTDIR/gate_f_igfx_security" "$IGFX_DISPLAY_NODE" \
 	    "$IGFX_RENDER_NODE"
 	stop_fail_before=$(igfx_audio_log_count \

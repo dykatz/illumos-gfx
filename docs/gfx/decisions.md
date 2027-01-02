@@ -324,9 +324,12 @@ Phase 4 adds scalar SDT probes under the illumos `sdt` provider (modules
 `gdi`/`igfx`), core/provider/domain kstats, bounded per-zone BO accounting and
 drop/denial counters; it is implemented, statically validated and
 synthetic/hardware runtime-validated (probe/kstat checks and scalar trace
-fired in approved runs).  mdb, zone accounting/delegation policy,
-performance baselines and independent suspend/resume remain phased per
-`docs/gfx/gate-h-acceptance.md` and the focused documents in `docs/gfx/`.
+fired in approved runs).  Gate H Phase 5 adds read-only core `gdi` and
+provider `igfx` mdb/kmdb modules sharing private layout headers with the
+kernel implementations; they print stable IDs/states and expose raw addresses
+only with `-v`.  Zone accounting/delegation policy, performance baselines and
+independent suspend/resume remain phased per `docs/gfx/gate-h-acceptance.md`
+and the focused documents in `docs/gfx/`.
 
 ## Render delegation, privileged controls and FD zones (Gate E)
 

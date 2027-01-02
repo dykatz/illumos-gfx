@@ -29,7 +29,9 @@ include $(SRC)/Makefile.master
 .KEEP_STATE:
 
 sparc_SUBDIRS =
-i386_SUBDIRS =
+i386_SUBDIRS = \
+	gdi \
+	igfx
 
 SUBDIRS = $($(MACH)_SUBDIRS)
 TARGET =

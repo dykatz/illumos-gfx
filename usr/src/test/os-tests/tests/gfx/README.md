@@ -155,6 +155,12 @@ under the illumos `sdt` provider and the bounded `gdi`/`igfx` kstats.
 `gate_h_dtrace.sh trace gdi|igfx <command...>` runs a command under a probe
 count trace; `run-tests.sh` uses it for the synthetic and igfx cycles.  No
 probe argument carries a pointer, string, BO contents or command stream.
+
+`gate_h_mdb.sh check gdi|igfx` loads the in-tree read-only mdb module from the
+proto area and runs every dcmd and walker against the live kernel.  The gdi
+check runs during the synthetic cycle; the igfx check runs while igfx is
+attached.  Dcmds print stable IDs/states by default and raw addresses only
+with `-v`; no command writes kernel memory.
 Approved runs passed with `gate-h-dtrace: ok gdi probes kstats`,
 `gate-h-dtrace: ok gdi trace fired`, `gate-h-dtrace: ok igfx probes kstats`
 and `gate-h-dtrace: ok igfx trace fired`.

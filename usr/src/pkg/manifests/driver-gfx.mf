@@ -7,10 +7,14 @@ set name=org.opensolaris.consolidation value=skel
 set name=variant.arch value=i386
 dir path=kernel/firmware group=sys
 dir path=kernel/firmware/igfx group=sys
+dir path=kernel/kmdb group=sys
+dir path=kernel/kmdb/$(ARCH64) group=sys
 dir path=usr/include
 dir path=usr/include/sys
 dir path=usr/include/sys/gdi
 dir path=usr/lib
+dir path=usr/lib/mdb/kvm group=sys
+dir path=usr/lib/mdb/kvm/$(ARCH64) group=sys
 dir path=usr/share/man/man1
 file path=kernel/drv/$(ARCH64)/gfx
 file path=kernel/drv/$(ARCH64)/igfx
@@ -21,6 +25,8 @@ file path=kernel/firmware/igfx/kbl_huc_4.0.0.bin
 file path=kernel/firmware/igfx/kbl_dmc_ver1_04.bin
 # Synthetic test providers are built by the development test harness;
 # they are intentionally not installed or packaged.
+file path=kernel/kmdb/$(ARCH64)/gdi group=sys mode=0555
+file path=kernel/kmdb/$(ARCH64)/igfx group=sys mode=0555
 file path=kernel/misc/$(ARCH64)/gdi
 file path=usr/bin/gfxinfo mode=0555
 file path=usr/include/libgfx.h
@@ -35,6 +41,8 @@ file path=usr/include/sys/gdi/gdi_memory_provider.h
 file path=usr/include/sys/gdi/gdi_provider.h
 file path=usr/include/sys/gdi/gdi_accel.h
 file path=usr/include/sys/gdi/gdi_sync.h
+file path=usr/lib/mdb/kvm/$(ARCH64)/gdi.so group=sys mode=0555
+file path=usr/lib/mdb/kvm/$(ARCH64)/igfx.so group=sys mode=0555
 file path=usr/lib/$(ARCH64)/libgfx.so.1
 file path=usr/lib/libgfx.so.1
 file path=usr/share/man/man1/gfxinfo.1
