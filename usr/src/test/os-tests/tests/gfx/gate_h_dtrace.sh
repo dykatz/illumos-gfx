@@ -129,7 +129,7 @@ trace)
 	fi
 	cmd="$*"
 	"$DTRACE" -q -n \
-	    "sdt:$module::${module}-* { @count = count(); } END { exit(@count > 0 ? 0 : 1); }" \
+	    "sdt:$module::${module}-* { n++; } END { exit(n > 0 ? 0 : 1); }" \
 	    -c "$cmd"
 	print "gate-h-dtrace: ok $module trace fired"
 	;;
