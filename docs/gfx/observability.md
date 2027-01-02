@@ -113,7 +113,10 @@ Provider `igfx` probes:
 
 `gate_h_dtrace.sh check` validates probe registration and kstat presence;
 `gate_h_dtrace.sh trace` runs a command under a scalar probe-count trace.
-Runtime validation is pending an approved test run.
+Approved runtime runs passed: synthetic `./run-tests.sh` (`rc=0`) reported
+`gate-h-dtrace: ok gdi probes kstats` and `gate-h-dtrace: ok gdi trace
+fired`; hardware `./run-tests.sh --igfx` (`rc=0`) reported `gdi`/`igfx`
+probe/kstat checks and `gate-h-dtrace: ok igfx trace fired`.
 
 ## mdb
 

@@ -322,8 +322,9 @@ handling, detach preflight and fault-injection hooks; normal and dedicated
 negative modes passed; visual console observation remains manual).  Gate H
 Phase 4 adds scalar SDT probes under the illumos `sdt` provider (modules
 `gdi`/`igfx`), core/provider/domain kstats, bounded per-zone BO accounting and
-drop/denial counters; it is implemented and statically validated with runtime
-validation pending an approved run.  mdb, zone accounting/delegation policy,
+drop/denial counters; it is implemented, statically validated and
+synthetic/hardware runtime-validated (probe/kstat checks and scalar trace
+fired in approved runs).  mdb, zone accounting/delegation policy,
 performance baselines and independent suspend/resume remain phased per
 `docs/gfx/gate-h-acceptance.md` and the focused documents in `docs/gfx/`.
 
