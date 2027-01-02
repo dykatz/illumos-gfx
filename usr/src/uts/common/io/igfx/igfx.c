@@ -4802,8 +4802,10 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 					if (job != NULL &&
 					    job->ij_canceled)
 						canceled = B_TRUE;
-					if (canceled || *dest_cpu == pattern ||
-					    gethrtime() >= deadline) {
+					if (canceled ||
+					    gethrtime() >= deadline ||
+					    ((got_irq || command_job) &&
+					    *dest_cpu == pattern)) {
 						mutex_exit(&st->is_job_lock);
 						break;
 					}
