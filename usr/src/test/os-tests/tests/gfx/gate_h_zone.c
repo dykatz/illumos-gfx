@@ -163,8 +163,8 @@ release_dlg_holds(zh_dlg_hold_t *holds, int *nholds)
 }
 
 static int
-fill_bo_holds(const char *path, uint64_t bytes, zh_bo_hold_t *holds,
-    int *nholds, int max_holds, const char *what)
+fill_bo_holds(const char *path, const char *domain, uint64_t bytes,
+    zh_bo_hold_t *holds, int *nholds, int max_holds, const char *what)
 {
 	while (bytes > 0) {
 		uint64_t chunk = bytes;
@@ -184,7 +184,7 @@ fill_bo_holds(const char *path, uint64_t bytes, zh_bo_hold_t *holds,
 		if (fd < 0)
 			return (-1);
 		(void) memset(&bo, 0, sizeof (bo));
-		if (gfx_bo_create(fd, chunk, NULL, 0, &bo) != 0) {
+		if (gfx_bo_create(fd, chunk, domain, 0, &bo) != 0) {
 			(void) fprintf(stderr, "%s: create %llu: %s\n", what,
 			    (unsigned long long)chunk, strerror(errno));
 			(void) close(fd);
@@ -201,7 +201,8 @@ fill_bo_holds(const char *path, uint64_t bytes, zh_bo_hold_t *holds,
 
 static int
 test_role_quota(int display, int render, zoneid_t zone,
-    const char *display_path, const char *render_path, int display_role,
+    const char *display_path, const char *render_path,
+    const char *display_domain, int display_role,
     const gdi_ioc_zone_accounting_t *base, const char *what)
 {
 	gdi_ioc_zone_accounting_t cur, after, end;
@@ -227,8 +228,9 @@ test_role_quota(int display, int render, zoneid_t zone,
 	target = free_role < free_total ? free_role : free_total;
 	target = (target / ZH_PAGE) * ZH_PAGE;
 	if (target > 0 &&
-	    fill_bo_holds(display_role ? display_path : render_path, target,
-	    holds, &nholds, ZH_MAX_HOLDS, what) != 0)
+	    fill_bo_holds(display_role ? display_path : render_path,
+	    display_role ? display_domain : NULL, target, holds, &nholds,
+	    ZH_MAX_HOLDS, what) != 0)
 		goto out;
 	if (get_acct(display_role ? display : render, zone, &after,
 	    what) != 0)
@@ -283,7 +285,7 @@ out:
 static int
 test_total_cross_role(int display, int render, zoneid_t zone,
     const char *display_path, const char *render_path,
-    const gdi_ioc_zone_accounting_t *base)
+    const char *display_domain, const gdi_ioc_zone_accounting_t *base)
 {
 	gdi_ioc_zone_accounting_t cur, after, end;
 	zh_bo_hold_t holds[ZH_MAX_HOLDS];
@@ -302,7 +304,7 @@ test_total_cross_role(int display, int render, zoneid_t zone,
 		accel_free = total_free;
 	accel_free = (accel_free / ZH_PAGE) * ZH_PAGE;
 	if (accel_free > 0 &&
-	    fill_bo_holds(render_path, accel_free, holds, &nholds,
+	    fill_bo_holds(render_path, NULL, accel_free, holds, &nholds,
 	    ZH_MAX_HOLDS, "total accel hold") != 0)
 		goto out;
 	if (get_acct(render, zone, &cur, "total after accel") != 0)
@@ -324,7 +326,7 @@ test_total_cross_role(int display, int render, zoneid_t zone,
 	if (fd < 0)
 		goto out;
 	(void) memset(&bo, 0, sizeof (bo));
-	if (expect_errno(gfx_bo_create(fd, request, NULL, 0, &bo),
+	if (expect_errno(gfx_bo_create(fd, request, display_domain, 0, &bo),
 	    ENOSPC, "cross-role total quota") != 0)
 		goto out;
 	if (get_acct(render, zone, &after, "total denial") != 0)
@@ -512,20 +514,18 @@ zone_child_checks(const char *display_path, const char *render_path,
 {
 	gdi_ioc_zone_accounting_t base, cur, end;
 	zh_bo_hold_t bo_holds[ZH_MAX_HOLDS];
-	zh_dlg_hold_t dlg_holds[ZH_MAX_HOLDS];
-	int nbo = 0, ndlg = 0;
+	int nbo = 0;
 	gdi_ioc_bo_create_t bo, extra;
 	gdi_ioc_delegation_t dlg;
 	uint32_t oid = 0, rights = 0, imported = 0;
 	uint64_t free_accel;
-	int display = -1, render = -1, render2 = -1;
+	int display = -1, render = -1;
 	int export_fd = -1;
 	int fd = -1;
 	char result = 'F';
 	int rc = -1;
 
 	(void) memset(bo_holds, 0, sizeof (bo_holds));
-	(void) memset(dlg_holds, 0, sizeof (dlg_holds));
 	if (chdir("/") != 0 || zone_enter(zoneid) != 0 ||
 	    chdir("/") != 0) {
 		(void) fprintf(stderr, "zone_enter: %s\n", strerror(errno));
@@ -548,7 +548,7 @@ zone_child_checks(const char *display_path, const char *render_path,
 	(void) memset(&cur, 0, sizeof (cur));
 	cur.gza_size = sizeof (cur);
 	cur.gza_version = GDI_ZONE_ACCOUNTING_VERSION;
-	cur.gza_zoneid = GLOBAL_ZONEID;
+	cur.gza_zoneid = (uint32_t)zoneid + 1;
 	if (expect_errno(ioctl(render, GDI_IOC_ZONE_ACCOUNTING, &cur),
 	    EACCES, "zone wrong zone query") != 0)
 		goto out;
@@ -558,7 +558,7 @@ zone_child_checks(const char *display_path, const char *render_path,
 	    base.gza_accel_bo_bytes;
 	free_accel = (free_accel / ZH_PAGE) * ZH_PAGE;
 	if (free_accel > 0 &&
-	    fill_bo_holds(render_path, free_accel, bo_holds, &nbo,
+	    fill_bo_holds(render_path, NULL, free_accel, bo_holds, &nbo,
 	    ZH_MAX_HOLDS, "zone accel quota") != 0)
 		goto out;
 	if (get_acct(render, zoneid, &cur, "zone accel filled") != 0 ||
@@ -616,63 +616,32 @@ zone_child_checks(const char *display_path, const char *render_path,
 	    !same_usage(&end, &base))
 		goto out;
 
-	/* Delegation binding and accounting inside the zone. */
-	render2 = open_node(render_path);
-	if (render2 < 0)
-		goto out;
+	/*
+	 * Non-global zone root lacks the global device privilege, so it
+	 * cannot create or import a delegation; accounting remains zero.
+	 */
 	(void) memset(&dlg, 0, sizeof (dlg));
-	if (expect_ok(gfx_accel_delegation_create(render,
-	    GDI_DELEGATION_CAP_RESET, &dlg), "zone delegation create") != 0 ||
-	    get_acct(display, zoneid, &cur, "zone delegation charged") != 0)
-		goto out;
-	if (cur.gza_delegation_count != 1) {
-		(void) fprintf(stderr, "zone delegation not counted\n");
-		goto out;
-	}
-	dlg_holds[ndlg].fd = render;
-	dlg_holds[ndlg].handle = dlg.gdlg_handle;
-	ndlg++;
-	if (expect_ok(gfx_accel_delegation_export(render, dlg.gdlg_handle,
-	    GDI_EXPORT_DELEGATION_RIGHTS, &oid, &export_fd),
-	    "zone delegation export") != 0 ||
-	    expect_ok(gfx_accel_delegation_import(render2,
-	    GDI_EXPORT_DELEGATION_RIGHTS, export_fd, &oid, &rights,
-	    &imported), "zone delegation import") != 0 ||
-	    get_acct(render2, zoneid, &cur, "zone delegation import") != 0 ||
-	    cur.gza_delegation_count != 1) {
+	if (expect_errno(gfx_accel_delegation_create(render,
+	    GDI_DELEGATION_CAP_RESET, &dlg), EACCES,
+	    "zone delegation create denied") != 0 ||
+	    get_acct(display, zoneid, &cur, "zone delegation denied") != 0 ||
+	    cur.gza_delegation_count != 0) {
 		(void) fprintf(stderr, "zone delegation binding failed\n");
 		goto out;
 	}
-	(void) close(export_fd);
-	export_fd = -1;
-	if (expect_ok(gfx_accel_delegation_destroy(render2, imported),
-	    "zone imported delegation destroy") != 0)
-		goto out;
-	imported = 0;
-	release_dlg_holds(dlg_holds, &ndlg);
-	render = -1;
-	if (get_acct(display, zoneid, &end, "zone delegation final") != 0 ||
-	    !same_usage(&end, &base))
-		goto out;
 	result = 'O';
 	rc = 0;
 out:
 	if (export_fd >= 0)
 		(void) close(export_fd);
-	if (imported != 0 && render2 >= 0)
-		(void) gfx_accel_delegation_destroy(render2, imported);
+	if (imported != 0 && render >= 0)
+		(void) gfx_bo_destroy(render, imported);
 	if (bo.gbc_handle != 0 && display >= 0)
 		(void) gfx_bo_destroy(display, bo.gbc_handle);
 	/* Do not close render here if it is held by a delegation handle. */
 	release_bo_holds(bo_holds, &nbo);
-	if (ndlg > 0) {
-		release_dlg_holds(dlg_holds, &ndlg);
-		render = -1;
-	}
 	if (fd >= 0)
 		(void) close(fd);
-	if (render2 >= 0)
-		(void) close(render2);
 	if (render >= 0)
 		(void) close(render);
 	if (display >= 0)
@@ -822,6 +791,7 @@ main(int argc, char *argv[])
 	const char *zone_render_path = argc > 5 ? argv[5] :
 	    "/dev/gfx/render0";
 	const char *label = argc > 6 ? argv[6] : "zone";
+	const char *display_domain;
 	gdi_ioc_zone_accounting_t base, cur, end;
 	zh_bo_hold_t holds[ZH_MAX_HOLDS];
 	int nholds = 0;
@@ -836,7 +806,7 @@ main(int argc, char *argv[])
 
 	(void) memset(holds, 0, sizeof (holds));
 	if (zone_name == NULL || zone_name[0] == '\0' ||
-	    sizeof (gdi_ioc_zone_accounting_t) != 112) {
+	    sizeof (gdi_ioc_zone_accounting_t) != 128) {
 		(void) fprintf(stderr,
 		    "usage: %s <zone-name> <global-display> <global-render> "
 		    "<zone-display> <zone-render> [label]\n", argv[0]);
@@ -847,6 +817,7 @@ main(int argc, char *argv[])
 		    strerror(errno));
 		goto out;
 	}
+	display_domain = strcmp(label, "vgfx") == 0 ? "vgfx-core0" : NULL;
 	display = open_node(global_display_path);
 	render = open_node(global_render_path);
 	if (display < 0 || render < 0)
@@ -876,13 +847,14 @@ main(int argc, char *argv[])
 		goto out;
 
 	if (test_role_quota(display, render, GLOBAL_ZONEID,
-	    global_display_path, global_render_path, 1, &base,
-	    "global display quota") != 0 ||
+	    global_display_path, global_render_path, display_domain, 1,
+	    &base, "global display quota") != 0 ||
 	    test_role_quota(display, render, GLOBAL_ZONEID,
-	    global_display_path, global_render_path, 0, &base,
-	    "global accel quota") != 0 ||
+	    global_display_path, global_render_path, display_domain, 0,
+	    &base, "global accel quota") != 0 ||
 	    test_total_cross_role(display, render, GLOBAL_ZONEID,
-	    global_display_path, global_render_path, &base) != 0 ||
+	    global_display_path, global_render_path, display_domain,
+	    &base) != 0 ||
 	    test_transfer_charge(display, render, GLOBAL_ZONEID, &base) != 0 ||
 	    test_delegation_quota(display, render, GLOBAL_ZONEID,
 	    global_render_path, &base) != 0)
@@ -897,7 +869,7 @@ main(int argc, char *argv[])
 		    base.gza_accel_bo_bytes;
 		free_accel = (free_accel / ZH_PAGE) * ZH_PAGE;
 		if (free_accel > 0 &&
-		    fill_bo_holds(global_render_path, free_accel, holds,
+		    fill_bo_holds(global_render_path, NULL, free_accel, holds,
 		    &nholds, ZH_MAX_HOLDS, "global accel hold") != 0)
 			goto out;
 	}

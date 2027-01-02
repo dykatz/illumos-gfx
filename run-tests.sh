@@ -259,7 +259,7 @@ zone_cleanup()
 	fi
 	if [ -n "$ZONE_PATH" ]; then
 		ds=$(/usr/sbin/zfs list -H -o name "$ZONE_PATH" \
-		    2>/dev/null)
+		    2>/dev/null || true)
 		if [ -n "$ds" ]; then
 			$PRIV /usr/sbin/zfs destroy -r "$ds" \
 			    >/dev/null 2>&1 || true

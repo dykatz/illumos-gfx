@@ -163,7 +163,7 @@ gate_h_role_state: gate_h_role_state.o
 	$(LINK.c) -o $@ gate_h_role_state.o $(LDLIBS)
 
 gate_h_zone: gate_h_zone.o
-	$(LINK.c) -o $@ gate_h_zone.o $(LDLIBS)
+	$(LINK.c) -o $@ gate_h_zone.o $(LDLIBS) -lcontract
 
 gate_h_console: gate_h_console.o
 	$(LINK.c) -o $@ gate_h_console.o $(LDLIBS)
