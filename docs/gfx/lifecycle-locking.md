@@ -196,12 +196,34 @@ so core can release scanout safely; renderer storage remains alive through its
 own handles, exports or jobs.
 
 Display provider callbacks (`gdo_validate`, `gdo_commit`, `gdo_cancel`,
-`gdo_disable_scanout`, `gdo_set_power`, `gdo_reset`) run under `gdi_lock` and
-must not sleep or call core entry points. `gdi_display_commit_complete()` takes
+`gdo_disable_scanout`, `gdo_set_power`, `gdo_reset`, `gdo_suspend`,
+`gdo_resume`) run under `gdi_lock` and must not sleep or call core entry
+points.  Accelerator `gao_suspend`/`gao_resume` follow the same rule.  Suspend
+callbacks must return only after hardware quiescence; `ENOTSUP` reports an
+unsupported shared-power combination without changing role state, while any
+other failure leaves storage pinned and lets the core mark the role WEDGED. `gdi_display_commit_complete()` takes
 `gdi_lock` and safely ignores completions for withdrawn providers, reset
 commits or already-terminal commits. Provider completion bookkeeping uses its
 own lock after `gdi_lock`, and provider detach drains in-flight display and job
 completion callbacks before freeing state.
+
+## Role suspend/resume ordering
+
+Core role suspend calls the provider suspend callback while holding
+`gdi_lock` and the role is still `ONLINE`.  On success the core transitions
+the role to `SUSPENDED`, terminalizes role-bound display commits/jobs and
+releases scanout references; the provider callback is responsible for
+quiescing hardware first.  If the callback fails, the core transitions the
+role to `WEDGED` with `SUSPEND_FAILED` and does not terminalize jobs or
+release storage.  Resume transitions `SUSPENDED` to `RESUMING`, invokes the
+optional resume callback, then transitions to `ONLINE`; callback failure
+wedges the role with `RESUME_FAILED`.  Combined providers own shared
+clock/power/IRQ dependencies explicitly: `igfx` allows one role to suspend
+while the other remains online and returns `ENOTSUP` when both roles would be
+suspended through the role API (shared power-down/up ordering is reserved for
+system suspend).  Split synthetic providers (`vgfxd`/`vgfxa`) and the
+combined synthetic provider (`vgfx`) implement independent role callbacks and
+can suspend both roles without shared hardware constraints.
 
 Display event queues are fixed per-open ring buffers, so event posting under
 `gdi_lock` cannot allocate or sleep. Overflow drops new records, increments

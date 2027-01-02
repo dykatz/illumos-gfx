@@ -261,7 +261,10 @@ The following remain deferred rather than implemented here:
   runtime-tested.  The state, illumos PM model, Gen9.5 options, phased plan,
   risks and open decisions are recorded in
   `docs/gfx/igfx-power-management-investigation.md`; optional RPS/GuC power
-  features remain deferred.
+  features remain deferred.  Independent accelerator/display role
+  suspend/resume is implemented separately through `gao_suspend`/`gao_resume`
+  and `gdo_suspend`/`gdo_resume` callbacks; see
+  `docs/gfx/role-suspend-resume.md`.
 - **Cross-zone FD transfer test:** the core compares exporting and importing
   open zone ids (`EACCES` on mismatch). `gate_e_zone` and
   `run-tests.sh --zones` / `--igfx --zones` now create a temporary non-global

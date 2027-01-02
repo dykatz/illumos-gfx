@@ -15,6 +15,7 @@ one provider instance backs both roles.
 | `GDI_ROLE_STATE_INITIALIZING` | Provider role is being initialized |
 | `GDI_ROLE_STATE_ONLINE` | Role accepts normal work |
 | `GDI_ROLE_STATE_SUSPENDED` | Role is quiesced for suspend/power management |
+| `GDI_ROLE_STATE_RESUMING` | Role is reinitializing after suspend |
 | `GDI_ROLE_STATE_RESETTING` | Role is in a provider reset transition |
 | `GDI_ROLE_STATE_WEDGED` | Role failed quiescence/reset and fails closed for new work |
 | `GDI_ROLE_STATE_WITHDRAWN` | Provider role was withdrawn from the registry |
@@ -24,15 +25,19 @@ Allowed transitions:
 
 - `INITIALIZING` → `ONLINE`, `WITHDRAWN`, `DEAD`
 - `ONLINE` → `SUSPENDED`, `RESETTING`, `WEDGED`, `WITHDRAWN`
-- `SUSPENDED` → `ONLINE`, `WEDGED`, `WITHDRAWN`
+- `SUSPENDED` → `RESUMING`, `WEDGED`, `WITHDRAWN`
+- `RESUMING` → `ONLINE`, `WEDGED`, `WITHDRAWN`
 - `RESETTING` → `ONLINE`, `WEDGED`, `WITHDRAWN`
 - `WEDGED` → `ONLINE`, `RESETTING`, `WITHDRAWN`, `DEAD`
 - `WITHDRAWN` → `DEAD`
 
-Reason codes are defined in `sys/gdi/gdi.h` (`GDI_ROLE_REASON_*`).  The
-generation counter increments on every accepted role health event.  A
-withdrawn provider rejects normal node ioctls with `ENXIO`; existing open
-descriptors are released by normal close semantics.
+Reason codes are defined in `sys/gdi/gdi.h` (`GDI_ROLE_REASON_*`), including
+`GDI_ROLE_REASON_SUSPEND`/`RESUME` for normal role transitions and
+`GDI_ROLE_REASON_SUSPEND_FAILED`/`RESUME_FAILED` when a provider callback
+fails and the role is wedged.  The generation counter increments on every
+accepted role health event.  A withdrawn provider rejects normal node ioctls
+with `ENXIO`; existing open descriptors are released by normal close
+semantics.
 
 ## Provider event API
 
@@ -46,6 +51,12 @@ withdrawn providers are ignored.  Events with
 `GDI_PROVIDER_EVENT_FLAG_NOTIFY_ONLY` are validated but do not mutate core
 state or counters; providers use them when the core reset path already owns
 the reset transition and the provider is reporting telemetry for FMA/DTrace.
+A provider reporting `STATE` `SUSPENDED` must already have quiesced that role;
+the core terminalizes role-bound jobs/commits and releases scanout references
+before acknowledging the state.  A provider reporting `STATE` `RESUMING` then
+`ONLINE` drives provider-initiated resume (for example `igfx` DDI
+suspend/resume); core-initiated role suspend/resume uses the ioctl and optional
+provider callbacks described in `docs/gfx/role-suspend-resume.md`.
 
 ## Status query
 
@@ -55,6 +66,19 @@ state/reason, provider instance, last engine, generation, reset/fault/wedged/
 recovered counts, quarantined bytes, state age and reserved fields.  Invalid
 size/version/reserved fields return `EINVAL`; withdrawn providers return
 `ENXIO`.
+
+`GDI_IOC_ROLE_SUSPEND` and `GDI_IOC_ROLE_RESUME` (`gdi_ioc_role_power_t`,
+version `GDI_ROLE_POWER_VERSION`, flags mask 0, reserved fields zero) apply to
+the role of the opened node and require `drv_priv(9F)`.  `libgfx` exposes
+`gfx_role_suspend()` and `gfx_role_resume()`.  Malformed arguments return
+`EINVAL`; unsupported shared-power combinations return `ENOTSUP` and leave the
+role `ONLINE`; provider callback failures wedge the role with
+`SUSPEND_FAILED`/`RESUME_FAILED` and return `EIO`.  Display suspend terminalizes
+display commits, releases scanout references/release fences and posts
+`GDI_DISPLAY_EVENT_SUSPEND`; resume posts `GDI_DISPLAY_EVENT_RESUME`.
+Accelerator suspend terminalizes provider jobs with error fences.  Role
+suspend is idempotent, and suspend/resume of an already suspended/online role
+returns success without duplicate state events.
 
 ## FMA schema
 
@@ -101,6 +125,7 @@ Core `gdi` probes:
 - `gdi-display-commit`, `gdi-display-present`, `gdi-display-release`,
   `gdi-display-event`;
 - `gdi-role-reset`, `gdi-role-wedged`, `gdi-role-recovered`;
+- `gdi-role-suspend`, `gdi-role-resume`;
 - `gdi-delegation-create`, `gdi-delegation-revoke`,
   `gdi-lease-create`, `gdi-lease-revoke`;
 - `gdi-zone-denied`, `gdi-object-quarantine`, `gdi-object-release`.
@@ -117,6 +142,8 @@ Approved runtime runs passed: synthetic `./run-tests.sh` (`rc=0`) reported
 `gate-h-dtrace: ok gdi probes kstats` and `gate-h-dtrace: ok gdi trace
 fired`; hardware `./run-tests.sh --igfx` (`rc=0`) reported `gdi`/`igfx`
 probe/kstat checks and `gate-h-dtrace: ok igfx trace fired`.
+The role-suspend/resume probes are included in `gate_h_dtrace.sh check gdi`
+and carry only role, instance, state/reason and generation scalars.
 
 ## mdb
 

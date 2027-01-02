@@ -122,6 +122,9 @@ make
 ./gate_e_leases /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1
 ./gate_e_authority /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/render1
 ./gate_h_role_state /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1 /dev/gfx/render1
+./gate_h_suspend vgfx /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1 /dev/gfx/render1
+./gate_h_suspend igfx /dev/gfx/display0 /dev/gfx/render0
+./gate_h_suspend igfx-display /dev/gfx/display0
 ./gate_h_console /dev/gfx/display0
 ./gate_h_console_fault /dev/gfx/display0
 ```
@@ -132,6 +135,18 @@ ioctl validation, wedged-role job/commit admission failure, failed-reset
 wedging, successful-reset recovery counters and split-provider role isolation.
 It is implemented, statically validated and synthetic runtime-validated
 (`gate-h-role-state: ok online wedged reset recovered admission split`).
+
+`gate_h_suspend` verifies independent role suspend/resume through
+`gfx_role_suspend()`/`gfx_role_resume()` on combined and split synthetic
+providers and on the physical `igfx` provider.  It checks malformed ioctl
+rejection, idempotence, role status/reason/counter preservation, display
+suspend releasing active scanout/release fences, fail-closed display commits
+while suspended, accelerator job terminalization on suspend, rejection of new
+work while suspended, display events, and `ENOTSUP` for unsupported shared
+power combinations (suspending both `igfx` roles through the role API while
+leaving the second role ONLINE).  Synthetic runs execute it as part of
+`./run-tests.sh`; the dedicated hardware run uses `./run-tests.sh
+--igfx-suspend` (combined plus display-only attach).
 
 `gate_h_console` is the normal Gate H console-recovery positive hardware test
 (commit, disable and reset with restore logging checks run by the harness).

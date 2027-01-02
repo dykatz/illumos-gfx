@@ -337,9 +337,18 @@ via `--zones` and `--igfx --zones` runs.  Gate H Phase 7 adds the
 `gate_h_perf` measurement harness and `--perf`/`--igfx-perf` modes; it is
 implemented, statically validated and synthetic/hardware baseline runs passed
 twice, with target-specific budgets recorded in
-`docs/gfx/performance-baselines.md`.  Independent suspend/resume remains
-phased per `docs/gfx/gate-h-acceptance.md` and the focused documents in
-`docs/gfx/`.
+`docs/gfx/performance-baselines.md`.  Gate H Phase 8 adds independent
+role suspend/resume: `GDI_ROLE_STATE_RESUMING`, `GDI_ROLE_REASON_SUSPEND_FAILED`/
+`RESUME_FAILED`, privileged `GDI_IOC_ROLE_SUSPEND`/`RESUME`
+(`gdi_ioc_role_power_t`, `gfx_role_suspend()`/`gfx_role_resume()`), optional
+paired provider callbacks `gao_suspend`/`gao_resume` and
+`gdo_suspend`/`gdo_resume`, display suspend/resume events, and independent
+`igfx` role quiescence.  Combined `igfx` explicitly rejects suspending both
+roles through the role API with `ENOTSUP` (shared power-down/up remains a
+system suspend operation); display-only and accelerator-online/display-online
+combinations are supported.  The implementation and `gate_h_suspend` test are
+implemented and statically validated; runtime evidence is tracked in
+`docs/gfx/gate-h-acceptance.md`.
 
 ## Render delegation, privileged controls and FD zones (Gate E)
 

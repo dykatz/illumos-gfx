@@ -564,8 +564,13 @@ Remaining work:
    adds the `gate_h_perf` harness and `--perf`/`--igfx-perf` modes (implemented,
    statically validated and synthetic/hardware baseline runs passed twice;
    baselines and target-specific budgets recorded in
-   `docs/gfx/performance-baselines.md`); remaining work is independent
-   suspend/resume and broader stress/hostile-client acceptance.
+   `docs/gfx/performance-baselines.md`); Phase 8 adds independent role
+   suspend/resume (`GDI_IOC_ROLE_SUSPEND`/`RESUME`, `GDI_ROLE_STATE_RESUMING`,
+   optional provider callbacks, `igfx` independent role quiescence and
+   `ENOTSUP` for unsupported shared-power combinations, `gate_h_suspend` and
+   `--igfx-suspend`; implemented and statically validated, runtime validation
+   pending approval).  Remaining work is broader stress/hostile-client
+   acceptance and runtime evidence recording.
 7. **Gate I:** stabilize interfaces incrementally as evidence and consumers
    support it; publish supported matrices and recovery instructions.
 
