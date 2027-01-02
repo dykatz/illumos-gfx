@@ -1,0 +1,18 @@
+# Gate H operational hardening acceptance matrix
+
+This matrix tracks Gate H requirements and evidence boundaries.  Static,
+synthetic and hardware evidence are distinct; an entry is only marked passed
+after the corresponding approved run completes and is recorded.
+
+| Requirement | Contract / implementation | Synthetic evidence | Hardware evidence | Status |
+| --- | --- | --- | --- | --- |
+| Independent provider role states and status query | `sys/gdi/gdi_provider.h`, `gdi_ioc_provider_status_t`, `gfx_provider_status()` | `gate_h_role_state` (implemented and built; runtime pending approval) | `gate_f_igfx_*` status checks (planned) | Phase 1 implemented and statically validated (`cstyle`, `smatch`, kernel/userland/test builds, 32/64 layout); runtime validation pending |
+| FMA/wedged reporting | `docs/gfx/observability.md`, `igfx` FMA events (planned) | core role-event tests | `fmdump -e` wedged/recovery test (planned) | Planned |
+| Console recovery | `docs/gfx/console-recovery.md`, `igfx` restore/detach handling (planned) | core display failure test (planned) | normal + dedicated negative run (planned) | Planned |
+| Core `gdi` mdb module | walkers (planned) | `mdb -k` smoke test (planned) | live igfx walker run (planned) | Planned |
+| Provider `igfx` walkers | walkers (planned) | build/layout checks | live igfx walker run (planned) | Planned |
+| DTrace events | SDT probe schema (planned) | `dtrace -l -P gdi` + trace script (planned) | igfx probe trace (planned) | Planned |
+| Role-aware zone accounting/delegation | core zone accounting and quotas (planned) | `gate_h_zone` (planned) | `--igfx --zones` quota/withdrawal (planned) | Planned |
+| Performance baselines | `docs/gfx/performance-baselines.md` (protocol defined) | `--perf` (planned) | `--igfx-perf` (planned) | Planned |
+| Independent display/accelerator suspend/resume | core role states + provider callbacks (planned) | split-provider suspend/resume test (planned) | dedicated approved hardware run (planned) | Planned |
+| Broader hostile-client/teardown/bounded storage | fixed limits and overflow counters | extended hostile/soak tests (planned) | hardware stress (planned) | Planned |

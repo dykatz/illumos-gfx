@@ -30,6 +30,7 @@ typedef struct gfx_device_info {
 extern int gfx_device_query(int, gfx_device_info_t *);
 extern int gfx_display_query(int, gfx_device_info_t *);
 extern int gfx_accel_query(int, gfx_device_info_t *);
+extern int gfx_provider_status(int, gdi_ioc_provider_status_t *);
 extern int gfx_export_object(int, uint32_t, uint32_t, uint32_t *, int *);
 extern int gfx_import_object(int, uint32_t, uint32_t, int, uint32_t *,
     uint32_t *);

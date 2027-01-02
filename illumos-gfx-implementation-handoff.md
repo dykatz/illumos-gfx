@@ -548,7 +548,9 @@ Remaining work:
    ARM Rockchip/Mali hardware/configuration.
 5. **Gate G:** pin external userspace integration repositories and validate a
    real consumer path.
-6. **Gate H:** zone delegation/accounting, independent suspend/resume,
+6. **Gate H:** core provider role states and `GDI_IOC_PROVIDER_STATUS`
+   are implemented and statically validated (runtime pending approval);
+   remaining work is zone delegation/accounting, independent suspend/resume,
    FMA/wedged reporting, console recovery, mdb diagnostics, DTrace,
    performance baselines and broader stress/hostile-client acceptance.
 7. **Gate I:** stabilize interfaces incrementally as evidence and consumers
@@ -574,6 +576,13 @@ Focused documents:
   integration work.
 - `docs/gfx/igfx-hdmi-audio-investigation.md` — audio architecture decisions.
 - `docs/gfx/igfx-hdmi-audio-audiohd-handoff.md` — remaining `audiohd` work.
+- `docs/gfx/observability.md` — Gate H role-state, provider-event, FMA,
+  DTrace, kstat and mdb observability schema.
+- `docs/gfx/console-recovery.md` — `igfx` console restoration contract and
+  operator recovery procedure.
+- `docs/gfx/performance-baselines.md` — Gate H performance measurement
+  protocol and baseline status.
+- `docs/gfx/gate-h-acceptance.md` — Gate H requirement/evidence matrix.
 
 Before merging any feature, include its contract, negative tests, ownership
 transitions and teardown behavior.

@@ -164,6 +164,8 @@ extern int gdi_accel_provider_unregister(const gdi_accel_provider_t *);
  */
 extern int gdi_accel_job_complete(const gdi_accel_provider_t *,
     uint64_t, uint32_t);
+extern int gdi_accel_provider_event(const gdi_accel_provider_t *,
+    const gdi_provider_event_t *);
 #endif
 
 #endif /* _SYS_GDI_GDI_ACCEL_PROVIDER_H */

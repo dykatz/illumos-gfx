@@ -302,6 +302,19 @@ acceptance and Gate I ABI stabilization remain open.
   provider withdrawal revokes all leases bound to that provider and clears
   ownership/scanout.
 
+## Gate H observability and role states (in progress)
+
+Display and accelerator roles have independent core role states and health
+counters (`GDI_ROLE_STATE_*`, `GDI_ROLE_REASON_*`) exposed through the
+versioned `GDI_IOC_PROVIDER_STATUS` query and `gfx_provider_status()`.  Role
+admission fails closed when a role is not `ONLINE`; jobs submitted while the
+accelerator is wedged are accepted for idempotency and terminalize with
+`ERROR`, preserving the existing accelerator contract.  Provider health events
+are reported through `gdi_accel_provider_event()`/`gdi_display_provider_event()`
+without provider locks held.  FMA, console recovery, DTrace, mdb, zone
+accounting, performance baselines and independent suspend/resume remain phased
+per `docs/gfx/gate-h-acceptance.md` and the focused documents in `docs/gfx/`.
+
 ## Render delegation, privileged controls and FD zones (Gate E)
 
 - Render-node delegation is separate from display leases and never grants

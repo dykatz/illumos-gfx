@@ -67,6 +67,24 @@ gfx_accel_query(int fd, gfx_device_info_t *info)
 }
 
 int
+gfx_provider_status(int fd, gdi_ioc_provider_status_t *status)
+{
+	gdi_ioc_provider_status_t ent;
+
+	if (status == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gps_size = sizeof (ent);
+	ent.gps_version = GDI_PROVIDER_STATUS_VERSION;
+	if (ioctl(fd, GDI_IOC_PROVIDER_STATUS, &ent) != 0)
+		return (-1);
+	*status = ent;
+	return (0);
+}
+
+int
 gfx_export_object(int fd, uint32_t type, uint32_t rights,
     uint32_t *object_id, int *out_fd)
 {

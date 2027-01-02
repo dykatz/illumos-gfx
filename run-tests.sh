@@ -279,6 +279,9 @@ cleanup()
 		    "$TESTDIR/gate_d_multi_engine" \
 		    "$TESTDIR/gate_d_multi_engine.o" \
 		    "$TESTDIR/gate_d_multi_engine.d" \
+		    "$TESTDIR/gate_h_role_state" \
+		    "$TESTDIR/gate_h_role_state.o" \
+		    "$TESTDIR/gate_h_role_state.d" \
 		    "$TESTDIR/gate_d_limits" \
 		    "$TESTDIR/gate_d_limits.o" \
 		    "$TESTDIR/gate_d_limits.d" \
@@ -901,6 +904,7 @@ run_synthetic_tests()
 	run_test "$TESTDIR/gate_e_split" "$@"
 	run_test "$TESTDIR/gate_e_leases" "$@"
 	run_test "$TESTDIR/gate_e_authority" "$@"
+	run_test "$TESTDIR/gate_h_role_state" "$@"
 	run_test "$TESTDIR/gate_f_igfx_edid"
 	run_test "$TESTDIR/gate_f_igfx_firmware"
 }

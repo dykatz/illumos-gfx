@@ -74,3 +74,4 @@ pics/
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_command
 /usr/src/test/os-tests/tests/gfx/gate_f_igfx_soak
 /usr/src/test/os-tests/tests/gfx/gate_e_zone
+/usr/src/test/os-tests/tests/gfx/gate_h_role_state

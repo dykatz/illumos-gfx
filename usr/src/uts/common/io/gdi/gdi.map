@@ -11,7 +11,9 @@ SYMBOL_SCOPE {
 		gdi_accel_provider_register;
 		gdi_accel_provider_unregister;
 		gdi_accel_job_complete;
+		gdi_accel_provider_event;
 		gdi_display_commit_complete;
+		gdi_display_provider_event;
 		gdi_audio_consumer_register;
 		gdi_audio_consumer_unregister;
 		gdi_audio_consumer_bind;

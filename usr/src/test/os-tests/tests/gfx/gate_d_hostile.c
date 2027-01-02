@@ -474,7 +474,9 @@ child_main(const char *display_path, const char *render_path,
 	(void) gfx_queue_destroy(render, qc.gqc_handle);
 	qc.gqc_handle = 0;
 	if (expect_errno(gfx_accel_reset(render, GDI_RESET_FLAG_TEST_FAIL),
-	    EIO, "delegated reset capability") != 0)
+	    EIO, "delegated reset capability") != 0 ||
+	    expect_ok(gfx_accel_reset(render, GDI_RESET_FLAG_NONE),
+	    "delegated reset recovery") != 0)
 		goto out;
 
 	byte = 'R';

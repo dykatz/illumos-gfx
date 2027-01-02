@@ -122,6 +122,8 @@ extern int gdi_display_provider_connector_changed(
     const gdi_display_provider_t *, uint32_t, uint32_t);
 extern int gdi_display_commit_complete(const gdi_display_provider_t *,
     uint64_t, uint32_t);
+extern int gdi_display_provider_event(const gdi_display_provider_t *,
+    const gdi_provider_event_t *);
 #endif
 
 #endif /* _SYS_GDI_GDI_DISPLAY_PROVIDER_H */

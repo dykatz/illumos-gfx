@@ -134,6 +134,17 @@ typedef struct gdi_provider_inst {
 	uint32_t gpi_refcount;
 	boolean_t gpi_published;
 	boolean_t gpi_withdrawn;
+	uint32_t gpi_role_state;
+	uint32_t gpi_role_reason;
+	uint32_t gpi_role_engine;
+	uint32_t gpi_role_reserved;
+	uint64_t gpi_role_generation;
+	uint64_t gpi_role_reset_count;
+	uint64_t gpi_role_fault_count;
+	uint64_t gpi_role_wedged_count;
+	uint64_t gpi_role_recovered_count;
+	uint64_t gpi_role_quarantined_bytes;
+	hrtime_t gpi_role_state_ns;
 } gdi_provider_inst_t;
 
 typedef struct gdi_open {
@@ -954,6 +965,129 @@ gdi_provider_release_locked(gdi_provider_inst_t *p)
 	kmem_free(p, sizeof (*p));
 }
 
+static boolean_t
+gdi_role_state_transition_valid(uint32_t old, uint32_t new)
+{
+	if (new < GDI_ROLE_STATE_INITIALIZING ||
+	    new > GDI_ROLE_STATE_DEAD)
+		return (B_FALSE);
+	if (old == new)
+		return (B_TRUE);
+	switch (old) {
+	case GDI_ROLE_STATE_NONE:
+		return (new == GDI_ROLE_STATE_INITIALIZING);
+	case GDI_ROLE_STATE_INITIALIZING:
+		return (new == GDI_ROLE_STATE_ONLINE ||
+		    new == GDI_ROLE_STATE_WITHDRAWN ||
+		    new == GDI_ROLE_STATE_DEAD);
+	case GDI_ROLE_STATE_ONLINE:
+		return (new == GDI_ROLE_STATE_SUSPENDED ||
+		    new == GDI_ROLE_STATE_RESETTING ||
+		    new == GDI_ROLE_STATE_WEDGED ||
+		    new == GDI_ROLE_STATE_WITHDRAWN);
+	case GDI_ROLE_STATE_SUSPENDED:
+		return (new == GDI_ROLE_STATE_ONLINE ||
+		    new == GDI_ROLE_STATE_WEDGED ||
+		    new == GDI_ROLE_STATE_WITHDRAWN);
+	case GDI_ROLE_STATE_RESETTING:
+		return (new == GDI_ROLE_STATE_ONLINE ||
+		    new == GDI_ROLE_STATE_WEDGED ||
+		    new == GDI_ROLE_STATE_WITHDRAWN);
+	case GDI_ROLE_STATE_WEDGED:
+		return (new == GDI_ROLE_STATE_ONLINE ||
+		    new == GDI_ROLE_STATE_RESETTING ||
+		    new == GDI_ROLE_STATE_WITHDRAWN ||
+		    new == GDI_ROLE_STATE_DEAD);
+	case GDI_ROLE_STATE_WITHDRAWN:
+		return (new == GDI_ROLE_STATE_DEAD);
+	case GDI_ROLE_STATE_DEAD:
+		return (B_FALSE);
+	default:
+		return (B_FALSE);
+	}
+}
+
+static int
+gdi_provider_role_event_locked(gdi_provider_inst_t *p, uint32_t type,
+    uint32_t state, uint32_t reason, uint32_t engine)
+{
+	uint32_t old_state;
+
+	if (p == NULL || p->gpi_withdrawn)
+		return (ENXIO);
+	old_state = p->gpi_role_state;
+	switch (type) {
+	case GDI_PROVIDER_EVENT_STATE:
+		if (!gdi_role_state_transition_valid(old_state, state))
+			return (EINVAL);
+		if (state == GDI_ROLE_STATE_WEDGED &&
+		    old_state != GDI_ROLE_STATE_WEDGED)
+			p->gpi_role_wedged_count++;
+		if (state == GDI_ROLE_STATE_ONLINE &&
+		    (old_state == GDI_ROLE_STATE_WEDGED ||
+		    old_state == GDI_ROLE_STATE_RESETTING))
+			p->gpi_role_recovered_count++;
+		p->gpi_role_state = state;
+		break;
+	case GDI_PROVIDER_EVENT_RESET:
+		if (state != GDI_ROLE_STATE_ONLINE &&
+		    state != GDI_ROLE_STATE_WEDGED)
+			return (EINVAL);
+		p->gpi_role_reset_count++;
+		if (state == GDI_ROLE_STATE_WEDGED) {
+			if (old_state != GDI_ROLE_STATE_WEDGED)
+				p->gpi_role_wedged_count++;
+			p->gpi_role_state = GDI_ROLE_STATE_WEDGED;
+		} else {
+			if (old_state == GDI_ROLE_STATE_WEDGED ||
+			    old_state == GDI_ROLE_STATE_RESETTING)
+				p->gpi_role_recovered_count++;
+			if (old_state != GDI_ROLE_STATE_ONLINE &&
+			    !gdi_role_state_transition_valid(old_state,
+			    GDI_ROLE_STATE_ONLINE))
+				return (EINVAL);
+			p->gpi_role_state = GDI_ROLE_STATE_ONLINE;
+		}
+		break;
+	case GDI_PROVIDER_EVENT_WEDGED:
+		if (old_state == GDI_ROLE_STATE_WITHDRAWN ||
+		    old_state == GDI_ROLE_STATE_DEAD)
+			return (EINVAL);
+		if (old_state != GDI_ROLE_STATE_WEDGED)
+			p->gpi_role_wedged_count++;
+		p->gpi_role_state = GDI_ROLE_STATE_WEDGED;
+		break;
+	case GDI_PROVIDER_EVENT_RECOVERED:
+		if (old_state != GDI_ROLE_STATE_WEDGED &&
+		    old_state != GDI_ROLE_STATE_RESETTING)
+			return (EINVAL);
+		p->gpi_role_state = GDI_ROLE_STATE_ONLINE;
+		p->gpi_role_recovered_count++;
+		break;
+	case GDI_PROVIDER_EVENT_FAULT:
+		p->gpi_role_fault_count++;
+		break;
+	case GDI_PROVIDER_EVENT_CONSOLE_RESTORE_FAILED:
+		if (p->gpi_role != GDI_PROVIDER_ROLE_DISPLAY)
+			return (EINVAL);
+		if (old_state == GDI_ROLE_STATE_WITHDRAWN ||
+		    old_state == GDI_ROLE_STATE_DEAD)
+			return (EINVAL);
+		if (old_state != GDI_ROLE_STATE_WEDGED)
+			p->gpi_role_wedged_count++;
+		p->gpi_role_state = GDI_ROLE_STATE_WEDGED;
+		reason = GDI_ROLE_REASON_CONSOLE_RESTORE_FAILED;
+		break;
+	default:
+		return (EINVAL);
+	}
+	p->gpi_role_reason = reason;
+	p->gpi_role_engine = engine;
+	p->gpi_role_generation++;
+	p->gpi_role_state_ns = gethrtime();
+	return (0);
+}
+
 static int
 gdi_provider_validate(gdi_provider_role_t role, const void *desc,
     uint32_t size, uint32_t version, uint32_t expected_size,
@@ -1286,6 +1420,17 @@ gdi_provider_register_common(gdi_provider_role_t role, const void *desc,
 	p->gpi_refcount = 1;
 	p->gpi_published = B_FALSE;
 	p->gpi_withdrawn = B_FALSE;
+	p->gpi_role_state = GDI_ROLE_STATE_ONLINE;
+	p->gpi_role_reason = GDI_ROLE_REASON_NONE;
+	p->gpi_role_engine = GDI_ROLE_ENGINE_NONE;
+	p->gpi_role_reserved = 0;
+	p->gpi_role_generation = 1;
+	p->gpi_role_reset_count = 0;
+	p->gpi_role_fault_count = 0;
+	p->gpi_role_wedged_count = 0;
+	p->gpi_role_recovered_count = 0;
+	p->gpi_role_quarantined_bytes = 0;
+	p->gpi_role_state_ns = gethrtime();
 	(void) strlcpy(p->gpi_name, name, sizeof (p->gpi_name));
 	(void) strlcpy(p->gpi_node_name, node_name,
 	    sizeof (p->gpi_node_name));
@@ -1353,6 +1498,9 @@ gdi_provider_unregister_common(gdi_provider_role_t role, const void *desc)
 		 */
 		p->gpi_withdrawn = B_TRUE;
 		p->gpi_published = B_FALSE;
+		(void) gdi_provider_role_event_locked(p,
+		    GDI_PROVIDER_EVENT_STATE, GDI_ROLE_STATE_WITHDRAWN,
+		    GDI_ROLE_REASON_WITHDRAW, GDI_ROLE_ENGINE_NONE);
 		if (role == GDI_PROVIDER_ROLE_DISPLAY) {
 			/*
 			 * Display provider withdrawal must quiesce scanout
@@ -1362,7 +1510,7 @@ gdi_provider_unregister_common(gdi_provider_role_t role, const void *desc)
 			 */
 			gdi_display_leases_revoke_provider_locked(p);
 			gdi_display_commits_terminalize_provider_locked(p);
-			gdi_display_scanout_release_locked(p, B_TRUE);
+			(void) gdi_display_scanout_release_locked(p, B_TRUE);
 			if (p->gpi_display_owner_lease != NULL) {
 				gdi_display_lease_release_locked(
 				    p->gpi_display_owner_lease);
@@ -1644,6 +1792,68 @@ gdi_display_commit_complete(const gdi_display_provider_t *provider,
 	}
 	mutex_exit(&gdi_lock);
 	return (0);
+}
+
+static int
+gdi_provider_event_common(gdi_provider_role_t role, const void *desc,
+    const gdi_provider_event_t *event)
+{
+	gdi_provider_inst_t *p;
+	int error;
+
+	if (desc == NULL || event == NULL)
+		return (EINVAL);
+	if (event->gpe_size != sizeof (*event) ||
+	    event->gpe_version != GDI_PROVIDER_EVENT_VERSION ||
+	    event->gpe_flags != 0 || event->gpe_reserved[0] != 0 ||
+	    event->gpe_reserved[1] != 0)
+		return (EINVAL);
+	if (event->gpe_role != 0 && event->gpe_role != role)
+		return (EINVAL);
+	if (event->gpe_type < GDI_PROVIDER_EVENT_STATE ||
+	    event->gpe_type > GDI_PROVIDER_EVENT_CONSOLE_RESTORE_FAILED)
+		return (EINVAL);
+
+	mutex_enter(&gdi_lock);
+	p = gdi_find_provider_by_desc_locked(role, desc);
+	if (p == NULL) {
+		/* Late event from a withdrawn/unregistered provider. */
+		mutex_exit(&gdi_lock);
+		return (0);
+	}
+	if (p->gpi_withdrawn) {
+		mutex_exit(&gdi_lock);
+		return (0);
+	}
+	if (event->gpe_generation != 0 &&
+	    event->gpe_generation != p->gpi_role_generation) {
+		mutex_exit(&gdi_lock);
+		return (ESTALE);
+	}
+	error = gdi_provider_role_event_locked(p, event->gpe_type,
+	    event->gpe_state, event->gpe_reason, event->gpe_engine);
+	mutex_exit(&gdi_lock);
+	return (error);
+}
+
+int
+gdi_accel_provider_event(const gdi_accel_provider_t *provider,
+    const gdi_provider_event_t *event)
+{
+	if (provider == NULL)
+		return (EINVAL);
+	return (gdi_provider_event_common(GDI_PROVIDER_ROLE_ACCEL,
+	    provider, event));
+}
+
+int
+gdi_display_provider_event(const gdi_display_provider_t *provider,
+    const gdi_provider_event_t *event)
+{
+	if (provider == NULL)
+		return (EINVAL);
+	return (gdi_provider_event_common(GDI_PROVIDER_ROLE_DISPLAY,
+	    provider, event));
 }
 
 int
@@ -4288,6 +4498,10 @@ gdi_job_activate_locked(gdi_job_t *job)
 	int error;
 
 	job->gjb_state = GDI_JOB_STATE_ACTIVE;
+	if (job->gjb_provider->gpi_role_state != GDI_ROLE_STATE_ONLINE) {
+		gdi_job_terminalize_locked(job, GDI_JOB_STATE_ERROR);
+		return;
+	}
 	if (job->gjb_provider->gpi_has_ops) {
 		if (job->gjb_queue != NULL)
 			engine_id = job->gjb_queue->gqu_engine;
@@ -5216,13 +5430,24 @@ gdi_ioc_accel_reset(dev_t dev, intptr_t arg, int mode)
 		error = op->go_provider->gpi_ops.gao_reset(
 		    op->go_provider->gpi_priv, ent.gar_flags);
 		if (error != 0) {
+			(void) gdi_provider_role_event_locked(
+			    op->go_provider, GDI_PROVIDER_EVENT_RESET,
+			    GDI_ROLE_STATE_WEDGED,
+			    GDI_ROLE_REASON_RESET_FAILED,
+			    GDI_ROLE_ENGINE_NONE);
 			mutex_exit(&gdi_lock);
 			return (error);
 		}
 	} else if ((ent.gar_flags & GDI_RESET_FLAG_TEST_FAIL) != 0) {
+		(void) gdi_provider_role_event_locked(op->go_provider,
+		    GDI_PROVIDER_EVENT_RESET, GDI_ROLE_STATE_WEDGED,
+		    GDI_ROLE_REASON_RESET_FAILED, GDI_ROLE_ENGINE_NONE);
 		mutex_exit(&gdi_lock);
 		return (EIO);
 	}
+	(void) gdi_provider_role_event_locked(op->go_provider,
+	    GDI_PROVIDER_EVENT_RESET, GDI_ROLE_STATE_ONLINE,
+	    GDI_ROLE_REASON_NONE, GDI_ROLE_ENGINE_NONE);
 	gdi_jobs_terminalize_provider_locked(op->go_provider);
 	mutex_exit(&gdi_lock);
 	return (0);
@@ -6174,6 +6399,7 @@ gdi_display_activate_locked(gdi_display_commit_t *commit)
 	int error;
 
 	if (provider->gpi_withdrawn || !provider->gpi_display_powered ||
+	    provider->gpi_role_state != GDI_ROLE_STATE_ONLINE ||
 	    provider->gpi_display_owner == NULL ||
 	    provider->gpi_display_owner_gen != commit->gdc_owner_gen) {
 		gdi_display_commit_terminalize_locked(commit, B_TRUE);
@@ -8672,15 +8898,24 @@ gdi_ioc_display_reset(dev_t dev, intptr_t arg, int mode)
 		return (EACCES);
 	}
 	if ((ent.gdr_flags & GDI_DISPLAY_RESET_FLAG_TEST_FAIL) != 0) {
+		(void) gdi_provider_role_event_locked(p,
+		    GDI_PROVIDER_EVENT_RESET, GDI_ROLE_STATE_WEDGED,
+		    GDI_ROLE_REASON_RESET_FAILED, GDI_ROLE_ENGINE_NONE);
 		mutex_exit(&gdi_lock);
 		return (EIO);
 	}
 	if (p->gpi_has_display_ops &&
 	    p->gpi_display_ops.gdo_reset != NULL &&
 	    p->gpi_display_ops.gdo_reset(p->gpi_display_priv) != 0) {
+		(void) gdi_provider_role_event_locked(p,
+		    GDI_PROVIDER_EVENT_RESET, GDI_ROLE_STATE_WEDGED,
+		    GDI_ROLE_REASON_RESET_FAILED, GDI_ROLE_ENGINE_NONE);
 		mutex_exit(&gdi_lock);
 		return (EIO);
 	}
+	(void) gdi_provider_role_event_locked(p, GDI_PROVIDER_EVENT_RESET,
+	    GDI_ROLE_STATE_ONLINE, GDI_ROLE_REASON_NONE,
+	    GDI_ROLE_ENGINE_NONE);
 	gdi_display_commits_terminalize_provider_locked(p);
 	(void) gdi_display_scanout_release_locked(p, B_TRUE);
 	p->gpi_display_reset_count++;
@@ -9813,6 +10048,56 @@ gdi_ioc_import_common(dev_t dev, intptr_t arg, int mode)
 	return (0);
 }
 
+static int
+gdi_ioc_provider_status(dev_t dev, intptr_t arg, int mode)
+{
+	gdi_ioc_provider_status_t ent;
+	gdi_open_t *op;
+	gdi_provider_inst_t *p;
+	hrtime_t now;
+
+	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	if (ent.gps_size != sizeof (ent) ||
+	    ent.gps_version != GDI_PROVIDER_STATUS_VERSION ||
+	    ent.gps_reserved0 != 0 || ent.gps_reserved64[0] != 0 ||
+	    ent.gps_reserved64[1] != 0 || ent.gps_reserved64[2] != 0 ||
+	    ent.gps_reserved64[3] != 0 || ent.gps_reserved64[4] != 0)
+		return (EINVAL);
+
+	mutex_enter(&gdi_lock);
+	op = gdi_open_find_locked(getminor(dev));
+	if (op == NULL || op->go_provider == NULL ||
+	    op->go_provider->gpi_withdrawn) {
+		mutex_exit(&gdi_lock);
+		return (ENXIO);
+	}
+	p = op->go_provider;
+	now = gethrtime();
+	(void) memset(&ent, 0, sizeof (ent));
+	ent.gps_size = sizeof (ent);
+	ent.gps_version = GDI_PROVIDER_STATUS_VERSION;
+	ent.gps_node_type = gdi_role_node_type(p->gpi_role);
+	ent.gps_state = p->gpi_role_state;
+	ent.gps_reason = p->gpi_role_reason;
+	ent.gps_instance = p->gpi_instance;
+	ent.gps_engine = p->gpi_role_engine;
+	ent.gps_reserved0 = 0;
+	ent.gps_generation = p->gpi_role_generation;
+	ent.gps_reset_count = p->gpi_role_reset_count;
+	ent.gps_fault_count = p->gpi_role_fault_count;
+	ent.gps_wedged_count = p->gpi_role_wedged_count;
+	ent.gps_recovered_count = p->gpi_role_recovered_count;
+	ent.gps_quarantined_bytes = p->gpi_role_quarantined_bytes;
+	ent.gps_state_age_ns = now >= p->gpi_role_state_ns ?
+	    (uint64_t)(now - p->gpi_role_state_ns) : 0;
+	mutex_exit(&gdi_lock);
+
+	if (ddi_copyout(&ent, (void *)arg, sizeof (ent), mode) != 0)
+		return (EFAULT);
+	return (0);
+}
+
 int
 gdi_gfx_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
     int *rvalp)
@@ -9924,6 +10209,8 @@ gdi_gfx_ioctl(dev_t dev, int cmd, intptr_t arg, int mode, cred_t *cr,
 		return (gdi_ioc_accel_delegation_revoke(dev, arg, mode));
 	if (cmd == GDI_IOC_ACCEL_DELEGATE_DESTROY)
 		return (gdi_ioc_accel_delegation_destroy(dev, arg, mode));
+	if (cmd == GDI_IOC_PROVIDER_STATUS)
+		return (gdi_ioc_provider_status(dev, arg, mode));
 	if (cmd != GDI_IOC_QUERY && cmd != GDI_IOC_DISPLAY_QUERY &&
 	    cmd != GDI_IOC_ACCEL_QUERY)
 		return (ENOTTY);

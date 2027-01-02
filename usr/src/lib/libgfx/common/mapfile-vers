@@ -5,6 +5,7 @@ SYMBOL_VERSION GFX_1.0 {
         gfx_device_query;
         gfx_display_query;
         gfx_accel_query;
+        gfx_provider_status;
         gfx_export_object;
         gfx_import_object;
         gfx_bo_create;

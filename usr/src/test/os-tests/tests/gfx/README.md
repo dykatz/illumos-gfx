@@ -121,7 +121,15 @@ make
 ./gate_e_split /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1 /dev/gfx/render1
 ./gate_e_leases /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1
 ./gate_e_authority /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/render1
+./gate_h_role_state /dev/gfx/display0 /dev/gfx/render0 /dev/gfx/display1 /dev/gfx/render1
 ```
+
+`gate_h_role_state` verifies the core provider role-state/status contract on
+synthetic providers: independent display and accelerator role states, status
+ioctl validation, wedged-role job/commit admission failure, failed-reset
+wedging, successful-reset recovery counters and split-provider role isolation.
+It is implemented and statically validated; runtime validation requires
+explicit approval.
 
 The cross-zone test is driven by `run-tests.sh --zones` (or `--igfx --zones`)
 because it requires a temporary non-global zone and zone-visible device nodes.
