@@ -554,9 +554,11 @@ Remaining work:
    statically validated and hardware runtime-validated; console recovery is
    implemented, statically validated and synthetic/hardware runtime-validated
    (normal and dedicated negative modes; visual console observation remains
-   manual); remaining work is zone delegation/accounting, independent
-   suspend/resume, mdb diagnostics, DTrace, performance baselines and broader
-   stress/hostile-client acceptance.
+   manual); Phase 4 adds scalar SDT probes, core/provider kstats and bounded
+   storage/denial counters (implemented and statically validated, runtime
+   validation pending); remaining work is zone delegation/accounting,
+   independent suspend/resume, mdb diagnostics, performance baselines and
+   broader stress/hostile-client acceptance.
 7. **Gate I:** stabilize interfaces incrementally as evidence and consumers
    support it; publish supported matrices and recovery instructions.
 

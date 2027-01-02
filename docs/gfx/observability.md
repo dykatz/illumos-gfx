@@ -81,19 +81,39 @@ post an additional `device.inval_state` ereport with reason
 
 ## DTrace probes
 
-Planned SDT probes use providers `gdi` (core) and `igfx` (provider-private).
-All probe arguments are scalar IDs, roles, states, reason codes, counters and
-opaque correlation IDs; no pointer or string arguments are permitted.
+Implemented SDT probes use the illumos `sdt` provider with module `gdi`
+(core) or `igfx` (provider-private).  The logical `gdi`/`igfx` probe prefixes
+appear as `gdi-*`/`igfx-*` in `dtrace -l -P sdt -m gdi|igfx`.  All probe
+arguments are scalar IDs, roles, states, reason codes, counters, offsets and
+opaque correlation IDs; no pointer or string arguments are passed.
 
-Core `gdi` probes cover provider register/state/withdraw, memory-domain
-register/withdraw, BO create/destroy/export/import/map/unmap, VM
-create/destroy/bind/unbind, job submit/dispatch/dependency/complete/cancel/
-timeout, fence signal/wait, display commit/present/release/event, role
-reset/wedged/recovered, delegation/lease create/revoke, zone quota denial and
-object quarantine/release.
+Core `gdi` probes:
 
-Provider `igfx` probes cover engine fault/reset/wedge, firmware health and
-display restore result.
+- `gdi-provider-register`, `gdi-provider-state`, `gdi-provider-withdraw`;
+- `gdi-domain-register`, `gdi-domain-withdraw`;
+- `gdi-bo-create`, `gdi-bo-destroy`, `gdi-bo-export`, `gdi-bo-import`,
+  `gdi-bo-map`, `gdi-bo-unmap`;
+- `gdi-vm-create`, `gdi-vm-destroy`, `gdi-vm-bind`, `gdi-vm-unbind`;
+- `gdi-fence-create`, `gdi-fence-signal`, `gdi-fence-wait`;
+- `gdi-job-submit`, `gdi-job-dispatch`, `gdi-job-dependency`,
+  `gdi-job-complete`, `gdi-job-cancel`, `gdi-job-timeout`;
+- `gdi-queue-create`, `gdi-queue-destroy`;
+- `gdi-display-commit`, `gdi-display-present`, `gdi-display-release`,
+  `gdi-display-event`;
+- `gdi-role-reset`, `gdi-role-wedged`, `gdi-role-recovered`;
+- `gdi-delegation-create`, `gdi-delegation-revoke`,
+  `gdi-lease-create`, `gdi-lease-revoke`;
+- `gdi-zone-denied`, `gdi-object-quarantine`, `gdi-object-release`.
+
+Provider `igfx` probes:
+
+- `igfx-engine-fault`, `igfx-engine-reset`, `igfx-engine-wedge`;
+- `igfx-firmware-health`;
+- `igfx-display-restore`.
+
+`gate_h_dtrace.sh check` validates probe registration and kstat presence;
+`gate_h_dtrace.sh trace` runs a command under a scalar probe-count trace.
+Runtime validation is pending an approved test run.
 
 ## mdb
 
@@ -110,8 +130,41 @@ quarantined objects and missing modules gracefully.
 
 ## kstats and bounded storage
 
-Planned core kstats report per-provider role and per-domain counters; bounded
-per-zone counters are exposed through the restricted accounting query.  Client
-counters are restricted to the querying open.  Event queues, provider event
-slots, job/queue/VM/BO limits and zone accounting records are fixed-size or
-explicitly capped, with dropped/overflow/denial counters.
+Implemented named kstats:
+
+- `gdi:0:core`: open/provider/domain/BO/VM/sync/job/queue/display/lease/
+  delegation counts and bytes, display event drops, zone accounting record
+  drops and per-category quota/limit denial counters;
+- `gdi:<instance>:display_role` and `gdi:<instance>:accel_role`: role state,
+  reason, engine, generation, reset/fault/wedged/recovered counters,
+  quarantined bytes, state age, open/BO/export/attachment/sync counts;
+- `gdi:<domain-id>:domain`: owner, capabilities, bytes, BO/attachment counts,
+  limits and withdrawn flag;
+- `igfx:<instance>:igfx`: engine fault/reset/wedge counters, wedged and
+  firmware health state, display restore counters/attempts and
+  `console_lost`, provider event queue depth/drops/max, GGTT page count and
+  active job count.
+
+`gdi` and `igfx` kstat updates report scalar counters only; no kernel pointers,
+BO contents, command streams or client payloads are exposed.  Provider and
+domain kstats are created on registration and deleted on withdrawal; the core
+kstat is deleted on module unload.
+
+Bounded-storage audit:
+
+- display event queues are fixed per open (`GDI_DISPLAY_EVENT_QUEUE_MAX`) and
+  drop counters are maintained per open, per provider and globally;
+- `igfx` provider event queue is fixed (`IGFX_EVENT_QUEUE_MAX`) with a drop
+  counter and bounded drain worker;
+- BO/VM/queue/job/lease/delegation/display-commit limits are fixed and
+  explicit; limit rejections increment per-category denial counters and emit
+  `gdi-zone-denied` with the caller zone, category, current value and limit;
+- per-zone BO counters use a fixed 64-entry table (`GDI_ZONE_ACCOUNTING_MAX`)
+  with an overflow drop counter; the restricted `GDI_IOC_BO_ACCOUNTING` query
+  returns the querying open's client counters and the caller zone's bounded
+  counters (`gbz_zone_bytes`, `gbz_zone_bos`), never another open's counters;
+- withdrawn-provider BO bytes are tracked in `gpi_role_quarantined_bytes` and
+  reported through provider kstats/status; quarantine/release probes carry
+  only scalar IDs and byte counts.
+
+Per-zone quota policy and delegation binding remain Phase 6 work.

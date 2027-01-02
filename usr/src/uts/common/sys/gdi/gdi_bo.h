@@ -115,7 +115,9 @@ typedef struct gdi_ioc_bo_accounting {
 	uint32_t gbz_domain_attachments;
 	uint32_t gbz_domain_mappings;
 	uint32_t gbz_global_bos;
-	uint32_t gbz_reserved[4];
+	uint64_t gbz_zone_bytes;
+	uint32_t gbz_zone_bos;
+	uint32_t gbz_reserved;
 } gdi_ioc_bo_accounting_t;
 
 #define	GDI_IOC_BO_CREATE	_IOWR('G', 0x20, gdi_ioc_bo_create_t)

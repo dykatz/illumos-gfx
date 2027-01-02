@@ -150,6 +150,12 @@ The cross-zone test is driven by `run-tests.sh --zones` (or `--igfx --zones`)
 because it requires a temporary non-global zone and zone-visible device nodes.
 It is not run directly without zone setup.
 
+`gate_h_dtrace.sh check gdi|igfx` verifies the scalar SDT probes registered
+under the illumos `sdt` provider and the bounded `gdi`/`igfx` kstats.
+`gate_h_dtrace.sh trace gdi|igfx <command...>` runs a command under a probe
+count trace; `run-tests.sh` uses it for the synthetic and igfx cycles.  No
+probe argument carries a pointer, string, BO contents or command stream.
+
 Accelerator hardware tests (`gate_f_igfx_provider`, `gate_f_igfx_job`,
 `gate_f_igfx_cancel`, `gate_f_igfx_gpuvm`, `gate_f_igfx_gpuvm_matrix`,
 `gate_f_igfx_fault_matrix`, `gate_f_igfx_lifecycle`, `gate_f_igfx_isolation`,

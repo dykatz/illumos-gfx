@@ -42,6 +42,8 @@
 #include <sys/mman.h>
 #include <sys/poll.h>
 #include <sys/time.h>
+#include <sys/sdt.h>
+#include <sys/kstat.h>
 
 /*
  * Node minor layout:
@@ -66,6 +68,35 @@
 #define	GDI_INSTANCE_NONE	((uint32_t)-1)
 
 #define	GDI_NODE_NAME_MAX	16
+
+/* Bounded core accounting and DTrace probe categories. */
+#define	GDI_ZONE_ACCOUNTING_MAX	64U
+#define	GDI_DENY_BO		1U
+#define	GDI_DENY_SYNC		2U
+#define	GDI_DENY_VM		3U
+#define	GDI_DENY_QUEUE		4U
+#define	GDI_DENY_JOB		5U
+#define	GDI_DENY_LEASE		6U
+#define	GDI_DENY_DELEGATION	7U
+#define	GDI_DENY_DISPLAY_COMMIT	8U
+#define	GDI_DENY_MAX		8U
+
+#define	GDI_SDT1(n, a1) \
+	DTRACE_PROBE1(gdi__##n, uintptr_t, (uintptr_t)(a1))
+#define	GDI_SDT2(n, a1, a2) \
+	DTRACE_PROBE2(gdi__##n, uintptr_t, (uintptr_t)(a1), \
+	    uintptr_t, (uintptr_t)(a2))
+#define	GDI_SDT3(n, a1, a2, a3) \
+	DTRACE_PROBE3(gdi__##n, uintptr_t, (uintptr_t)(a1), \
+	    uintptr_t, (uintptr_t)(a2), uintptr_t, (uintptr_t)(a3))
+#define	GDI_SDT4(n, a1, a2, a3, a4) \
+	DTRACE_PROBE4(gdi__##n, uintptr_t, (uintptr_t)(a1), \
+	    uintptr_t, (uintptr_t)(a2), uintptr_t, (uintptr_t)(a3), \
+	    uintptr_t, (uintptr_t)(a4))
+#define	GDI_SDT5(n, a1, a2, a3, a4, a5) \
+	DTRACE_PROBE5(gdi__##n, uintptr_t, (uintptr_t)(a1), \
+	    uintptr_t, (uintptr_t)(a2), uintptr_t, (uintptr_t)(a3), \
+	    uintptr_t, (uintptr_t)(a4), uintptr_t, (uintptr_t)(a5))
 
 typedef struct gdi_open gdi_open_t;
 
@@ -145,6 +176,7 @@ typedef struct gdi_provider_inst {
 	uint64_t gpi_role_recovered_count;
 	uint64_t gpi_role_quarantined_bytes;
 	hrtime_t gpi_role_state_ns;
+	kstat_t	*gpi_kstat;
 } gdi_provider_inst_t;
 
 typedef struct gdi_open {
@@ -210,6 +242,9 @@ typedef struct gdi_memory_domain_entry {
 	uint32_t gmde_bo_count;
 	uint32_t gmde_attachment_count;
 	boolean_t gmde_withdrawn;
+	uint32_t gmde_ref;
+	uint32_t gmde_id;
+	kstat_t	*gmde_kstat;
 } gdi_memory_domain_entry_t;
 
 typedef struct gdi_bo {
@@ -516,6 +551,82 @@ static uint32_t gdi_queue_count;
 static uint64_t gdi_bo_bytes;
 static uint32_t gdi_open_count;
 static vnodeops_t *gdi_export_vnodeops;
+static uint32_t gdi_next_domain_id = 1;
+static uint64_t gdi_denial_count[GDI_DENY_MAX + 1];
+static uint64_t gdi_display_events_dropped_total;
+static uint64_t gdi_zone_accounting_dropped;
+static kstat_t *gdi_core_kstat;
+
+typedef struct gdi_zone_accounting {
+	zoneid_t	gza_zoneid;
+	uint64_t	gza_bo_bytes;
+	uint32_t	gza_bo_count;
+	boolean_t	gza_used;
+} gdi_zone_accounting_t;
+
+static gdi_zone_accounting_t gdi_zone_accounting[GDI_ZONE_ACCOUNTING_MAX];
+
+typedef struct gdi_kstat_desc {
+	const char	*gkd_name;
+	uchar_t		gkd_type;
+} gdi_kstat_desc_t;
+
+static const gdi_kstat_desc_t gdi_core_kstat_desc[] = {
+	{ "opens", KSTAT_DATA_UINT32 },
+	{ "providers_display", KSTAT_DATA_UINT32 },
+	{ "providers_accel", KSTAT_DATA_UINT32 },
+	{ "memory_domains", KSTAT_DATA_UINT32 },
+	{ "bos", KSTAT_DATA_UINT32 },
+	{ "bo_bytes", KSTAT_DATA_UINT64 },
+	{ "syncs", KSTAT_DATA_UINT32 },
+	{ "vms", KSTAT_DATA_UINT32 },
+	{ "jobs", KSTAT_DATA_UINT32 },
+	{ "queues", KSTAT_DATA_UINT32 },
+	{ "display_commits", KSTAT_DATA_UINT32 },
+	{ "display_leases", KSTAT_DATA_UINT32 },
+	{ "delegations", KSTAT_DATA_UINT32 },
+	{ "display_events_dropped", KSTAT_DATA_UINT64 },
+	{ "zone_accounting_dropped", KSTAT_DATA_UINT64 },
+	{ "denied_bo", KSTAT_DATA_UINT64 },
+	{ "denied_sync", KSTAT_DATA_UINT64 },
+	{ "denied_vm", KSTAT_DATA_UINT64 },
+	{ "denied_queue", KSTAT_DATA_UINT64 },
+	{ "denied_job", KSTAT_DATA_UINT64 },
+	{ "denied_lease", KSTAT_DATA_UINT64 },
+	{ "denied_delegation", KSTAT_DATA_UINT64 },
+	{ "denied_display_commit", KSTAT_DATA_UINT64 }
+};
+
+static const gdi_kstat_desc_t gdi_provider_kstat_desc[] = {
+	{ "role", KSTAT_DATA_UINT32 },
+	{ "instance", KSTAT_DATA_UINT32 },
+	{ "state", KSTAT_DATA_UINT32 },
+	{ "reason", KSTAT_DATA_UINT32 },
+	{ "engine", KSTAT_DATA_UINT32 },
+	{ "generation", KSTAT_DATA_UINT64 },
+	{ "reset_count", KSTAT_DATA_UINT64 },
+	{ "fault_count", KSTAT_DATA_UINT64 },
+	{ "wedged_count", KSTAT_DATA_UINT64 },
+	{ "recovered_count", KSTAT_DATA_UINT64 },
+	{ "quarantined_bytes", KSTAT_DATA_UINT64 },
+	{ "state_age_ns", KSTAT_DATA_UINT64 },
+	{ "opens", KSTAT_DATA_UINT32 },
+	{ "bos", KSTAT_DATA_UINT32 },
+	{ "exports", KSTAT_DATA_UINT32 },
+	{ "attachments", KSTAT_DATA_UINT32 },
+	{ "syncs", KSTAT_DATA_UINT32 }
+};
+
+static const gdi_kstat_desc_t gdi_domain_kstat_desc[] = {
+	{ "owner", KSTAT_DATA_UINT32 },
+	{ "capabilities", KSTAT_DATA_UINT32 },
+	{ "bytes", KSTAT_DATA_UINT64 },
+	{ "bo_count", KSTAT_DATA_UINT32 },
+	{ "attachment_count", KSTAT_DATA_UINT32 },
+	{ "max_bytes", KSTAT_DATA_UINT64 },
+	{ "segment_limit", KSTAT_DATA_UINT64 },
+	{ "withdrawn", KSTAT_DATA_UINT32 }
+};
 
 int gdi_gfx_open(dev_t *, int, int, cred_t *);
 int gdi_gfx_close(dev_t, int, int, cred_t *);
@@ -684,6 +795,10 @@ static struct modlinkage modlinkage = {
 	MODREV_1, { &gdi_modlmisc, NULL }
 };
 
+static int gdi_core_kstat_update(kstat_t *, int);
+static void gdi_kstat_init_named(kstat_t *, const gdi_kstat_desc_t *,
+    uint32_t);
+
 int
 _init(void)
 {
@@ -743,8 +858,27 @@ _init(void)
 		return (error);
 	}
 
+	gdi_core_kstat = kstat_create("gdi", 0, "core", "gfx",
+	    KSTAT_TYPE_NAMED,
+	    sizeof (gdi_core_kstat_desc) /
+	    sizeof (gdi_core_kstat_desc[0]), 0);
+	if (gdi_core_kstat != NULL) {
+		gdi_core_kstat->ks_update = gdi_core_kstat_update;
+		gdi_core_kstat->ks_lock = &gdi_lock;
+		gdi_kstat_init_named(gdi_core_kstat, gdi_core_kstat_desc,
+		    sizeof (gdi_core_kstat_desc) /
+		    sizeof (gdi_core_kstat_desc[0]));
+		kstat_install(gdi_core_kstat);
+	} else {
+		cmn_err(CE_WARN, "gdi: core kstat create failed");
+	}
+
 	error = mod_install(&modlinkage);
 	if (error != 0) {
+		if (gdi_core_kstat != NULL) {
+			kstat_delete(gdi_core_kstat);
+			gdi_core_kstat = NULL;
+		}
 		vn_freevnodeops(gdi_export_vnodeops);
 		cv_destroy(&gdi_sync_cv);
 		list_destroy(&gdi_delegations);
@@ -796,6 +930,10 @@ _fini(void)
 
 	error = mod_remove(&modlinkage);
 	if (error == 0) {
+		if (gdi_core_kstat != NULL) {
+			kstat_delete(gdi_core_kstat);
+			gdi_core_kstat = NULL;
+		}
 		vn_freevnodeops(gdi_export_vnodeops);
 		cv_destroy(&gdi_sync_cv);
 		list_destroy(&gdi_delegations);
@@ -822,6 +960,272 @@ int
 _info(struct modinfo *modinfop)
 {
 	return (mod_info(&modlinkage, modinfop));
+}
+
+static void
+gdi_zone_accounting_update_locked(zoneid_t zoneid, int64_t bytes_delta,
+    int32_t count_delta)
+{
+	gdi_zone_accounting_t *rec = NULL;
+	gdi_zone_accounting_t *free_rec = NULL;
+	int64_t new_bytes;
+	int64_t new_count;
+	uint32_t i;
+
+	for (i = 0; i < GDI_ZONE_ACCOUNTING_MAX; i++) {
+		if (gdi_zone_accounting[i].gza_used) {
+			if (gdi_zone_accounting[i].gza_zoneid == zoneid) {
+				rec = &gdi_zone_accounting[i];
+				break;
+			}
+		} else if (free_rec == NULL) {
+			free_rec = &gdi_zone_accounting[i];
+		}
+	}
+	if (rec == NULL) {
+		if (bytes_delta <= 0 && count_delta <= 0)
+			return;
+		if (free_rec == NULL) {
+			gdi_zone_accounting_dropped++;
+			return;
+		}
+		rec = free_rec;
+		rec->gza_zoneid = zoneid;
+		rec->gza_bo_bytes = 0;
+		rec->gza_bo_count = 0;
+		rec->gza_used = B_TRUE;
+	}
+	new_bytes = (int64_t)rec->gza_bo_bytes + bytes_delta;
+	new_count = (int64_t)rec->gza_bo_count + count_delta;
+	rec->gza_bo_bytes = new_bytes > 0 ? (uint64_t)new_bytes : 0;
+	rec->gza_bo_count = new_count > 0 ? (uint32_t)new_count : 0;
+	if (rec->gza_bo_bytes == 0 && rec->gza_bo_count == 0)
+		rec->gza_used = B_FALSE;
+}
+
+static void
+gdi_zone_accounting_lookup_locked(zoneid_t zoneid, uint64_t *bytes,
+    uint32_t *count)
+{
+	uint32_t i;
+
+	*bytes = 0;
+	*count = 0;
+	for (i = 0; i < GDI_ZONE_ACCOUNTING_MAX; i++) {
+		if (gdi_zone_accounting[i].gza_used &&
+		    gdi_zone_accounting[i].gza_zoneid == zoneid) {
+			*bytes = gdi_zone_accounting[i].gza_bo_bytes;
+			*count = gdi_zone_accounting[i].gza_bo_count;
+			return;
+		}
+	}
+}
+
+static void
+gdi_limit_denied_locked(gdi_open_t *op, uint32_t kind, uint64_t current,
+    uint64_t limit)
+{
+	zoneid_t zoneid = op != NULL ? op->go_zoneid : GLOBAL_ZONEID;
+
+	if (kind >= 1 && kind <= GDI_DENY_MAX)
+		gdi_denial_count[kind]++;
+	GDI_SDT5(zone__denied, zoneid, kind, current, limit, ENOSPC);
+}
+
+static void
+gdi_kstat_init_named(kstat_t *ksp, const gdi_kstat_desc_t *desc,
+    uint32_t count)
+{
+	kstat_named_t *knp = ksp->ks_data;
+	uint32_t i;
+
+	for (i = 0; i < count; i++)
+		kstat_named_init(&knp[i], desc[i].gkd_name, desc[i].gkd_type);
+}
+
+static int
+gdi_core_kstat_update(kstat_t *ksp, int flag)
+{
+	kstat_named_t *knp = ksp->ks_data;
+	uint32_t ndisplay = 0;
+	uint32_t naccel = 0;
+	uint32_t ndomain = 0;
+	gdi_provider_inst_t *p;
+	gdi_memory_domain_entry_t *mde;
+
+	if (flag != KSTAT_READ)
+		return (EACCES);
+	for (p = list_head(&gdi_display_providers); p != NULL;
+	    p = list_next(&gdi_display_providers, p))
+		ndisplay++;
+	for (p = list_head(&gdi_accel_providers); p != NULL;
+	    p = list_next(&gdi_accel_providers, p))
+		naccel++;
+	for (mde = list_head(&gdi_memory_domains); mde != NULL;
+	    mde = list_next(&gdi_memory_domains, mde))
+		ndomain++;
+	knp[0].value.ui32 = gdi_open_count;
+	knp[1].value.ui32 = ndisplay;
+	knp[2].value.ui32 = naccel;
+	knp[3].value.ui32 = ndomain;
+	knp[4].value.ui32 = 0;
+	{
+		uint32_t nbo = 0;
+		gdi_bo_t *bo;
+
+		for (bo = list_head(&gdi_bos); bo != NULL;
+		    bo = list_next(&gdi_bos, bo))
+			nbo++;
+		knp[4].value.ui32 = nbo;
+	}
+	knp[5].value.ui64 = gdi_bo_bytes;
+	knp[6].value.ui32 = gdi_sync_count;
+	knp[7].value.ui32 = gdi_vm_count;
+	knp[8].value.ui32 = gdi_job_count;
+	knp[9].value.ui32 = gdi_queue_count;
+	knp[10].value.ui32 = gdi_display_commit_count;
+	knp[11].value.ui32 = gdi_display_lease_count;
+	knp[12].value.ui32 = gdi_delegation_count;
+	knp[13].value.ui64 = gdi_display_events_dropped_total;
+	knp[14].value.ui64 = gdi_zone_accounting_dropped;
+	knp[15].value.ui64 = gdi_denial_count[GDI_DENY_BO];
+	knp[16].value.ui64 = gdi_denial_count[GDI_DENY_SYNC];
+	knp[17].value.ui64 = gdi_denial_count[GDI_DENY_VM];
+	knp[18].value.ui64 = gdi_denial_count[GDI_DENY_QUEUE];
+	knp[19].value.ui64 = gdi_denial_count[GDI_DENY_JOB];
+	knp[20].value.ui64 = gdi_denial_count[GDI_DENY_LEASE];
+	knp[21].value.ui64 = gdi_denial_count[GDI_DENY_DELEGATION];
+	knp[22].value.ui64 = gdi_denial_count[GDI_DENY_DISPLAY_COMMIT];
+	return (0);
+}
+
+static int
+gdi_provider_kstat_update(kstat_t *ksp, int flag)
+{
+	kstat_named_t *knp = ksp->ks_data;
+	gdi_provider_inst_t *p = ksp->ks_private;
+	hrtime_t now;
+
+	if (flag != KSTAT_READ)
+		return (EACCES);
+	now = gethrtime();
+	knp[0].value.ui32 = p->gpi_role;
+	knp[1].value.ui32 = p->gpi_instance;
+	knp[2].value.ui32 = p->gpi_role_state;
+	knp[3].value.ui32 = p->gpi_role_reason;
+	knp[4].value.ui32 = p->gpi_role_engine;
+	knp[5].value.ui64 = p->gpi_role_generation;
+	knp[6].value.ui64 = p->gpi_role_reset_count;
+	knp[7].value.ui64 = p->gpi_role_fault_count;
+	knp[8].value.ui64 = p->gpi_role_wedged_count;
+	knp[9].value.ui64 = p->gpi_role_recovered_count;
+	knp[10].value.ui64 = p->gpi_role_quarantined_bytes;
+	knp[11].value.ui64 = now >= p->gpi_role_state_ns ?
+	    (uint64_t)(now - p->gpi_role_state_ns) : 0;
+	knp[12].value.ui32 = p->gpi_open_count;
+	knp[13].value.ui32 = p->gpi_bo_count;
+	knp[14].value.ui32 = p->gpi_export_count;
+	knp[15].value.ui32 = p->gpi_attachment_count;
+	knp[16].value.ui32 = p->gpi_sync_count;
+	return (0);
+}
+
+static int
+gdi_domain_kstat_update(kstat_t *ksp, int flag)
+{
+	kstat_named_t *knp = ksp->ks_data;
+	gdi_memory_domain_entry_t *mde = ksp->ks_private;
+
+	if (flag != KSTAT_READ)
+		return (EACCES);
+	knp[0].value.ui32 = mde->gmde_owner;
+	knp[1].value.ui32 = mde->gmde_capabilities;
+	knp[2].value.ui64 = mde->gmde_bytes;
+	knp[3].value.ui32 = mde->gmde_bo_count;
+	knp[4].value.ui32 = mde->gmde_attachment_count;
+	knp[5].value.ui64 = mde->gmde_max_bytes;
+	knp[6].value.ui64 = mde->gmde_segment_limit;
+	knp[7].value.ui32 = mde->gmde_withdrawn ? 1U : 0U;
+	return (0);
+}
+
+static void
+gdi_provider_kstat_create(gdi_provider_inst_t *p)
+{
+	const char *name;
+	kstat_t *ksp;
+
+	if (p == NULL)
+		return;
+	name = p->gpi_role == GDI_PROVIDER_ROLE_DISPLAY ?
+	    "display_role" : "accel_role";
+	ksp = kstat_create("gdi", (int)p->gpi_instance, name, "gfx",
+	    KSTAT_TYPE_NAMED,
+	    sizeof (gdi_provider_kstat_desc) /
+	    sizeof (gdi_provider_kstat_desc[0]), 0);
+	if (ksp == NULL) {
+		cmn_err(CE_WARN, "gdi: provider kstat create failed");
+		return;
+	}
+	ksp->ks_private = p;
+	ksp->ks_update = gdi_provider_kstat_update;
+	ksp->ks_lock = &gdi_lock;
+	gdi_kstat_init_named(ksp, gdi_provider_kstat_desc,
+	    sizeof (gdi_provider_kstat_desc) /
+	    sizeof (gdi_provider_kstat_desc[0]));
+	kstat_install(ksp);
+	p->gpi_kstat = ksp;
+}
+
+static void
+gdi_provider_kstat_delete(gdi_provider_inst_t *p)
+{
+	kstat_t *ksp;
+
+	if (p == NULL)
+		return;
+	ksp = p->gpi_kstat;
+	p->gpi_kstat = NULL;
+	if (ksp != NULL)
+		kstat_delete(ksp);
+}
+
+static void
+gdi_domain_kstat_create(gdi_memory_domain_entry_t *mde)
+{
+	kstat_t *ksp;
+
+	if (mde == NULL)
+		return;
+	ksp = kstat_create("gdi", (int)mde->gmde_id, "domain", "gfx",
+	    KSTAT_TYPE_NAMED,
+	    sizeof (gdi_domain_kstat_desc) /
+	    sizeof (gdi_domain_kstat_desc[0]), 0);
+	if (ksp == NULL) {
+		cmn_err(CE_WARN, "gdi: domain kstat create failed");
+		return;
+	}
+	ksp->ks_private = mde;
+	ksp->ks_update = gdi_domain_kstat_update;
+	ksp->ks_lock = &gdi_lock;
+	gdi_kstat_init_named(ksp, gdi_domain_kstat_desc,
+	    sizeof (gdi_domain_kstat_desc) /
+	    sizeof (gdi_domain_kstat_desc[0]));
+	kstat_install(ksp);
+	mde->gmde_kstat = ksp;
+}
+
+static void
+gdi_domain_kstat_delete(gdi_memory_domain_entry_t *mde)
+{
+	kstat_t *ksp;
+
+	if (mde == NULL)
+		return;
+	ksp = mde->gmde_kstat;
+	mde->gmde_kstat = NULL;
+	if (ksp != NULL)
+		kstat_delete(ksp);
 }
 
 static list_t *
@@ -1090,6 +1494,27 @@ gdi_provider_role_event_locked(gdi_provider_inst_t *p, uint32_t type,
 	p->gpi_role_engine = engine;
 	p->gpi_role_generation++;
 	p->gpi_role_state_ns = gethrtime();
+	GDI_SDT5(provider__state, p->gpi_role, p->gpi_instance,
+	    p->gpi_role_state, p->gpi_role_reason, p->gpi_role_generation);
+	if (type == GDI_PROVIDER_EVENT_RESET) {
+		GDI_SDT5(role__reset, p->gpi_role, p->gpi_instance,
+		    p->gpi_role_state, p->gpi_role_reason,
+		    p->gpi_role_generation);
+	}
+	if (p->gpi_role_state == GDI_ROLE_STATE_WEDGED ||
+	    type == GDI_PROVIDER_EVENT_WEDGED ||
+	    type == GDI_PROVIDER_EVENT_CONSOLE_RESTORE_FAILED) {
+		GDI_SDT5(role__wedged, p->gpi_role, p->gpi_instance,
+		    p->gpi_role_reason, p->gpi_role_engine,
+		    p->gpi_role_generation);
+	}
+	if (p->gpi_role_state == GDI_ROLE_STATE_ONLINE &&
+	    (old_state == GDI_ROLE_STATE_WEDGED ||
+	    old_state == GDI_ROLE_STATE_RESETTING)) {
+		GDI_SDT5(role__recovered, p->gpi_role, p->gpi_instance,
+		    p->gpi_role_reason, p->gpi_role_engine,
+		    p->gpi_role_generation);
+	}
 	return (0);
 }
 
@@ -1464,7 +1889,10 @@ gdi_provider_register_common(gdi_provider_role_t role, const void *desc,
 	if (role == GDI_PROVIDER_ROLE_DISPLAY) {
 		gdi_display_audio_sync_provider_locked(p);
 	}
+	GDI_SDT5(provider__register, role, instance, capabilities,
+	    accel_flags, engine_count);
 	mutex_exit(&gdi_lock);
+	gdi_provider_kstat_create(p);
 	return (0);
 
 fail:
@@ -1506,6 +1934,21 @@ gdi_provider_unregister_common(gdi_provider_role_t role, const void *desc)
 		(void) gdi_provider_role_event_locked(p,
 		    GDI_PROVIDER_EVENT_STATE, GDI_ROLE_STATE_WITHDRAWN,
 		    GDI_ROLE_REASON_WITHDRAW, GDI_ROLE_ENGINE_NONE);
+		GDI_SDT4(provider__withdraw, role, p->gpi_instance,
+		    GDI_ROLE_STATE_WITHDRAWN, GDI_ROLE_REASON_WITHDRAW);
+		{
+			uint64_t qbytes = 0;
+			gdi_bo_t *qbo;
+
+			for (qbo = list_head(&gdi_bos); qbo != NULL;
+			    qbo = list_next(&gdi_bos, qbo)) {
+				if (qbo->gbo_provider == p)
+					qbytes += qbo->gbo_size;
+			}
+			p->gpi_role_quarantined_bytes = qbytes;
+			GDI_SDT5(object__quarantine, role, p->gpi_instance,
+			    p->gpi_bo_count, qbytes, p->gpi_open_count);
+		}
 		if (role == GDI_PROVIDER_ROLE_DISPLAY) {
 			/*
 			 * Display provider withdrawal must quiesce scanout
@@ -1560,6 +2003,7 @@ gdi_provider_unregister_common(gdi_provider_role_t role, const void *desc)
 		mutex_exit(&gdi_lock);
 		if (dip != NULL)
 			ddi_remove_minor_node(dip, p->gpi_node_name);
+		gdi_provider_kstat_delete(p);
 		mutex_enter(&gdi_lock);
 		gdi_provider_release_locked(p);
 		mutex_exit(&gdi_lock);
@@ -2017,6 +2461,9 @@ gdi_memory_domain_register(const gdi_memory_domain_t *domain)
 		goto fail;
 	}
 	mde->gmde_desc = domain;
+	mde->gmde_id = gdi_next_domain_id++;
+	if (gdi_next_domain_id == 0)
+		gdi_next_domain_id = 1;
 	mde->gmde_owner = domain->gmd_owner;
 	mde->gmde_capabilities = domain->gmd_capabilities;
 	mde->gmde_import_capabilities = domain->gmd_import_capabilities;
@@ -2031,6 +2478,7 @@ gdi_memory_domain_register(const gdi_memory_domain_t *domain)
 	mde->gmde_bo_count = 0;
 	mde->gmde_attachment_count = 0;
 	mde->gmde_withdrawn = B_FALSE;
+	mde->gmde_ref = 1;
 	(void) strlcpy(mde->gmde_name, domain->gmd_name,
 	    sizeof (mde->gmde_name));
 	if (domain->gmd_provider != NULL) {
@@ -2038,7 +2486,11 @@ gdi_memory_domain_register(const gdi_memory_domain_t *domain)
 		    sizeof (mde->gmde_provider));
 	}
 	list_insert_tail(&gdi_memory_domains, mde);
+	GDI_SDT5(domain__register, mde->gmde_id, mde->gmde_owner,
+	    mde->gmde_capabilities, mde->gmde_max_bytes,
+	    mde->gmde_segment_limit);
 	mutex_exit(&gdi_lock);
+	gdi_domain_kstat_create(mde);
 	return (0);
 
 fail:
@@ -2050,8 +2502,9 @@ fail:
 static void
 gdi_memory_domain_maybe_free_locked(gdi_memory_domain_entry_t *mde)
 {
-	if (mde->gmde_withdrawn && mde->gmde_bo_count == 0 &&
-	    mde->gmde_attachment_count == 0 && mde->gmde_bytes == 0)
+	if (mde->gmde_withdrawn && mde->gmde_ref == 0 &&
+	    mde->gmde_bo_count == 0 && mde->gmde_attachment_count == 0 &&
+	    mde->gmde_bytes == 0)
 		kmem_free(mde, sizeof (*mde));
 }
 
@@ -2068,21 +2521,27 @@ gdi_memory_domain_unregister(const gdi_memory_domain_t *domain)
 	mde = gdi_find_memory_domain_locked(domain);
 	if (mde == NULL) {
 		error = EINVAL;
-	} else {
-		/*
-		 * Withdraw the domain from active lookup immediately.  BOs and
-		 * attachments already using it keep the entry and its copied
-		 * constraint metadata pinned until their references drain, so
-		 * the owning provider module can unload safely.
-		 */
-		mde->gmde_withdrawn = B_TRUE;
-		list_remove(&gdi_memory_domains, mde);
-		gdi_memory_domain_maybe_free_locked(mde);
 		mutex_exit(&gdi_lock);
-		return (0);
+		return (error);
 	}
+	/*
+	 * Withdraw the domain from active lookup immediately.  BOs and
+	 * attachments already using it keep the entry and its copied
+	 * constraint metadata pinned until their references drain, so the
+	 * owning provider module can unload safely.
+	 */
+	mde->gmde_withdrawn = B_TRUE;
+	list_remove(&gdi_memory_domains, mde);
+	GDI_SDT4(domain__withdraw, mde->gmde_id, mde->gmde_owner,
+	    mde->gmde_bytes, mde->gmde_bo_count);
 	mutex_exit(&gdi_lock);
-	return (error);
+	gdi_domain_kstat_delete(mde);
+	mutex_enter(&gdi_lock);
+	if (mde->gmde_ref > 0)
+		mde->gmde_ref--;
+	gdi_memory_domain_maybe_free_locked(mde);
+	mutex_exit(&gdi_lock);
+	return (0);
 }
 
 static uint32_t
@@ -2142,6 +2601,18 @@ gdi_bo_release_locked(gdi_bo_t *bo)
 	domain = bo->gbo_domain;
 	provider = bo->gbo_provider;
 	client = bo->gbo_client;
+	GDI_SDT5(bo__destroy, bo->gbo_id, bo->gbo_size, bo->gbo_flags,
+	    domain->gmde_owner,
+	    provider != NULL ? provider->gpi_instance : 0);
+	if (provider != NULL && provider->gpi_withdrawn) {
+		if (provider->gpi_role_quarantined_bytes >= bo->gbo_size)
+			provider->gpi_role_quarantined_bytes -=
+			    bo->gbo_size;
+		GDI_SDT4(object__release, 1, bo->gbo_id, bo->gbo_size,
+		    provider->gpi_instance);
+	}
+	gdi_zone_accounting_update_locked(client->go_zoneid,
+	    -(int64_t)bo->gbo_size, -1);
 	if (domain->gmde_bo_count > 0)
 		domain->gmde_bo_count--;
 	domain->gmde_bytes -= bo->gbo_size;
@@ -2430,6 +2901,8 @@ gdi_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
 	    op->go_bo_bytes + alloc_size > GDI_BO_CLIENT_MAX_BYTES ||
 	    gdi_bo_bytes + alloc_size > GDI_BO_MAX_BYTES ||
 	    domain->gmde_bytes + alloc_size > domain->gmde_max_bytes) {
+		gdi_limit_denied_locked(op, GDI_DENY_BO,
+		    op->go_bo_bytes, GDI_BO_CLIENT_MAX_BYTES);
 		mutex_exit(&gdi_lock);
 		error = ENOSPC;
 		goto fail;
@@ -2490,6 +2963,10 @@ gdi_ioc_bo_create(dev_t dev, intptr_t arg, int mode)
 	}
 	list_insert_tail(&gdi_bos, bo);
 	domain->gmde_bo_count++;
+	gdi_zone_accounting_update_locked(op->go_zoneid,
+	    (int64_t)alloc_size, 1);
+	GDI_SDT5(bo__create, bo->gbo_id, bo->gbo_size, bo->gbo_flags,
+	    domain->gmde_owner, op->go_zoneid);
 
 	gbh->gbh_bo = bo;
 	gbh->gbh_open = op;
@@ -2755,9 +3232,9 @@ gdi_ioc_bo_accounting(dev_t dev, intptr_t arg, int mode)
 	if (ddi_copyin((void *)arg, &ent, sizeof (ent), mode) != 0)
 		return (EFAULT);
 	if (ent.gbz_size != sizeof (ent) ||
-	    ent.gbz_version != GDI_BO_VERSION || ent.gbz_reserved[0] != 0 ||
-	    ent.gbz_reserved[1] != 0 || ent.gbz_reserved[2] != 0 ||
-	    ent.gbz_reserved[3] != 0)
+	    ent.gbz_version != GDI_BO_VERSION ||
+	    ent.gbz_zone_bytes != 0 || ent.gbz_zone_bos != 0 ||
+	    ent.gbz_reserved != 0)
 		return (EINVAL);
 
 	mutex_enter(&gdi_lock);
@@ -2810,6 +3287,8 @@ gdi_ioc_bo_accounting(dev_t dev, intptr_t arg, int mode)
 	ent.gbz_domain_attachments = domain->gmde_attachment_count;
 	ent.gbz_global_bytes = gdi_bo_bytes;
 	ent.gbz_global_bos = count;
+	gdi_zone_accounting_lookup_locked(op->go_zoneid,
+	    &ent.gbz_zone_bytes, &ent.gbz_zone_bos);
 	(void) strlcpy(ent.gbz_domain, domain->gmde_name,
 	    sizeof (ent.gbz_domain));
 	mutex_exit(&gdi_lock);
@@ -2853,6 +3332,9 @@ gdi_sync_release_locked(gdi_sync_t *s)
 static void
 gdi_sync_notify_locked(gdi_sync_t *s)
 {
+	GDI_SDT5(fence__signal, s->gsy_id, s->gsy_kind,
+	    s->gsy_signaled ? 1U : 0U, s->gsy_error ? 1U : 0U,
+	    s->gsy_last_signaled);
 	cv_broadcast(&gdi_sync_cv);
 	pollwakeup(&s->gsy_pollhead, POLLIN);
 }
@@ -3041,6 +3523,8 @@ gdi_ioc_sync_create(dev_t dev, intptr_t arg, int mode)
 	}
 	if (gdi_sync_handle_count_locked(op) >= GDI_SYNC_MAX_PER_CLIENT ||
 	    gdi_sync_count >= GDI_SYNC_MAX_GLOBAL) {
+		gdi_limit_denied_locked(op, GDI_DENY_SYNC,
+		    gdi_sync_count, GDI_SYNC_MAX_GLOBAL);
 		mutex_exit(&gdi_lock);
 		error = ENOSPC;
 		goto fail;
@@ -3063,6 +3547,8 @@ gdi_ioc_sync_create(dev_t dev, intptr_t arg, int mode)
 	gdi_provider_hold_locked(s->gsy_provider);
 	list_insert_tail(&gdi_syncs, s);
 	gdi_sync_count++;
+	GDI_SDT4(fence__create, s->gsy_id, s->gsy_kind, s->gsy_flags,
+	    op->go_provider->gpi_instance);
 
 	gsh->gsh_sync = s;
 	gsh->gsh_open = op;
@@ -3455,6 +3941,8 @@ gdi_ioc_sync_wait(dev_t dev, intptr_t arg, int mode)
 		}
 	}
 
+	GDI_SDT5(fence__wait, syncs[0]->gsy_id, ent.gsw_count,
+	    ent.gsw_flags, error, ent.gsw_timeout_ns);
 	for (i = 0; i < ent.gsw_count; i++)
 		gdi_sync_release_locked(syncs[i]);
 	mutex_exit(&gdi_lock);
@@ -3545,6 +4033,8 @@ gdi_vm_free_locked(gdi_vm_t *vm)
 	}
 	list_destroy(&vm->gvm_mappings);
 	list_remove(&gdi_vms, vm);
+	GDI_SDT4(vm__destroy, vm->gvm_id, vm->gvm_va_size,
+	    vm->gvm_mapping_count, vm->gvm_bound_bytes);
 	if (provider != NULL)
 		gdi_provider_release_locked(provider);
 	if (gdi_vm_count > 0)
@@ -3654,6 +4144,8 @@ gdi_ioc_vm_create(dev_t dev, intptr_t arg, int mode)
 	}
 	if (gdi_vm_handle_count_locked(op) >= GDI_VM_MAX_PER_CLIENT ||
 	    gdi_vm_count >= GDI_VM_MAX_GLOBAL) {
+		gdi_limit_denied_locked(op, GDI_DENY_VM,
+		    gdi_vm_count, GDI_VM_MAX_GLOBAL);
 		error = ENOSPC;
 		goto fail;
 	}
@@ -3686,6 +4178,9 @@ gdi_ioc_vm_create(dev_t dev, intptr_t arg, int mode)
 	vm->gvm_refcount = 1;
 	list_insert_tail(&gdi_vms, vm);
 	gdi_vm_count++;
+	GDI_SDT5(vm__create, vm->gvm_id, vm->gvm_va_size,
+	    op->go_provider->gpi_instance, op->go_zoneid,
+	    op->go_provider->gpi_role);
 
 	gvh->gvh_vm = vm;
 	gvh->gvh_open = op;
@@ -3798,6 +4293,8 @@ gdi_ioc_vm_bind(dev_t dev, intptr_t arg, int mode)
 		overlaps++;
 	}
 	if (vm->gvm_mapping_count - overlaps >= GDI_VM_MAX_MAPPINGS) {
+		gdi_limit_denied_locked(op, GDI_DENY_VM,
+		    vm->gvm_mapping_count, GDI_VM_MAX_MAPPINGS);
 		error = ENOSPC;
 		goto fail;
 	}
@@ -3838,6 +4335,8 @@ gdi_ioc_vm_bind(dev_t dev, intptr_t arg, int mode)
 	vm->gvm_mapping_count++;
 	vm->gvm_bound_bytes += ent.gvb_length;
 	gdi_bo_hold_locked(bo);
+	GDI_SDT5(vm__bind, vm->gvm_id, bo->gbo_id, map->gvmm_id,
+	    ent.gvb_va, ent.gvb_length);
 	ent.gvb_mapping_id = map->gvmm_id;
 	mutex_exit(&gdi_lock);
 	return (0);
@@ -3921,6 +4420,8 @@ gdi_ioc_vm_unbind(dev_t dev, intptr_t arg, int mode)
 		if (vm->gvm_mapping_count > 0)
 			vm->gvm_mapping_count--;
 		vm->gvm_bound_bytes -= m->gvmm_length;
+		GDI_SDT4(vm__unbind, vm->gvm_id, m->gvmm_id,
+		    m->gvmm_va, m->gvmm_length);
 		gdi_bo_release_locked(m->gvmm_bo);
 		kmem_free(m, sizeof (*m));
 	}
@@ -4010,6 +4511,8 @@ gdi_queue_free_locked(gdi_queue_t *q)
 {
 	gdi_provider_inst_t *provider = q->gqu_provider;
 
+	GDI_SDT4(queue__destroy, q->gqu_id, q->gqu_engine,
+	    q->gqu_depth, q->gqu_skips);
 	list_remove(&gdi_queues, q);
 	if (provider != NULL)
 		gdi_provider_release_locked(provider);
@@ -4225,6 +4728,8 @@ gdi_ioc_queue_create(dev_t dev, intptr_t arg, int mode)
 	}
 	if (gdi_queue_handle_count_locked(op) >= GDI_QUEUE_MAX_PER_CLIENT ||
 	    gdi_queue_count >= GDI_QUEUE_MAX_GLOBAL) {
+		gdi_limit_denied_locked(op, GDI_DENY_QUEUE,
+		    gdi_queue_count, GDI_QUEUE_MAX_GLOBAL);
 		error = ENOSPC;
 		goto fail;
 	}
@@ -4246,6 +4751,9 @@ gdi_ioc_queue_create(dev_t dev, intptr_t arg, int mode)
 	q->gqu_detached = B_FALSE;
 	list_insert_tail(&gdi_queues, q);
 	gdi_queue_count++;
+	GDI_SDT5(queue__create, q->gqu_id, q->gqu_engine,
+	    q->gqu_priority, q->gqu_depth,
+	    op->go_provider->gpi_instance);
 
 	gqh->gqh_queue = q;
 	gqh->gqh_open = op;
@@ -4426,6 +4934,10 @@ gdi_job_terminalize_locked(gdi_job_t *job, uint32_t state)
 			    (uint64_t)job->gjb_id);
 	}
 	job->gjb_state = state;
+	GDI_SDT5(job__complete, job->gjb_id, state,
+	    job->gjb_flags,
+	    job->gjb_provider != NULL ? job->gjb_provider->gpi_instance : 0,
+	    job->gjb_fence != NULL ? job->gjb_fence->gsy_id : 0);
 	if (job->gjb_fence != NULL) {
 		if (state != GDI_JOB_STATE_COMPLETED) {
 			gdi_sync_error_locked(job->gjb_fence);
@@ -4469,6 +4981,10 @@ gdi_job_timeout_cb(void *arg)
 		job->gjb_timeout_pending = B_FALSE;
 		if (job->gjb_state == GDI_JOB_STATE_PENDING ||
 		    job->gjb_state == GDI_JOB_STATE_ACTIVE) {
+			GDI_SDT4(job__timeout, job->gjb_id, job->gjb_state,
+			    job->gjb_timeout_ns,
+			    job->gjb_provider != NULL ?
+			    job->gjb_provider->gpi_instance : 0);
 			gdi_job_terminalize_locked(job,
 			    GDI_JOB_STATE_ERROR);
 		}
@@ -4507,6 +5023,13 @@ gdi_job_activate_locked(gdi_job_t *job)
 	int error;
 
 	job->gjb_state = GDI_JOB_STATE_ACTIVE;
+	GDI_SDT5(job__dispatch, job->gjb_id,
+	    job->gjb_provider->gpi_instance,
+	    job->gjb_queue != NULL ? job->gjb_queue->gqu_engine :
+	    (job->gjb_provider->gpi_engine_count != 0 ?
+	    job->gjb_provider->gpi_engines[0].ged_id : 0),
+	    job->gjb_queue != NULL ? job->gjb_queue->gqu_id : 0,
+	    job->gjb_state);
 	if (job->gjb_provider->gpi_role_state != GDI_ROLE_STATE_ONLINE) {
 		gdi_job_terminalize_locked(job, GDI_JOB_STATE_ERROR);
 		return;
@@ -4783,6 +5306,9 @@ gdi_job_progress_locked(void)
 			}
 			if (!any_err && !all_sat)
 				continue;
+			GDI_SDT5(job__dependency, job->gjb_id,
+			    job->gjb_dep_count, all_sat ? 1U : 0U,
+			    any_err ? 1U : 0U, job->gjb_state);
 			if (!any_err && job->gjb_queue != NULL &&
 			    gdi_queue_software_scheduled_locked(
 			    job->gjb_queue))
@@ -5040,6 +5566,8 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 
 	if (gdi_job_handle_count_locked(op) >= GDI_JOB_MAX_PER_CLIENT ||
 	    gdi_job_count >= GDI_JOB_MAX_GLOBAL) {
+		gdi_limit_denied_locked(op, GDI_DENY_JOB,
+		    gdi_job_count, GDI_JOB_MAX_GLOBAL);
 		error = ENOSPC;
 		goto fail;
 	}
@@ -5127,6 +5655,9 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 		}
 		queue = gqh->gqh_queue;
 		if (gdi_queue_pending_locked(queue) >= queue->gqu_depth) {
+			gdi_limit_denied_locked(op, GDI_DENY_QUEUE,
+			    gdi_queue_pending_locked(queue),
+			    queue->gqu_depth);
 			error = ENOSPC;
 			goto fail;
 		}
@@ -5236,6 +5767,9 @@ gdi_ioc_job_submit(dev_t dev, intptr_t arg, int mode, cred_t *cr)
 	job->gjb_refcount = 1;	/* active execution reference */
 	list_insert_tail(&gdi_jobs, job);
 	gdi_job_count++;
+	GDI_SDT5(job__submit, job->gjb_id, job->gjb_token,
+	    job->gjb_flags, job->gjb_provider->gpi_instance,
+	    job->gjb_queue != NULL ? job->gjb_queue->gqu_id : 0);
 	gdi_job_arm_timeout_locked(job);
 
 	gjh->gjh_job = job;
@@ -5319,6 +5853,10 @@ gdi_ioc_job_cancel(dev_t dev, intptr_t arg, int mode)
 	}
 	if (job->gjb_state == GDI_JOB_STATE_PENDING ||
 	    job->gjb_state == GDI_JOB_STATE_ACTIVE) {
+		GDI_SDT4(job__cancel, job->gjb_id, job->gjb_state,
+		    job->gjb_flags,
+		    job->gjb_provider != NULL ?
+		    job->gjb_provider->gpi_instance : 0);
 		gdi_job_hold_locked(job);
 		gdi_job_terminalize_locked(job, GDI_JOB_STATE_CANCELED);
 		gdi_job_release_locked(job);
@@ -5514,6 +6052,8 @@ gdi_ioc_accel_delegation_create(dev_t dev, intptr_t arg, int mode,
 		count++;
 	if (count >= GDI_DELEGATION_MAX_PER_CLIENT ||
 	    gdi_delegation_count >= GDI_DELEGATION_MAX_GLOBAL) {
+		gdi_limit_denied_locked(op, GDI_DENY_DELEGATION,
+		    gdi_delegation_count, GDI_DELEGATION_MAX_GLOBAL);
 		error = ENOSPC;
 		goto fail;
 	}
@@ -5533,6 +6073,8 @@ gdi_ioc_accel_delegation_create(dev_t dev, intptr_t arg, int mode,
 	gdi_open_hold_locked(op);
 	list_insert_tail(&gdi_delegations, d);
 	gdi_delegation_count++;
+	GDI_SDT5(delegation__create, d->gdlg_id, d->gdlg_caps,
+	    p->gpi_instance, op->go_zoneid, d->gdlg_state);
 	handle = gdi_delegation_handle_add_locked(op, d, h,
 	    GDI_EXPORT_DELEGATION_RIGHTS);
 	ASSERT(handle != 0);
@@ -5849,6 +6391,10 @@ gdi_delegation_revoke_locked(gdi_accel_delegation_t *d)
 		return;
 	d->gdlg_state = GDI_DELEGATION_STATE_REVOKED;
 	d->gdlg_generation++;
+	GDI_SDT5(delegation__revoke, d->gdlg_id, d->gdlg_state,
+	    d->gdlg_generation,
+	    d->gdlg_provider != NULL ? d->gdlg_provider->gpi_instance : 0,
+	    d->gdlg_caps);
 }
 
 static void
@@ -6001,6 +6547,9 @@ gdi_display_lease_revoke_locked(gdi_display_lease_t *lease)
 	gdi_display_lease_hold_locked(lease);
 	lease->gdl_state = GDI_DISPLAY_LEASE_STATE_REVOKED;
 	lease->gdl_generation++;
+	GDI_SDT5(lease__revoke, lease->gdl_id, lease->gdl_state,
+	    lease->gdl_generation,
+	    p != NULL ? p->gpi_instance : 0, lease->gdl_flags);
 	if (p != NULL)
 		p->gpi_display_leases_revoked++;
 	if (p != NULL && p->gpi_display_owner_lease == lease) {
@@ -6127,6 +6676,7 @@ gdi_display_event_post_locked(gdi_provider_inst_t *provider, uint32_t type,
 		if (op->go_event_count >= GDI_DISPLAY_EVENT_QUEUE_MAX) {
 			op->go_event_dropped++;
 			provider->gpi_display_events_dropped++;
+			gdi_display_events_dropped_total++;
 			continue;
 		}
 		ev = &op->go_display_events[op->go_event_tail];
@@ -6147,6 +6697,8 @@ gdi_display_event_post_locked(gdi_provider_inst_t *provider, uint32_t type,
 			    op->go_event_count;
 		pollwakeup(&op->go_event_pollhead, POLLIN);
 	}
+	GDI_SDT5(display__event, provider->gpi_instance, type,
+	    object_id, data0, data1);
 }
 
 static void
@@ -6186,6 +6738,9 @@ gdi_display_scanout_release_entry_locked(gdi_provider_inst_t *provider,
 		return;
 	commit_id = gs->gs_commit_id;
 	fence = gs->gs_release_fence;
+	GDI_SDT5(display__release, commit_id, gs->gs_plane_id,
+	    gs->gs_head_id, provider->gpi_instance,
+	    gs->gs_active ? 1U : 0U);
 	gs->gs_active = B_FALSE;
 	gs->gs_plane_id = 0;
 	gs->gs_head_id = UINT32_MAX;
@@ -6364,6 +6919,9 @@ gdi_display_commit_complete_locked(gdi_display_commit_t *commit,
 	}
 	commit->gdc_state = GDI_DISPLAY_STATE_COMPLETED;
 	provider->gpi_display_commits_completed++;
+	GDI_SDT5(display__present, commit->gdc_id, provider->gpi_instance,
+	    commit->gdc_plane_count, commit->gdc_head_count,
+	    provider->gpi_display_commits_completed);
 	for (i = 0; i < commit->gdc_plane_count; i++) {
 		plane_id = commit->gdc_state_snapshot.gds_planes[i].
 		    gdsp_plane_id;
@@ -7697,6 +8255,9 @@ gdi_ioc_display_lease_create(dev_t dev, intptr_t arg, int mode)
 		count++;
 	if (count >= GDI_DISPLAY_LEASE_MAX_PER_CLIENT ||
 	    gdi_display_lease_count >= GDI_DISPLAY_LEASE_MAX_GLOBAL) {
+		gdi_limit_denied_locked(op, GDI_DENY_LEASE,
+		    gdi_display_lease_count,
+		    GDI_DISPLAY_LEASE_MAX_GLOBAL);
 		error = ENOSPC;
 		goto fail;
 	}
@@ -7716,6 +8277,8 @@ gdi_ioc_display_lease_create(dev_t dev, intptr_t arg, int mode)
 	gdi_open_hold_locked(op);
 	list_insert_tail(&gdi_display_leases, lease);
 	gdi_display_lease_count++;
+	GDI_SDT5(lease__create, lease->gdl_id, lease->gdl_flags,
+	    p->gpi_instance, op->go_zoneid, lease->gdl_state);
 	handle = gdi_display_lease_handle_add_locked(op, lease, h,
 	    GDI_EXPORT_LEASE_RIGHTS);
 	ASSERT(handle != 0);
@@ -8586,6 +9149,9 @@ gdi_ioc_display_commit(dev_t dev, intptr_t arg, int mode)
 	}
 
 	if (gdi_display_commit_count >= GDI_DISPLAY_MAX_COMMITS_GLOBAL) {
+		gdi_limit_denied_locked(op, GDI_DENY_DISPLAY_COMMIT,
+		    gdi_display_commit_count,
+		    GDI_DISPLAY_MAX_COMMITS_GLOBAL);
 		error = ENOSPC;
 		goto fail;
 	}
@@ -8597,6 +9163,9 @@ gdi_ioc_display_commit(dev_t dev, intptr_t arg, int mode)
 		    it = list_next(&op->go_display_handles, it))
 			count++;
 		if (count >= GDI_DISPLAY_MAX_COMMITS_PER_CLIENT) {
+			gdi_limit_denied_locked(op,
+			    GDI_DENY_DISPLAY_COMMIT, count,
+			    GDI_DISPLAY_MAX_COMMITS_PER_CLIENT);
 			error = ENOSPC;
 			goto fail;
 		}
@@ -8667,6 +9236,9 @@ gdi_ioc_display_commit(dev_t dev, intptr_t arg, int mode)
 	list_insert_tail(&gdi_display_commits, commit);
 	gdi_display_commit_count++;
 	p->gpi_display_commits_created++;
+	GDI_SDT5(display__commit, commit->gdc_id, p->gpi_instance,
+	    commit->gdc_plane_count, commit->gdc_flags,
+	    commit->gdc_state);
 	gdh->gdh_commit = commit;
 	gdh->gdh_open = op;
 	gdh->gdh_handle = handle;
@@ -9129,6 +9701,7 @@ gdi_bo_devmap_map(devmap_cookie_t dhp, dev_t dev, uint_t flags,
 	map->gbm_bo_off = GDI_BO_MMAP_BO_OFFSET(off);
 	map->gbm_bo->gbo_mapping_count++;
 	gdi_bo_hold_locked(map->gbm_bo);
+	GDI_SDT4(bo__map, map->gbm_bo->gbo_id, off, len, op->go_zoneid);
 	mutex_exit(&gdi_lock);
 	*pvtp = map;
 	return (0);
@@ -9207,6 +9780,9 @@ gdi_bo_devmap_unmap(devmap_cookie_t dhp, void *pvtp, offset_t off,
 		map2->gbm_bo->gbo_mapping_count++;
 		gdi_bo_hold_locked(map2->gbm_bo);
 	}
+	GDI_SDT4(bo__unmap, old->gbm_bo->gbo_id, old->gbm_off,
+	    old->gbm_len, (map1 != NULL ? 1U : 0U) |
+	    (map2 != NULL ? 2U : 0U));
 	if (old->gbm_bo->gbo_mapping_count > 0)
 		old->gbm_bo->gbo_mapping_count--;
 	gdi_bo_release_locked(old->gbm_bo);
@@ -9475,6 +10051,10 @@ gdi_export_create_fd(gdi_provider_inst_t *provider, uint32_t type,
 	list_insert_tail(&gdi_export_objects, obj);
 	provider->gpi_export_count++;
 	gdi_provider_hold_locked(provider);
+	if (bo != NULL) {
+		GDI_SDT5(bo__export, bo->gbo_id, type, rights, zoneid,
+		    provider->gpi_instance);
+	}
 	mutex_exit(&gdi_lock);
 
 	error = falloc(vp, FREAD | FWRITE, &fp, &fd);
@@ -9622,6 +10202,11 @@ gdi_export_import_info(gdi_open_t *op, int fd, uint32_t req_type,
 			    obj->geo_bo, rights, gbh);
 			if (out->gii_handle == 0)
 				error = EMFILE;
+			else
+				GDI_SDT5(bo__import, obj->geo_bo->gbo_id,
+				    rights, op->go_zoneid,
+				    op->go_provider->gpi_instance,
+				    out->gii_handle);
 		} else if (gsh != NULL) {
 			out->gii_handle = gdi_sync_handle_add_locked(op,
 			    obj->geo_sync, rights, gsh);

@@ -65,6 +65,8 @@
 #include <sys/fm/protocol.h>
 #include <sys/stddef.h>
 #include <sys/sunpm.h>
+#include <sys/sdt.h>
+#include <sys/kstat.h>
 
 #include <sys/gdi/gdi.h>
 #include <sys/gdi/gdi_provider.h>
@@ -119,6 +121,23 @@
 #define	IGFX_COMMAND_MAX_BYTES	GDI_COMMAND_MAX_LENGTH
 #define	IGFX_COMMAND_PATTERN		0x434d4401U
 #define	IGFX_COMMAND_TAIL_DWORDS	6U
+
+#define	IGFX_SDT1(n, a1) \
+	DTRACE_PROBE1(igfx__##n, uintptr_t, (uintptr_t)(a1))
+#define	IGFX_SDT2(n, a1, a2) \
+	DTRACE_PROBE2(igfx__##n, uintptr_t, (uintptr_t)(a1), \
+	    uintptr_t, (uintptr_t)(a2))
+#define	IGFX_SDT3(n, a1, a2, a3) \
+	DTRACE_PROBE3(igfx__##n, uintptr_t, (uintptr_t)(a1), \
+	    uintptr_t, (uintptr_t)(a2), uintptr_t, (uintptr_t)(a3))
+#define	IGFX_SDT4(n, a1, a2, a3, a4) \
+	DTRACE_PROBE4(igfx__##n, uintptr_t, (uintptr_t)(a1), \
+	    uintptr_t, (uintptr_t)(a2), uintptr_t, (uintptr_t)(a3), \
+	    uintptr_t, (uintptr_t)(a4))
+#define	IGFX_SDT5(n, a1, a2, a3, a4, a5) \
+	DTRACE_PROBE5(igfx__##n, uintptr_t, (uintptr_t)(a1), \
+	    uintptr_t, (uintptr_t)(a2), uintptr_t, (uintptr_t)(a3), \
+	    uintptr_t, (uintptr_t)(a4), uintptr_t, (uintptr_t)(a5))
 
 /* Power management, DMC, power-well and RC6 constants. */
 #define	IGFX_POWER_WELL_POLL_USECS	10U
@@ -715,6 +734,7 @@ struct igfx_state {
 	uint64_t	is_fm_event_seq;
 	hrtime_t	is_fm_reset_window_ns;
 	uint32_t	is_fm_reset_window_count;
+	kstat_t		*is_kstat;
 	kcondvar_t	is_watchdog_cv;
 	boolean_t	is_watchdog_stop;
 	hrtime_t	is_watchdog_log_ns;
@@ -731,6 +751,7 @@ struct igfx_state {
 	uint32_t	is_engine_busy_mask;
 	uint32_t	is_fault_count;
 	uint32_t	is_reset_count;
+	uint32_t	is_wedge_count;
 	kmutex_t	is_vm_lock;
 	list_t		is_vms;
 	uint32_t	is_irq_seq[IGFX_ENGINE_COUNT];
@@ -2023,6 +2044,10 @@ igfx_mark_wedged_flags(igfx_state_t *st, uint32_t engine, const char *reason,
 	if (engine < IGFX_ENGINE_COUNT)
 		st->is_engine_faulted[engine] = B_TRUE;
 	mutex_exit(&st->is_job_lock);
+	IGFX_SDT4(engine__fault, engine, igfx_event_reason_code(reason),
+	    st->is_fault_count, st->is_reset_count);
+	IGFX_SDT5(engine__wedge, engine, igfx_event_reason_code(reason),
+	    st->is_fault_count, st->is_reset_count, event_flags);
 
 	if (engine < IGFX_ENGINE_COUNT) {
 		other_busy = igfx_other_engine_busy(st, engine);
@@ -2044,8 +2069,12 @@ igfx_mark_wedged_flags(igfx_state_t *st, uint32_t engine, const char *reason,
 		igfx_irq_mask_gt(st);
 		igfx_rc6_disarm(st);
 	}
-	if (!was_wedged)
+	if (!was_wedged) {
+		mutex_enter(&st->is_job_lock);
+		st->is_wedge_count++;
+		mutex_exit(&st->is_job_lock);
 		cmn_err(CE_WARN, "igfx: accelerator wedged: %s", reason);
+	}
 	igfx_event_enqueue(st, GDI_PROVIDER_EVENT_WEDGED,
 	    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_WEDGED,
 	    igfx_event_reason_code(reason), engine, event_flags);
@@ -2083,6 +2112,8 @@ igfx_engine_reset_gt_locked(igfx_state_t *st, uint32_t engine,
 	if (fail_once) {
 		cmn_err(CE_WARN, "igfx: injected %s reset failure",
 		    info->iei_label);
+		IGFX_SDT4(engine__reset, engine, 1U, st->is_reset_count,
+		    global ? 1U : 0U);
 		return (-1);
 	}
 	if (st->is_rc6_armed && !other_busy)
@@ -2099,12 +2130,16 @@ igfx_engine_reset_gt_locked(igfx_state_t *st, uint32_t engine,
 			if (st->is_rc6_enabled && !other_busy)
 				(void) igfx_rc6_arm_locked(st);
 			(void) igfx_firmware_health(st);
+			IGFX_SDT4(engine__reset, engine, 0U,
+			    st->is_reset_count, global ? 1U : 0U);
 			return (0);
 		}
 		drv_usecwait(100);
 	}
 	cmn_err(CE_WARN, "igfx: %s reset timeout gdrst=0x%x",
 	    info->iei_label, igfx_mmio_read32(st, IGFX_GEN6_GDRST));
+	IGFX_SDT4(engine__reset, engine, 2U, st->is_reset_count,
+	    global ? 1U : 0U);
 	return (-1);
 }
 
@@ -3884,6 +3919,7 @@ igfx_firmware_health(igfx_state_t *st)
 			cmn_err(CE_WARN,
 			    "igfx: firmware health degraded "
 			    "guc_status=0x%x huc_status=0x%x", guc, huc);
+			IGFX_SDT4(firmware__health, 0U, guc, huc, 1U);
 			st->is_fw_degraded = B_TRUE;
 			igfx_event_enqueue(st,
 			    GDI_PROVIDER_EVENT_FIRMWARE_DEGRADED,
@@ -3899,6 +3935,7 @@ igfx_firmware_health(igfx_state_t *st)
 		cmn_err(CE_NOTE,
 		    "igfx: firmware health recovered "
 		    "guc_status=0x%x huc_status=0x%x", guc, huc);
+		IGFX_SDT4(firmware__health, 1U, guc, huc, 0U);
 		igfx_event_enqueue(st,
 		    GDI_PROVIDER_EVENT_FIRMWARE_RECOVERED,
 		    GDI_PROVIDER_ROLE_ACCEL, GDI_ROLE_STATE_ONLINE,
@@ -3907,6 +3944,7 @@ igfx_firmware_health(igfx_state_t *st)
 	}
 	cmn_err(CE_NOTE, "igfx: firmware health ok guc_status=0x%x "
 	    "huc_status=0x%x", guc, huc);
+	IGFX_SDT4(firmware__health, 2U, guc, huc, 0U);
 	return (0);
 }
 
@@ -6349,6 +6387,7 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_fm_event_seq = 0;
 	st->is_fm_reset_window_ns = 0;
 	st->is_fm_reset_window_count = 0;
+	st->is_kstat = NULL;
 	cv_init(&st->is_watchdog_cv, NULL, CV_DEFAULT, NULL);
 	cv_init(&st->is_job_cv, NULL, CV_DEFAULT, NULL);
 	list_create(&st->is_jobs, sizeof (igfx_job_t),
@@ -6357,6 +6396,7 @@ igfx_init_jobs(igfx_state_t *st)
 	st->is_engine_busy_mask = 0;
 	st->is_fault_count = 0;
 	st->is_reset_count = 0;
+	st->is_wedge_count = 0;
 	mutex_init(&st->is_vm_lock, NULL, MUTEX_DRIVER, NULL);
 	list_create(&st->is_vms, sizeof (igfx_vm_t),
 	    offsetof(igfx_vm_t, iv_link));
@@ -7836,6 +7876,9 @@ igfx_display_restore_state_locked(igfx_state_t *st)
 	if (rc == 0) {
 		st->is_console_dirty = B_FALSE;
 		st->is_display_restore_count++;
+		IGFX_SDT5(display__restore, 1U, st->is_display_restore_count,
+		    st->is_display_restore_fail_count,
+		    st->is_console_restore_attempt_count, 0U);
 		cmn_err(CE_NOTE,
 		    "igfx: display restore ok count=%u dspcntr=0x%x "
 		    "surf=0x%x ptes=%u console_lost=0",
@@ -7845,6 +7888,9 @@ igfx_display_restore_state_locked(igfx_state_t *st)
 		return (0);
 	}
 	st->is_display_restore_fail_count++;
+	IGFX_SDT5(display__restore, 0U, st->is_display_restore_count,
+	    st->is_display_restore_fail_count,
+	    st->is_console_restore_attempt_count, 1U);
 	was_lost = st->is_console_lost;
 	st->is_console_lost = B_TRUE;
 	if (!was_lost) {
@@ -10711,9 +10757,110 @@ igfx_display_preflight_restore(igfx_state_t *st)
 	return (0);
 }
 
+typedef struct igfx_kstat_desc {
+	const char	*ikd_name;
+	uchar_t		ikd_type;
+} igfx_kstat_desc_t;
+
+static const igfx_kstat_desc_t igfx_kstat_desc[] = {
+	{ "engine_faults", KSTAT_DATA_UINT32 },
+	{ "resets", KSTAT_DATA_UINT32 },
+	{ "wedges", KSTAT_DATA_UINT32 },
+	{ "wedged", KSTAT_DATA_UINT32 },
+	{ "firmware_degraded", KSTAT_DATA_UINT32 },
+	{ "firmware_guc_status", KSTAT_DATA_UINT32 },
+	{ "display_restore_count", KSTAT_DATA_UINT32 },
+	{ "display_restore_fail_count", KSTAT_DATA_UINT32 },
+	{ "display_restore_attempts", KSTAT_DATA_UINT32 },
+	{ "console_lost", KSTAT_DATA_UINT32 },
+	{ "event_queue_count", KSTAT_DATA_UINT32 },
+	{ "event_queue_dropped", KSTAT_DATA_UINT32 },
+	{ "event_queue_max", KSTAT_DATA_UINT32 },
+	{ "ggtt_pages", KSTAT_DATA_UINT32 },
+	{ "jobs", KSTAT_DATA_UINT32 }
+};
+
+static int
+igfx_kstat_update(kstat_t *ksp, int flag)
+{
+	kstat_named_t *knp = ksp->ks_data;
+	igfx_state_t *st = ksp->ks_private;
+	uint32_t jobs = 0;
+	igfx_job_t *job;
+
+	if (flag != KSTAT_READ)
+		return (EACCES);
+	mutex_enter(&st->is_job_lock);
+	for (job = list_head(&st->is_jobs); job != NULL;
+	    job = list_next(&st->is_jobs, job))
+		jobs++;
+	knp[0].value.ui32 = st->is_fault_count;
+	knp[1].value.ui32 = st->is_reset_count;
+	knp[2].value.ui32 = st->is_wedge_count;
+	knp[3].value.ui32 = st->is_wedged ? 1U : 0U;
+	knp[14].value.ui32 = jobs;
+	mutex_exit(&st->is_job_lock);
+	knp[4].value.ui32 = st->is_fw_degraded ? 1U : 0U;
+	knp[5].value.ui32 = st->is_fw_guc_status;
+	knp[6].value.ui32 = st->is_display_restore_count;
+	knp[7].value.ui32 = st->is_display_restore_fail_count;
+	knp[8].value.ui32 = st->is_console_restore_attempt_count;
+	knp[9].value.ui32 = st->is_console_lost ? 1U : 0U;
+	mutex_enter(&st->is_event_lock);
+	knp[10].value.ui32 = st->is_event_count;
+	knp[11].value.ui32 = st->is_event_dropped;
+	knp[12].value.ui32 = IGFX_EVENT_QUEUE_MAX;
+	mutex_exit(&st->is_event_lock);
+	mutex_enter(&st->is_ggtt_lock);
+	knp[13].value.ui32 = st->is_ggtt_pages;
+	mutex_exit(&st->is_ggtt_lock);
+	return (0);
+}
+
+static void
+igfx_kstat_create(igfx_state_t *st)
+{
+	kstat_t *ksp;
+	uint32_t i;
+	kstat_named_t *knp;
+
+	if (st == NULL || st->is_kstat != NULL)
+		return;
+	ksp = kstat_create("igfx", (int)ddi_get_instance(st->is_dip),
+	    "igfx", "gfx", KSTAT_TYPE_NAMED,
+	    sizeof (igfx_kstat_desc) / sizeof (igfx_kstat_desc[0]), 0);
+	if (ksp == NULL) {
+		cmn_err(CE_WARN, "igfx: kstat create failed");
+		return;
+	}
+	ksp->ks_private = st;
+	ksp->ks_update = igfx_kstat_update;
+	knp = ksp->ks_data;
+	for (i = 0; i < sizeof (igfx_kstat_desc) /
+	    sizeof (igfx_kstat_desc[0]); i++)
+		kstat_named_init(&knp[i], igfx_kstat_desc[i].ikd_name,
+		    igfx_kstat_desc[i].ikd_type);
+	kstat_install(ksp);
+	st->is_kstat = ksp;
+}
+
+static void
+igfx_kstat_fini(igfx_state_t *st)
+{
+	kstat_t *ksp;
+
+	if (st == NULL)
+		return;
+	ksp = st->is_kstat;
+	st->is_kstat = NULL;
+	if (ksp != NULL)
+		kstat_delete(ksp);
+}
+
 static void
 igfx_cleanup_registration(igfx_state_t *st)
 {
+	igfx_kstat_fini(st);
 	igfx_watchdog_stop(st);
 	igfx_display_shutdown(st);
 	igfx_event_stop(st);
@@ -11577,6 +11724,7 @@ igfx_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	if (st->is_bringup_power)
 		igfx_pm_register(st);
 
+	igfx_kstat_create(st);
 	return (DDI_SUCCESS);
 
 fail:

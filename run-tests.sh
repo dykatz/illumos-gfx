@@ -903,6 +903,9 @@ run_synthetic_tests()
 		fi
 	fi
 
+	run_test "$TESTDIR/gate_h_dtrace.sh" check gdi
+	run_test "$TESTDIR/gate_h_dtrace.sh" trace gdi \
+	    "$TESTDIR/gate_a_fd" "$@"
 	run_test "$TESTDIR/gate_a_fd" "$@"
 	run_test "$TESTDIR/gate_c_bo" "$@"
 	run_test "$TESTDIR/gate_c_withdraw" "$@"
@@ -1935,6 +1938,10 @@ run_igfx_tests()
 	run_test "$TESTDIR/gate_f_igfx_display_full" "$IGFX_DISPLAY_NODE"
 	run_test "$TESTDIR/gate_f_igfx_display_features" "$IGFX_DISPLAY_NODE"
 	run_test "$TESTDIR/gate_f_igfx_display_stress" "$IGFX_DISPLAY_NODE"
+	run_test "$TESTDIR/gate_h_dtrace.sh" check gdi
+	run_test "$TESTDIR/gate_h_dtrace.sh" check igfx
+	run_test "$TESTDIR/gate_h_dtrace.sh" trace igfx \
+	    "$TESTDIR/gate_h_console" "$IGFX_DISPLAY_NODE"
 	restore_ok_before=$(igfx_audio_log_count \
 	    'igfx: display restore ok count=')
 	restore_fail_before=$(igfx_audio_log_count \
