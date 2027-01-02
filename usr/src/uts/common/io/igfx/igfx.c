@@ -764,6 +764,19 @@ igfx_gt_irq_bank_mask(uint32_t bank)
 	return (mask);
 }
 
+static uint32_t igfx_mmio_read32(igfx_state_t *, uint32_t);
+static void igfx_mmio_write32(igfx_state_t *, uint32_t, uint32_t);
+
+static void
+igfx_gt_irq_clear_bank(igfx_state_t *st, uint32_t bank)
+{
+	uint32_t v;
+
+	v = igfx_mmio_read32(st, IGFX_GEN8_GT_IIR(bank));
+	if (v != 0)
+		igfx_mmio_write32(st, IGFX_GEN8_GT_IIR(bank), v);
+}
+
 static int igfx_accel_submit_job(void *, const gdi_accel_job_desc_t *);
 static void igfx_accel_cancel(void *, uint64_t);
 static int igfx_accel_reset(void *, uint32_t);
@@ -1098,12 +1111,6 @@ igfx_intr_handler(caddr_t arg1, caddr_t arg2)
 	boolean_t claimed = B_FALSE;
 
 	(void) arg2;
-	/*
-	 * Disable the master IRQ control while sampling/clearing GT status so
-	 * a new or coalesced GT interrupt generates a fresh MSI edge when
-	 * master control is restored below.
-	 */
-	igfx_mmio_write32(st, IGFX_GEN8_MASTER_IRQ, 0);
 	(void) memset(iir, 0, sizeof (iir));
 	for (bank = 0; bank < IGFX_GT_IRQ_BANK_COUNT; bank++) {
 		if (igfx_gt_irq_bank_mask(bank) == 0)
@@ -1132,8 +1139,6 @@ igfx_intr_handler(caddr_t arg1, caddr_t arg2)
 			    iir[bank]);
 		}
 	}
-	igfx_mmio_write32(st, IGFX_GEN8_MASTER_IRQ,
-	    IGFX_GEN8_MASTER_IRQ_CONTROL);
 	return (claimed ? DDI_INTR_CLAIMED : DDI_INTR_UNCLAIMED);
 }
 
@@ -1148,8 +1153,7 @@ igfx_gt_irq_configure(igfx_state_t *st, boolean_t enable)
 		if (mask == 0)
 			continue;
 		if (enable) {
-			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR(bank),
-			    0xffffffffU);
+			igfx_gt_irq_clear_bank(st, bank);
 			igfx_mmio_write32(st, IGFX_GEN8_GT_IER(bank),
 			    mask);
 			igfx_mmio_write32(st, IGFX_GEN8_GT_IMR(bank),
@@ -1158,8 +1162,7 @@ igfx_gt_irq_configure(igfx_state_t *st, boolean_t enable)
 			igfx_mmio_write32(st, IGFX_GEN8_GT_IER(bank), 0);
 			igfx_mmio_write32(st, IGFX_GEN8_GT_IMR(bank),
 			    0xffffffffU);
-			igfx_mmio_write32(st, IGFX_GEN8_GT_IIR(bank),
-			    0xffffffffU);
+			igfx_gt_irq_clear_bank(st, bank);
 		}
 	}
 }
@@ -1597,9 +1600,7 @@ igfx_engine_reset(igfx_state_t *st, uint32_t engine)
 			    0xffffffffU);
 			igfx_mmio_write32(st, IGFX_RING_EMR(base),
 			    ~(uint32_t)1);
-			igfx_mmio_write32(st,
-			    IGFX_GEN8_GT_IIR(info->iei_irq_bank),
-			    0xffffffffU);
+			igfx_gt_irq_clear_bank(st, info->iei_irq_bank);
 			if (st->is_rc6_enabled)
 				(void) igfx_rc6_arm_locked(st);
 			(void) igfx_firmware_health(st);
@@ -4366,7 +4367,8 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 	uint32_t ring_tail;
 	uint32_t irq_seq = 0;
 	uint32_t i;
-	clock_t ticks;
+	hrtime_t deadline;
+	clock_t slice;
 	uint32_t esr;
 	uint32_t eir;
 	boolean_t use_irq;
@@ -4561,9 +4563,7 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		igfx_mmio_write32(st, IGFX_RING_EMR(base), ~(uint32_t)1);
 		use_irq = st->is_irq_active;
 		if (use_irq) {
-			igfx_mmio_write32(st,
-			    IGFX_GEN8_GT_IIR(info->iei_irq_bank),
-			    0xffffffffU);
+			igfx_gt_irq_clear_bank(st, info->iei_irq_bank);
 			mutex_enter(&st->is_job_lock);
 			irq_seq = st->is_irq_seq[engine];
 			mutex_exit(&st->is_job_lock);
@@ -4604,7 +4604,10 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 		mutex_exit(&st->is_job_lock);
 
 		if (use_irq) {
-			ticks = drv_usectohz(1000000);
+			deadline = gethrtime() + 1000000000ULL;
+			slice = drv_usectohz(10000);
+			if (slice <= 0)
+				slice = 1;
 			got_irq = B_FALSE;
 			canceled = B_FALSE;
 			if (irq_loss) {
@@ -4625,17 +4628,15 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 					    job->ij_canceled)
 						canceled = B_TRUE;
 					if (canceled || *dest_cpu == pattern ||
-					    ticks <= 0) {
+					    gethrtime() >= deadline) {
 						mutex_exit(&st->is_job_lock);
 						break;
 					}
-					ticks = cv_reltimedwait(
+					(void) cv_reltimedwait(
 					    &st->is_job_cv,
-					    &st->is_job_lock, ticks,
+					    &st->is_job_lock, slice,
 					    TR_CLOCK_TICK);
 					mutex_exit(&st->is_job_lock);
-					if (ticks < 0)
-						ticks = 0;
 				}
 			}
 			if (canceled)
@@ -4671,7 +4672,8 @@ igfx_blitter_exec(igfx_state_t *st, uint32_t engine,
 					return (-1);
 				continue;
 			}
-			if (got_irq && *dest_cpu == pattern)
+			if ((got_irq || command_job) &&
+			    *dest_cpu == pattern)
 				break;
 		} else {
 			for (i = 0; i < 100000; i++) {
